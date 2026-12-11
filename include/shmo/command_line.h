@@ -1,0 +1,67 @@
+#ifndef SHMO_COMMAND_LINE_H
+#define SHMO_COMMAND_LINE_H
+
+/**
+ * @file
+ * Operations on the command line of a Windows process.
+ *
+ * Windows gives a process its arguments as one text in UTF-16. The process divides the text.
+ * These functions divide it with the rules of the Microsoft C runtime library, and they give
+ * each argument in UTF-8.
+ *
+ * The functions obey the interface rules. A function that fails sets the error code of the
+ * thread, and it does not write to the destination. Refer to error_code.h.
+ */
+
+#include "shmo/base.h"
+#include "shmo/memory_utilities.h"
+#include "shmo/string_utilities.h"
+
+/** The result of a size function or of a count function that fails. */
+#define COMMAND_LINE_SIZE_INVALID USIZE_MAX
+
+/**
+ * Gives the number of arguments in a command line.
+ *
+ * @param text The command line in UTF-16. It can be `NULL` only if `size` is zero.
+ * @param size The number of 16-bit units in the command line, without a terminator.
+ * @return The number of arguments, or `COMMAND_LINE_SIZE_INVALID` on failure. The number is
+ *         not smaller than 1, because the name of the program is always an argument.
+ */
+SHMO_API usize command_line_split_count(const u16* text, usize size);
+
+/**
+ * Gives the size of the destination that `command_line_split` needs.
+ *
+ * @param text The command line in UTF-16. It can be `NULL` only if `size` is zero.
+ * @param size The number of 16-bit units in the command line, without a terminator.
+ * @return The number of bytes, or `COMMAND_LINE_SIZE_INVALID` on failure.
+ */
+SHMO_API usize command_line_split_size(const u16* text, usize size);
+
+/**
+ * Divides a command line into its arguments.
+ *
+ * The function writes one `String` for each argument at the start of the destination. It
+ * writes the bytes of the arguments after the `String` objects. A zero byte follows the bytes
+ * of each argument, thus each argument is also a C string. The size of a `String` does not
+ * include the zero byte. The first argument is the name of the program.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`.
+ * It also shows that `text` is `NULL` and `size` is not zero.
+ * The code `ERROR_CODE_SIZE_OVERFLOW` shows that the command line is too large. The size of
+ * its result can then be too large for a `usize`.
+ * The code `ERROR_CODE_SPAN_MISALIGNED` shows that the destination does not start at an
+ * address that a `String` permits.
+ * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination has fewer bytes than the result.
+ * The code `ERROR_CODE_SPAN_OVERLAP` shows that the destination overlaps the command line.
+ *
+ * @param destination The block that receives the `String` objects and the bytes of the arguments.
+ * @param text The command line in UTF-16. It can be `NULL` only if `size` is zero.
+ * @param size The number of 16-bit units in the command line, without a terminator.
+ * @return The arguments, or a `StringList` that has `NULL` data on failure.
+ */
+SHMO_API StringList command_line_split(Span destination, const u16* text, usize size);
+
+#endif

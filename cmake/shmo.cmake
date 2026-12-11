@@ -1,0 +1,138 @@
+# The build rules of the library shmo, and of the programs and libraries that use it.
+#
+# Include this file in the top directory of a project, before add_subdirectory of the library.
+# The file enables the languages that the library needs, and defines shmo_target_rules and
+# shmo_target_link. Refer to docs/build.md.
+
+include_guard(GLOBAL)
+
+# The assembler is the C compiler. It must make code for the same target.
+if(CMAKE_C_COMPILER_TARGET AND NOT CMAKE_ASM_COMPILER_TARGET)
+    set(CMAKE_ASM_COMPILER_TARGET ${CMAKE_C_COMPILER_TARGET})
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    if(CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND CMAKE_C_COMPILER_ARCHITECTURE_ID MATCHES "^(X86|x64)$")
+        enable_language(ASM_MASM)
+    elseif(NOT CMAKE_C_COMPILER_ID STREQUAL "MSVC")
+        enable_language(ASM)
+    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    enable_language(ASM)
+else()
+    message(FATAL_ERROR
+        "shmo has no platform layer for this system. "
+        "Found: ${CMAKE_SYSTEM_NAME} ${CMAKE_SYSTEM_PROCESSOR}.")
+endif()
+
+# A Windows computer cannot start a Linux executable. There, the tests start each executable
+# with a script that uses the Windows Subsystem for Linux.
+if(CMAKE_HOST_WIN32 AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        set(CMAKE_CROSSCOMPILING_EMULATOR "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../tests/wsl_run.py")
+    endif()
+endif()
+
+# The size of the stack of an executable in bytes on Windows. On Linux, the kernel sets the size
+# of the stack and increases the stack when it is necessary.
+set(SHMO_STACK_SIZE 0x100000 CACHE STRING "The size of the stack of an executable on Windows, in bytes.")
+
+# Gives the C compiler and the linker of a target the options of an image that does not use the
+# C runtime library. The function does not link a library. shmo_target_link calls it.
+#
+# The option /GS- removes the buffer security check of MSVC. That check calls the C runtime
+# library. On Windows, a stack frame of one page or more calls the stack probe function, which
+# the image imports from shmo_runtime.
+function(shmo_target_rules target)
+    get_target_property(type ${target} TYPE)
+    set_target_properties(${target} PROPERTIES
+        C_STANDARD 99
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+        MSVC_RUNTIME_LIBRARY ""
+        MSVC_RUNTIME_CHECKS "")
+
+    if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:/GS->")
+    else()
+        target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-ffreestanding;-fno-stack-protector>")
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT type STREQUAL "SHARED_LIBRARY")
+            # The code of an executable has fixed addresses. A static library goes into an executable.
+            target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-fno-pie>")
+        endif()
+    endif()
+
+    # On 32-bit x86, the name of a C function has an underscore before it in an object file.
+    # The option /ENTRY adds the underscore, and the other options do not.
+    set(entry platform_process_start)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+        set(entry _platform_process_start)
+    endif()
+
+    if(CMAKE_C_COMPILER_LINKER_FRONTEND_VARIANT STREQUAL "MSVC")
+        if(type STREQUAL "EXECUTABLE")
+            target_link_options(${target} PRIVATE
+                LINKER:/NODEFAULTLIB
+                LINKER:/ENTRY:platform_process_start
+                LINKER:/INCLUDE:${entry}
+                LINKER:/STACK:${SHMO_STACK_SIZE})
+        elseif(type STREQUAL "SHARED_LIBRARY")
+            target_link_options(${target} PRIVATE LINKER:/NODEFAULTLIB LINKER:/NOENTRY)
+        endif()
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+        if(type STREQUAL "EXECUTABLE")
+            target_link_options(${target} PRIVATE
+                -nostdlib
+                LINKER:--entry=${entry}
+                LINKER:--undefined=${entry}
+                "SHELL:-Xlinker --stack=${SHMO_STACK_SIZE}")
+        elseif(type STREQUAL "SHARED_LIBRARY")
+            target_link_options(${target} PRIVATE -nostdlib LINKER:--entry=0)
+        endif()
+    else()
+        if(type STREQUAL "EXECUTABLE")
+            target_link_options(${target} PRIVATE
+                -nostdlib
+                -no-pie
+                LINKER:--entry=platform_process_start
+                LINKER:--undefined=platform_process_start)
+            if(CMAKE_SYSTEM_PROCESSOR MATCHES "^riscv")
+                # The start code of the C library sets the global pointer register. The executable
+                # does not contain that code, thus the linker must not use the register.
+                target_link_options(${target} PRIVATE LINKER:--no-relax)
+            endif()
+        elseif(type STREQUAL "SHARED_LIBRARY")
+            target_link_options(${target} PRIVATE -nostdlib LINKER:-z,defs)
+        endif()
+    endif()
+
+    # The dynamic loader of Linux finds the libraries in the directory of the image.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND type MATCHES "^(EXECUTABLE|SHARED_LIBRARY)$")
+        set_target_properties(${target} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")
+    endif()
+endfunction()
+
+# Links a target to the library shmo.
+#
+# Without C_RUNTIME, the target does not use the C runtime library: it gets the rules of
+# shmo_target_rules, the runtime library shmo_runtime, and the start library shmo_start. An
+# executable then starts at platform_process_start and defines `i32 main(StringList args)`.
+#
+# With C_RUNTIME, the target uses the C runtime library and its start code. It gets only the
+# library shmo.
+function(shmo_target_link target)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "C_RUNTIME" "" "")
+    set_target_properties(${target} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    target_link_libraries(${target} PRIVATE shmo)
+    if(arg_C_RUNTIME)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            set_target_properties(${target} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")
+        elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+            target_link_libraries(${target} PRIVATE kernel32)
+        endif()
+        return()
+    endif()
+    shmo_target_rules(${target})
+    target_link_libraries(${target} PRIVATE shmo_start shmo_runtime)
+endfunction()

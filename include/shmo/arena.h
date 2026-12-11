@@ -1,0 +1,94 @@
+#ifndef SHMO_ARENA_H
+#define SHMO_ARENA_H
+
+/**
+ * @file
+ * The arena: a block of memory that gives its bytes in parts, from the start to the end.
+ *
+ * The caller owns the block, and gives it to `arena_make`. A function that cannot know the
+ * size of its result before it does the work gets an `Arena*` as its first parameter. It takes
+ * the memory for its result from the arena. Refer to docs/interface-rules.md.
+ *
+ * Each byte of a part is zero. A part stays correct until the caller resets the arena to a mark
+ * before the part. Two parts that have the alignment 1 and that follow each other are adjacent.
+ */
+
+#include "shmo/base.h"
+#include "shmo/memory_utilities.h"
+
+/** A block of memory that gives its bytes in parts. */
+typedef struct Arena {
+    /** The first byte of the block. */
+    u8* data;
+    /** The number of bytes in the block. */
+    usize size;
+    /** The number of bytes from the start of the block to the first free byte. */
+    usize used;
+} Arena;
+
+/** Gives a part for one object of a type, or `NULL` on failure. */
+#define ARENA_ALLOCATE(arena, type) ((type*)arena_allocate((arena), sizeof(type), COMPILER_ALIGN_OF(type)))
+
+/** Gives a part for `count` objects of a type, or `NULL` on failure. */
+#define ARENA_ALLOCATE_ARRAY(arena, type, count) \
+    ((type*)arena_allocate_array((arena), (count), sizeof(type), COMPILER_ALIGN_OF(type)))
+
+/**
+ * Makes an arena from a block. All bytes of the block are free.
+ *
+ * @param block The block. The caller keeps it until it stops the use of the arena.
+ * @return The arena.
+ */
+SHMO_API Arena arena_make(Span block);
+
+/**
+ * Takes a part from the free bytes of an arena. Each byte of the part is zero.
+ *
+ * The part starts at the first free address that the alignment permits. The bytes between the
+ * last part and the new part are not free after the call.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`, that its data is
+ * `NULL`, or that the alignment is not a power of two.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes for the part.
+ *
+ * @param arena The arena.
+ * @param size The number of bytes of the part. Zero gives an address and takes no bytes.
+ * @param alignment The alignment of the part in bytes. It must be a power of two.
+ * @return The first byte of the part, or `NULL` on failure. On failure, the arena does not change.
+ */
+SHMO_API void* arena_allocate(Arena* arena, usize size, usize alignment);
+
+/**
+ * Takes a part for a number of objects from the free bytes of an arena.
+ *
+ * The function can fail with the error codes of `arena_allocate`, and with this error code.
+ * The code `ERROR_CODE_SIZE_OVERFLOW` shows that the size of the part is too large for a `usize`.
+ *
+ * @param arena The arena.
+ * @param count The number of objects.
+ * @param size The number of bytes of one object.
+ * @param alignment The alignment of one object in bytes. It must be a power of two.
+ * @return The first byte of the part, or `NULL` on failure. On failure, the arena does not change.
+ */
+SHMO_API void* arena_allocate_array(Arena* arena, usize count, usize size, usize alignment);
+
+/**
+ * Gives the mark of the free bytes of an arena. `arena_reset` with the mark makes free each
+ * part that the arena gives after this call.
+ *
+ * @param arena The arena.
+ * @return The mark.
+ */
+SHMO_API usize arena_mark_get(const Arena* arena);
+
+/**
+ * Makes free each part that an arena gave after a mark.
+ *
+ * @param arena The arena.
+ * @param mark A mark that `arena_mark_get` gave for this arena. It must not be after the
+ *        mark of the free bytes.
+ */
+SHMO_API void arena_reset(Arena* arena, usize mark);
+
+#endif

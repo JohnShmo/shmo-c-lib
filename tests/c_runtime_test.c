@@ -1,0 +1,46 @@
+/**
+ * @file
+ * A program that uses the C runtime library and its start code, and also the library.
+ *
+ * The program includes headers of the C standard library next to the headers of the library.
+ * Its function `main` is the function of the C runtime library. It does not link the start
+ * library or the runtime library of shmo.
+ */
+
+#include <string.h>
+
+#include "shmo/arena.h"
+#include "shmo/error_code.h"
+#include "shmo/file_io.h"
+#include "shmo/memory_utilities.h"
+#include "shmo/platform.h"
+#include "shmo/string_utilities.h"
+
+int main(void) {
+    char digits[STRING_NUMBER_SIZE_MAX];
+    char block[64];
+    const char* text = "c runtime\n";
+    String number = string_from_i64(SPAN_FROM_ARRAY(digits), -42);
+    Arena arena = arena_make(SPAN_FROM_ARRAY(block));
+    char* part = ARENA_ALLOCATE_ARRAY(&arena, char, 8);
+    usize size;
+
+    if (!string_match(number, STRING_LITERAL("-42")) || (strlen(text) != 10) || (part == NULL)) {
+        return 1;
+    }
+    memcpy(part, "copy", 5);
+    if (strcmp(part, "copy") != 0) {
+        return 2;
+    }
+
+    /* The environment of the C runtime library holds the variables of the process. */
+    size = platform_environment_get_size(STRING_LITERAL("PATH"));
+    if ((size == PLATFORM_SIZE_INVALID) || (size == 0)) {
+        return 3;
+    }
+    if ((platform_environment_get_size(STRING_LITERAL("SHMO_NO_SUCH_VARIABLE")) != PLATFORM_SIZE_INVALID) ||
+        (error_code_get() != ERROR_CODE_VARIABLE_NOT_FOUND)) {
+        return 4;
+    }
+    return io_print(string_make(text, strlen(text))) ? 0 : 5;
+}

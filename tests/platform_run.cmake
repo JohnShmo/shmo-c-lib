@@ -1,0 +1,100 @@
+# Starts the test program of the platform layer in a new work directory, and examines the result.
+#
+# Give these values with the option -D before the option -P:
+#   PROGRAM  The file of the program shmo_platform_test.
+#   MODE     The tests to do: functions, streams, input, names, or environment.
+#   WORK     The directory that holds the work directory of each mode.
+#
+# EMULATOR is optional. It is the command that starts a program for a different system.
+# The file of the program and the arguments come after it.
+#
+# Each mode removes its work directory and makes it again. Thus each run starts with the same
+# files. The program gets only relative paths, because a program in WSL has a different path
+# for the same directory.
+
+foreach(name PROGRAM MODE WORK)
+    if(NOT DEFINED ${name})
+        message(FATAL_ERROR "Give ${name} with the option -D.")
+    endif()
+endforeach()
+
+set(directory "${WORK}/${MODE}")
+set(output_file "${WORK}/${MODE}-output.bin")
+set(error_file "${WORK}/${MODE}-error.bin")
+file(REMOVE_RECURSE "${directory}")
+file(MAKE_DIRECTORY "${directory}")
+
+# The names of the files have characters of 2, 3, and 4 bytes in UTF-8.
+set(characters "é中😀")
+
+if(MODE STREQUAL "functions")
+    set(arguments "")
+    file(MAKE_DIRECTORY "${directory}/fixture/inner")
+    file(WRITE "${directory}/fixture/alpha.txt" "alpha")
+    file(WRITE "${directory}/fixture/MixedCase.TXT" "")
+    file(WRITE "${directory}/fixture/été.txt" "accent")
+    file(WRITE "${directory}/fixture/中.txt" "middle")
+    file(WRITE "${directory}/fixture/😀.txt" "face")
+    file(WRITE "${directory}/fixture/inner/deep.txt" "deep")
+elseif(MODE STREQUAL "streams")
+    set(arguments --streams)
+elseif(MODE STREQUAL "input")
+    set(arguments --input)
+    # The text has no line end, because CMake writes a line end as CR LF on Windows.
+    file(WRITE "${directory}/input.txt" "input text ${characters}")
+    set(input_option INPUT_FILE "${directory}/input.txt")
+elseif(MODE STREQUAL "names")
+    set(arguments --names)
+    # The text has no line end, because CMake writes a line end as CR LF on Windows.
+    file(WRITE "${directory}/${characters}-in.txt" "from cmake")
+elseif(MODE STREQUAL "environment")
+    set(arguments --environment)
+    set(ENV{SHMO_PLATFORM_VALUE} "${characters} value=1")
+    # WSL gives a Windows variable to a Linux program only if WSLENV names the variable.
+    if(DEFINED ENV{WSLENV} AND NOT "$ENV{WSLENV}" STREQUAL "")
+        set(ENV{WSLENV} "$ENV{WSLENV}:SHMO_PLATFORM_VALUE")
+    else()
+        set(ENV{WSLENV} "SHMO_PLATFORM_VALUE")
+    endif()
+else()
+    message(FATAL_ERROR "MODE must be functions, streams, input, names, or environment.")
+endif()
+
+execute_process(COMMAND ${EMULATOR} "${PROGRAM}" ${arguments}
+    WORKING_DIRECTORY "${directory}"
+    ${input_option}
+    OUTPUT_FILE "${output_file}"
+    ERROR_FILE "${error_file}"
+    RESULT_VARIABLE status)
+
+if(NOT status STREQUAL "0")
+    file(READ "${error_file}" error_text)
+    message(FATAL_ERROR "The exit status is ${status}. The expected exit status is 0.\n${error_text}")
+endif()
+
+# Compares the bytes of a file with the expected bytes as hexadecimal digits.
+function(platform_bytes_compare file expected)
+    file(READ "${file}" actual HEX)
+    if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR "The bytes of ${file} are not the expected bytes.\n"
+            "Expected: ${expected}\nFound:    ${actual}")
+    endif()
+endfunction()
+
+if(MODE STREQUAL "streams")
+    # "output line\n", the characters and "\n", and 4096 copies of "0123456789abcdef".
+    string(REPEAT "30313233343536373839616263646566" 4096 pattern)
+    platform_bytes_compare("${output_file}" "6f7574707574206c696e650ac3a9e4b8adf09f98800a${pattern}")
+    # "error line\n", the Greek letter lambda and "\n", and "end\n".
+    platform_bytes_compare("${error_file}" "6572726f72206c696e650acebb0a656e640a")
+elseif(MODE STREQUAL "input")
+    # "20:", then "input text " and the characters.
+    platform_bytes_compare("${output_file}" "32303a696e707574207465787420c3a9e4b8adf09f9880")
+elseif(MODE STREQUAL "names")
+    set(written "${directory}/${characters}-out.txt")
+    if(NOT EXISTS "${written}")
+        message(FATAL_ERROR "The program did not make the file ${written}.")
+    endif()
+    # "from program\n"
+    platform_bytes_compare("${written}" "66726f6d2070726f6772616d0a")
+endif()

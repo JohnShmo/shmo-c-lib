@@ -1,0 +1,248 @@
+#ifndef SHMO_PLATFORM_H
+#define SHMO_PLATFORM_H
+
+/**
+ * @file
+ * Interface between the program and the operating system.
+ *
+ * The platform layer runs the program: it collects the arguments of the command line, and
+ * calls the function of the program. start.h declares the entry point that calls it.
+ *
+ * The platform layer also gives access to memory, to directories, and to facts about the
+ * process. file_io.h declares the functions for files and for the standard streams.
+ *
+ * A path is UTF-8 text with no terminator. The character `/` divides its parts on each system.
+ * A relative path starts at the work directory of the process. An empty path, a path that
+ * contains a zero byte, and a path of more than `PLATFORM_PATH_SIZE_MAX` bytes are failures.
+ *
+ * A function that fails sets the error code of the thread. Refer to error_code.h. Each function
+ * examines its arguments before it calls the system. A function that fails because of an
+ * argument does not write to its destination.
+ */
+
+#include "shmo/base.h"
+#include "shmo/memory_utilities.h"
+#include "shmo/string_utilities.h"
+
+/** The largest number of arguments that a process accepts. The name of the program is one of them. */
+#define PLATFORM_ARGUMENT_COUNT_MAX 4096
+
+/** The exit status of a process that stops because it has too many arguments. */
+#define PLATFORM_EXIT_ARGUMENTS_REFUSED 2
+
+/** The largest number of bytes in a path. */
+#define PLATFORM_PATH_SIZE_MAX 4095
+
+/** The largest number of bytes in the name of one entry of a directory. */
+#define PLATFORM_NAME_SIZE_MAX 765
+
+/** The result of a size function that fails. */
+#define PLATFORM_SIZE_INVALID USIZE_MAX
+
+/* ---------------------------------------------------------------------------------------------
+ * Memory
+ * ------------------------------------------------------------------------------------------ */
+
+/**
+ * Gets a block of memory from the system. This function is an allocator.
+ *
+ * Each byte of the block is zero. The block starts at an address that each type permits.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the size is zero.
+ * The code `ERROR_CODE_MEMORY_UNAVAILABLE` shows that the system gives no block of that size.
+ *
+ * @param size The number of bytes.
+ * @return The block, or a `Span` that has `NULL` data on failure.
+ */
+SHMO_API Span platform_memory_allocate(usize size);
+
+/**
+ * Gives a block back to the system.
+ *
+ * @param block The block, with the data and the size that `platform_memory_allocate` gave.
+ * @return `TRUE` on success. `FALSE` on failure, with `ERROR_CODE_ARGUMENT_INVALID` for a
+ *         block that has `NULL` data or that the system does not know.
+ */
+SHMO_API bool32 platform_memory_release(Span block);
+
+/* ---------------------------------------------------------------------------------------------
+ * Paths and directories
+ * ------------------------------------------------------------------------------------------ */
+
+/** The kind of the thing that a path names. */
+typedef enum PlatformPathKind {
+    /** The function failed. The error code tells the cause. */
+    PLATFORM_PATH_KIND_UNKNOWN,
+    /** Nothing has the path. */
+    PLATFORM_PATH_KIND_NONE,
+    /** A thing that is not a directory. */
+    PLATFORM_PATH_KIND_FILE,
+    /** A directory. */
+    PLATFORM_PATH_KIND_DIRECTORY
+} PlatformPathKind;
+
+/** An open directory. A `NULL` handle shows that the directory is not open. */
+typedef struct PlatformDirectory {
+    /** The state of the directory. It is in the destination of `platform_directory_open`. */
+    void* handle;
+} PlatformDirectory;
+
+/**
+ * Gives the kind of the thing that a path names. A path that nothing has is not a failure.
+ *
+ * The function can fail with the codes of a path, and with `ERROR_CODE_FILE_ACCESS_DENIED`
+ * and `ERROR_CODE_SYSTEM_FAILED`.
+ *
+ * @param path The path.
+ * @return The kind, or `PLATFORM_PATH_KIND_UNKNOWN` on failure.
+ */
+SHMO_API PlatformPathKind platform_path_kind_get(String path);
+
+/**
+ * Gives the size of the destination that `platform_directory_open` needs.
+ *
+ * @param path The path of the directory. The function examines only the text of the path.
+ * @return The number of bytes, or `PLATFORM_SIZE_INVALID` if the path has an error code of a path.
+ */
+SHMO_API usize platform_directory_open_size(String path);
+
+/**
+ * Opens a directory to read the names of its entries.
+ *
+ * The function can fail with these error codes, in addition to the codes of a path.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`.
+ * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination is smaller than the size
+ * that `platform_directory_open_size` gives.
+ * The code `ERROR_CODE_SPAN_MISALIGNED` shows that the destination does not start at an
+ * address that the state permits. An address that a pointer permits is sufficient.
+ * The code `ERROR_CODE_FILE_NOT_FOUND` shows that nothing has the path.
+ * The code `ERROR_CODE_PATH_NOT_DIRECTORY` shows that the path names a thing that is not a
+ * directory.
+ * The code `ERROR_CODE_FILE_ACCESS_DENIED` shows that the system does not permit the access.
+ *
+ * @param destination The block that receives the state of the directory. Keep it until the
+ *        call of `platform_directory_close`.
+ * @param path The path of the directory.
+ * @return The open directory, or a directory that has a `NULL` handle on failure.
+ */
+SHMO_API PlatformDirectory platform_directory_open(Span destination, String path);
+
+/**
+ * Gives the size of the next name that `platform_directory_read` gives.
+ *
+ * @param directory The open directory.
+ * @return The number of bytes. Zero shows that the directory has no more entries. On failure,
+ *         the result is `PLATFORM_SIZE_INVALID`, with the codes of `platform_directory_read`.
+ */
+SHMO_API usize platform_directory_read_size(PlatformDirectory directory);
+
+/**
+ * Gives the name of the next entry of a directory. The function does not give the names `.`
+ * and `..`. The sequence of the names comes from the system.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the handle or the data of the destination
+ * is `NULL`.
+ * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination is smaller than the name.
+ * The entry then stays the next entry.
+ * The code `ERROR_CODE_PATH_INVALID` shows that the name is not text that UTF-8 can hold.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
+ *
+ * @param destination The block that receives the name.
+ * @param directory The open directory.
+ * @return The name. After the last entry, the result is empty and has the data of the
+ *         destination. On failure, the result is a `String` that has `NULL` data.
+ */
+SHMO_API String platform_directory_read(Span destination, PlatformDirectory directory);
+
+/**
+ * Closes a directory that `platform_directory_open` opened.
+ *
+ * @param directory The open directory. After the call, the handle is not correct.
+ * @return `TRUE` on success. `FALSE` on failure, with `ERROR_CODE_ARGUMENT_INVALID` for a
+ *         `NULL` handle, and `ERROR_CODE_SYSTEM_FAILED` for an error of the system.
+ */
+SHMO_API bool32 platform_directory_close(PlatformDirectory directory);
+
+/* ---------------------------------------------------------------------------------------------
+ * The process
+ * ------------------------------------------------------------------------------------------ */
+
+/**
+ * Gives the size of the destination that `platform_process_path_get` needs.
+ *
+ * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
+ */
+SHMO_API usize platform_process_path_get_size(void);
+
+/**
+ * Gives the path of the executable file of the process. The character `/` divides its parts.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`.
+ * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination is smaller than the path.
+ * The code `ERROR_CODE_PATH_TOO_LONG` shows that the path has too many bytes.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
+ *
+ * @param destination The block that receives the path.
+ * @return The path, or a `String` that has `NULL` data on failure.
+ */
+SHMO_API String platform_process_path_get(Span destination);
+
+/**
+ * Gives the size of the destination that `platform_environment_get` needs.
+ *
+ * @param name The name of the environment variable.
+ * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
+ */
+SHMO_API usize platform_environment_get_size(String name);
+
+/**
+ * Gives the value of an environment variable of the process.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows a destination with `NULL` data, or a name that
+ * is not correct. A correct name has 1 to `PLATFORM_PATH_SIZE_MAX` bytes, and no zero byte or `=`.
+ * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination is smaller than the value.
+ * The code `ERROR_CODE_VARIABLE_NOT_FOUND` shows that the process has no variable with the name.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
+ *
+ * @param destination The block that receives the value.
+ * @param name The name of the variable. On Windows, the case of a letter in the name has no effect.
+ * @return The value, or a `String` that has `NULL` data on failure. An empty value has the
+ *         data of the destination.
+ */
+SHMO_API String platform_environment_get(Span destination, String name);
+
+/**
+ * The function that runs a program. `main` has this type.
+ *
+ * @param args The arguments of the command line in UTF-8.
+ * @return The exit status of the process.
+ */
+typedef i32 (*PlatformMainFunction)(StringList args);
+
+/**
+ * Runs a program, and then stops the process with the result of the program as its exit status.
+ * The start code of each executable calls this function one time. This function does not return.
+ *
+ * The function collects the arguments of the command line and gives them to the function of
+ * the program. If the process has more than `PLATFORM_ARGUMENT_COUNT_MAX` arguments, the
+ * function does not call the function of the program. It stops the process with the exit
+ * status `PLATFORM_EXIT_ARGUMENTS_REFUSED`.
+ *
+ * @param function The function of the program, usually `main`.
+ * @param stack On Linux, the address that the stack pointer has when the process starts. The
+ *        arguments are there. On Windows, the function does not read this value.
+ */
+SHMO_API COMPILER_NO_RETURN void platform_process_run(PlatformMainFunction function, const void* stack);
+
+/**
+ * Stops the process immediately. This function does not return.
+ *
+ * @param exitCode The status that the process gives to the operating system.
+ */
+SHMO_API COMPILER_NO_RETURN void platform_process_exit(i32 exitCode);
+
+#endif

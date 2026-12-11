@@ -1,0 +1,16 @@
+Checks: '-*,readability-identifier-naming'
+# Each header that is not a system header. The headers of the system and of the C compiler are
+# system headers, thus the check does not examine them.
+HeaderFilterRegex: '.*'
+CheckOptions:
+  readability-identifier-naming.FunctionCase: lower_case
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.UnionCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.TypedefCase: CamelCase
+  readability-identifier-naming.TypedefIgnoredRegexp: '^([iu](8|16|32|64|size|ptr)|bool(8|32)|f(32|64))$'
+  readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+  readability-identifier-naming.GlobalConstantCase: UPPER_CASE
+  readability-identifier-naming.ParameterCase: camelBack
+  readability-identifier-naming.MemberCase: camelBack
+  readability-identifier-naming.MemberIgnoredRegexp: '^_[a-z][a-zA-Z0-9]*$'

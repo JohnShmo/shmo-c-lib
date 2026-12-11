@@ -1,0 +1,887 @@
+/**
+ * @file
+ * The platform layer for Windows.
+ *
+ * Windows gives the arguments of the process as one text. The C runtime library usually
+ * divides that text. This file does that work with the functions of command_line.h.
+ */
+
+#include "shmo/command_line.h"
+#include "shmo/error_code.h"
+#include "shmo/file_io.h"
+#include "shmo/platform.h"
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+/* ---------------------------------------------------------------------------------------------
+ * Arguments
+ * ------------------------------------------------------------------------------------------ */
+
+/* The largest number of 16-bit units in a command line. Windows keeps the size of the
+ * command line in bytes as a 16-bit number. */
+#define WINDOWS_COMMAND_LINE_UNITS_MAX 32767
+
+/* The largest number of bytes that the arguments can have in UTF-8. One 16-bit unit gives
+ * a maximum of 3 bytes. A zero byte follows each argument. */
+#define WINDOWS_ARGUMENT_TEXT_SIZE ((WINDOWS_COMMAND_LINE_UNITS_MAX * 3) + PLATFORM_ARGUMENT_COUNT_MAX)
+
+/* The number of `String` objects that have sufficient bytes for the text of the arguments. */
+#define WINDOWS_ARGUMENT_TEXT_STRINGS ((WINDOWS_ARGUMENT_TEXT_SIZE + sizeof(String) - 1) / sizeof(String))
+
+STATIC_ASSERT(sizeof(WCHAR) == sizeof(u16), command_line_unit_size);
+
+/* The memory for the list of arguments and for the bytes of the arguments. */
+static String windowsArgumentStorage[PLATFORM_ARGUMENT_COUNT_MAX + WINDOWS_ARGUMENT_TEXT_STRINGS];
+
+/* Divides the command line of the process. Stops the process if it has too many arguments. */
+static StringList windows_arguments_collect(void) {
+    const u16* text = (const u16*)GetCommandLineW();
+    usize size = 0;
+    StringList arguments;
+
+    while (text[size] != 0) {
+        size += 1;
+    }
+    if (command_line_split_count(text, size) > PLATFORM_ARGUMENT_COUNT_MAX) {
+        platform_process_exit(PLATFORM_EXIT_ARGUMENTS_REFUSED);
+    }
+    arguments = command_line_split(SPAN_FROM_ARRAY(windowsArgumentStorage), text, size);
+    if (arguments.data == NULL) {
+        platform_process_exit(PLATFORM_EXIT_ARGUMENTS_REFUSED);
+    }
+    return arguments;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Process
+ * ------------------------------------------------------------------------------------------ */
+
+void platform_process_run(PlatformMainFunction function, const void* stack) {
+    UNUSED(stack);
+    ASSERT_ALWAYS(function != NULL);
+    platform_process_exit(function(windows_arguments_collect()));
+}
+
+void platform_process_exit(i32 exitCode) { ExitProcess((UINT)exitCode); }
+
+/* ---------------------------------------------------------------------------------------------
+ * Text and errors
+ * ------------------------------------------------------------------------------------------ */
+
+/* The number of 16-bit units for a path. A path in UTF-8 has at least as many bytes as units.
+ * The two units after the path hold the pattern that `FindFirstFileW` needs. */
+#define WINDOWS_PATH_UNITS (PLATFORM_PATH_SIZE_MAX + 3)
+
+/* The largest number of 16-bit units in the value of an environment variable, with the terminator. */
+#define WINDOWS_VARIABLE_UNITS 32768
+
+/* The number of bytes of console text that one conversion to UTF-16 gets. */
+#define WINDOWS_CONSOLE_CHUNK_SIZE 4096
+
+/* The largest number of bytes for one call of `ReadFile` or `WriteFile`. */
+#define WINDOWS_TRANSFER_SIZE_MAX 0x40000000u
+
+/* Sets the error code that agrees with an error of the system. */
+static void windows_error_set(DWORD error) {
+    ErrorCode code;
+
+    switch (error) {
+        /* Windows gives the directory error for a path below a file. */
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:
+        case ERROR_DIRECTORY:
+        case ERROR_BAD_NETPATH:
+        case ERROR_BAD_NET_NAME:
+            code = ERROR_CODE_FILE_NOT_FOUND;
+            break;
+        case ERROR_ACCESS_DENIED:
+        case ERROR_SHARING_VIOLATION:
+        case ERROR_LOCK_VIOLATION:
+        case ERROR_WRITE_PROTECT:
+            code = ERROR_CODE_FILE_ACCESS_DENIED;
+            break;
+        case ERROR_INVALID_NAME:
+        case ERROR_BAD_PATHNAME:
+        case ERROR_NO_UNICODE_TRANSLATION:
+            code = ERROR_CODE_PATH_INVALID;
+            break;
+        case ERROR_FILENAME_EXCED_RANGE:
+            code = ERROR_CODE_PATH_TOO_LONG;
+            break;
+        case ERROR_DISK_FULL:
+        case ERROR_HANDLE_DISK_FULL:
+            code = ERROR_CODE_STORAGE_FULL;
+            break;
+        case ERROR_NOT_ENOUGH_MEMORY:
+        case ERROR_OUTOFMEMORY:
+        case ERROR_COMMITMENT_LIMIT:
+            code = ERROR_CODE_MEMORY_UNAVAILABLE;
+            break;
+        case ERROR_ENVVAR_NOT_FOUND:
+            code = ERROR_CODE_VARIABLE_NOT_FOUND;
+            break;
+        case ERROR_INVALID_HANDLE:
+            code = ERROR_CODE_ARGUMENT_INVALID;
+            break;
+        default:
+            code = ERROR_CODE_SYSTEM_FAILED;
+            break;
+    }
+    error_code_set(code);
+}
+
+/* Examines the text of a path. Sets the error code and gives FALSE if the path is not correct. */
+static bool32 windows_path_check(String path) {
+    if ((path.data == NULL) && (path.size > 0)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    if (path.size == 0) {
+        error_code_set(ERROR_CODE_PATH_INVALID);
+        return FALSE;
+    }
+    if (path.size > PLATFORM_PATH_SIZE_MAX) {
+        error_code_set(ERROR_CODE_PATH_TOO_LONG);
+        return FALSE;
+    }
+    for (usize index = 0; index < path.size; index += 1) {
+        if (path.data[index] == '\0') {
+            error_code_set(ERROR_CODE_PATH_INVALID);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* Changes a path into UTF-16 with a terminator. `units` has `WINDOWS_PATH_UNITS` units.
+ * Gives the number of units without the terminator, or 0 on failure. */
+static usize windows_path_convert(WCHAR* units, String path) {
+    int count;
+
+    if (!windows_path_check(path)) {
+        return 0;
+    }
+    count =
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data, (int)path.size, units, WINDOWS_PATH_UNITS - 1);
+    if (count <= 0) {
+        error_code_set(ERROR_CODE_PATH_INVALID);
+        return 0;
+    }
+    units[count] = 0;
+    return (usize)count;
+}
+
+/* Gives the number of bytes of UTF-16 text in UTF-8. If UTF-8 cannot hold a unit of the text,
+ * the result is `PLATFORM_SIZE_INVALID` with the code `ERROR_CODE_PATH_INVALID`. */
+static usize windows_text_size(const WCHAR* units, usize count) {
+    int size;
+
+    if (count == 0) {
+        return 0;
+    }
+    size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, units, (int)count, NULL, 0, NULL, NULL);
+    if (size <= 0) {
+        error_code_set(ERROR_CODE_PATH_INVALID);
+        return PLATFORM_SIZE_INVALID;
+    }
+    return (usize)size;
+}
+
+/* Writes UTF-16 text into a destination as UTF-8. Gives the result, or `NULL` data on failure. */
+static String windows_text_write(Span destination, const WCHAR* units, usize count) {
+    usize size;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_make(NULL, 0);
+    }
+    size = windows_text_size(units, count);
+    if (size == PLATFORM_SIZE_INVALID) {
+        return string_make(NULL, 0);
+    }
+    if (size > destination.size) {
+        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
+        return string_make(NULL, 0);
+    }
+    if (size > 0) {
+        WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, units, (int)count, (char*)destination.data, (int)size, NULL,
+                            NULL);
+    }
+    return string_make((const char*)destination.data, size);
+}
+
+/* Gives the attributes of a path that `windows_path_convert` made, or `INVALID_FILE_ATTRIBUTES`. */
+static DWORD windows_attributes_get(const WCHAR* units) { return GetFileAttributesW(units); }
+
+/* Tells if a path that `windows_path_convert` made names a directory. */
+static bool32 windows_path_is_directory(const WCHAR* units) {
+    DWORD attributes = windows_attributes_get(units);
+
+    return (attributes != INVALID_FILE_ATTRIBUTES) && ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Files
+ * ------------------------------------------------------------------------------------------ */
+
+static IoFile windows_file_make(HANDLE handle) {
+    IoFile file;
+
+    file.handle = handle;
+    return file;
+}
+
+IoFile io_open(String path, IoFileMode mode) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    DWORD access;
+    DWORD share;
+    DWORD creation;
+    HANDLE handle;
+
+    if (!windows_path_convert(units, path)) {
+        return windows_file_make(NULL);
+    }
+    if (mode == IO_FILE_MODE_READ) {
+        access = GENERIC_READ;
+        share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        creation = OPEN_EXISTING;
+    } else if (mode == IO_FILE_MODE_WRITE) {
+        access = GENERIC_WRITE;
+        share = FILE_SHARE_READ | FILE_SHARE_DELETE;
+        creation = CREATE_ALWAYS;
+    } else {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return windows_file_make(NULL);
+    }
+
+    handle = CreateFileW(units, access, share, NULL, creation, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+
+        /* Windows gives the same error for a directory and for a file that it does not permit. */
+        if ((error == ERROR_ACCESS_DENIED) && windows_path_is_directory(units)) {
+            error_code_set(ERROR_CODE_FILE_IS_DIRECTORY);
+        } else {
+            windows_error_set(error);
+        }
+        return windows_file_make(NULL);
+    }
+    return windows_file_make(handle);
+}
+
+bool32 io_close(IoFile file) {
+    if (file.handle == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    if (!CloseHandle((HANDLE)file.handle)) {
+        windows_error_set(GetLastError());
+        return FALSE;
+    }
+    return TRUE;
+}
+
+usize io_read_size(IoFile file) {
+    LARGE_INTEGER size;
+    LARGE_INTEGER position;
+    LARGE_INTEGER zero;
+    u64 remaining;
+
+    if (file.handle == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return PLATFORM_SIZE_INVALID;
+    }
+    if (GetFileType((HANDLE)file.handle) != FILE_TYPE_DISK) {
+        error_code_set(ERROR_CODE_FILE_SIZE_UNKNOWN);
+        return PLATFORM_SIZE_INVALID;
+    }
+    zero.QuadPart = 0;
+    if (!GetFileSizeEx((HANDLE)file.handle, &size) ||
+        !SetFilePointerEx((HANDLE)file.handle, zero, &position, FILE_CURRENT)) {
+        windows_error_set(GetLastError());
+        return PLATFORM_SIZE_INVALID;
+    }
+    remaining = (size.QuadPart > position.QuadPart) ? (u64)(size.QuadPart - position.QuadPart) : 0;
+#if PLATFORM_POINTER_BITS == 32
+    if (remaining >= PLATFORM_SIZE_INVALID) {
+        error_code_set(ERROR_CODE_SIZE_OVERFLOW);
+        return PLATFORM_SIZE_INVALID;
+    }
+#endif
+    return (usize)remaining;
+}
+
+/* The bytes of console input that a read converted to UTF-8 and did not give yet. A console
+ * gives a full line of text. A small destination then gets the line in parts. The extra unit
+ * holds the second unit of a surrogate pair. */
+static char windowsConsoleBytes[(WINDOWS_CONSOLE_CHUNK_SIZE + 1) * 3];
+
+/* The position of the first byte that a read did not give, and the end of the bytes. */
+static usize windowsConsoleStart = 0;
+static usize windowsConsoleEnd = 0;
+
+/* Tells if the next unit of the console is the first unit of a line. */
+static bool32 windowsConsoleLineStart = TRUE;
+
+/* Reads text from a console in UTF-16, and gives it as UTF-8. A unit that is not a correct
+ * character shows as U+FFFD. The character Ctrl+Z at the start of a line ends the input. */
+static String windows_console_read(Span destination, HANDLE console) {
+    WCHAR units[WINDOWS_CONSOLE_CHUNK_SIZE + 1];
+    usize size;
+
+    if (windowsConsoleStart == windowsConsoleEnd) {
+        DWORD count = 0;
+        int bytes;
+
+        if (!ReadConsoleW(console, units, WINDOWS_CONSOLE_CHUNK_SIZE, &count, NULL)) {
+            windows_error_set(GetLastError());
+            return string_make(NULL, 0);
+        }
+
+        /* A surrogate pair stays together. */
+        if ((count > 0) && (units[count - 1] >= 0xD800) && (units[count - 1] <= 0xDBFF)) {
+            DWORD extra = 0;
+
+            if (!ReadConsoleW(console, units + count, 1, &extra, NULL)) {
+                windows_error_set(GetLastError());
+                return string_make(NULL, 0);
+            }
+            count += extra;
+        }
+        if ((count == 0) || (windowsConsoleLineStart && (units[0] == 0x1A))) {
+            return string_make((const char*)destination.data, 0);
+        }
+        windowsConsoleLineStart = (units[count - 1] == '\n');
+        bytes = WideCharToMultiByte(CP_UTF8, 0, units, (int)count, windowsConsoleBytes,
+                                    (int)sizeof(windowsConsoleBytes), NULL, NULL);
+        if (bytes <= 0) {
+            error_code_set(ERROR_CODE_SYSTEM_FAILED);
+            return string_make(NULL, 0);
+        }
+        windowsConsoleStart = 0;
+        windowsConsoleEnd = (usize)bytes;
+    }
+    size = MIN(destination.size, windowsConsoleEnd - windowsConsoleStart);
+    memory_copy(destination.data, windowsConsoleBytes + windowsConsoleStart, size);
+    windowsConsoleStart += size;
+    return string_make((const char*)destination.data, size);
+}
+
+String io_read(Span destination, IoFile file) {
+    DWORD request = (DWORD)MIN(destination.size, WINDOWS_TRANSFER_SIZE_MAX);
+    DWORD count = 0;
+    DWORD mode;
+
+    if ((file.handle == NULL) || (destination.data == NULL)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_make(NULL, 0);
+    }
+    if (request == 0) {
+        return string_make((const char*)destination.data, 0);
+    }
+    if (GetConsoleMode((HANDLE)file.handle, &mode)) {
+        return windows_console_read(destination, (HANDLE)file.handle);
+    }
+    if (!ReadFile((HANDLE)file.handle, destination.data, request, &count, NULL)) {
+        DWORD error = GetLastError();
+
+        /* A pipe whose writer closed it has no more bytes. */
+        if (error == ERROR_BROKEN_PIPE) {
+            return string_make((const char*)destination.data, 0);
+        }
+        error_code_set(((error == ERROR_ACCESS_DENIED) || (error == ERROR_INVALID_HANDLE)) ? ERROR_CODE_ARGUMENT_INVALID
+                                                                                           : ERROR_CODE_SYSTEM_FAILED);
+        return string_make(NULL, 0);
+    }
+    return string_make((const char*)destination.data, count);
+}
+
+/* Writes text to a console in UTF-16. A byte that is not correct UTF-8 shows as U+FFFD. */
+static bool32 windows_console_write(HANDLE console, String bytes) {
+    WCHAR units[WINDOWS_CONSOLE_CHUNK_SIZE];
+    usize start = 0;
+
+    while (start < bytes.size) {
+        usize end = start + MIN(bytes.size - start, WINDOWS_CONSOLE_CHUNK_SIZE);
+        int count;
+        int written = 0;
+
+        /* A chunk ends before a character, not in it. If the text is not correct UTF-8, the last
+         * three bytes can have no start of a character. The chunk then keeps all bytes. */
+        if (end < bytes.size) {
+            usize cut = end;
+
+            while ((cut > start) && ((end - cut) < 3) && (((u8)bytes.data[cut] & 0xC0) == 0x80)) {
+                cut -= 1;
+            }
+            if ((cut > start) && (((u8)bytes.data[cut] & 0xC0) != 0x80)) {
+                end = cut;
+            }
+        }
+        count =
+            MultiByteToWideChar(CP_UTF8, 0, bytes.data + start, (int)(end - start), units, WINDOWS_CONSOLE_CHUNK_SIZE);
+        if (count <= 0) {
+            error_code_set(ERROR_CODE_SYSTEM_FAILED);
+            return FALSE;
+        }
+        while (written < count) {
+            DWORD done = 0;
+
+            if (!WriteConsoleW(console, units + written, (DWORD)(count - written), &done, NULL) || (done == 0)) {
+                windows_error_set(GetLastError());
+                return FALSE;
+            }
+            written += (int)done;
+        }
+        start = end;
+    }
+    return TRUE;
+}
+
+bool32 io_write(IoFile file, String bytes) {
+    DWORD mode;
+    usize total = 0;
+
+    if ((file.handle == NULL) || ((bytes.data == NULL) && (bytes.size > 0))) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    if (bytes.size == 0) {
+        return TRUE;
+    }
+    if (GetConsoleMode((HANDLE)file.handle, &mode)) {
+        return windows_console_write((HANDLE)file.handle, bytes);
+    }
+    while (total < bytes.size) {
+        DWORD request = (DWORD)MIN(bytes.size - total, WINDOWS_TRANSFER_SIZE_MAX);
+        DWORD count = 0;
+
+        if (!WriteFile((HANDLE)file.handle, bytes.data + total, request, &count, NULL)) {
+            DWORD error = GetLastError();
+
+            if (error == ERROR_ACCESS_DENIED) {
+                error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+            } else if ((error == ERROR_DISK_FULL) || (error == ERROR_HANDLE_DISK_FULL)) {
+                error_code_set(ERROR_CODE_STORAGE_FULL);
+            } else {
+                error_code_set(ERROR_CODE_SYSTEM_FAILED);
+            }
+            return FALSE;
+        }
+        if (count == 0) {
+            error_code_set(ERROR_CODE_SYSTEM_FAILED);
+            return FALSE;
+        }
+        total += count;
+    }
+    return TRUE;
+}
+
+bool32 io_remove(String path) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+
+    if (!windows_path_convert(units, path)) {
+        return FALSE;
+    }
+    if (!DeleteFileW(units)) {
+        DWORD error = GetLastError();
+
+        if ((error == ERROR_ACCESS_DENIED) && windows_path_is_directory(units)) {
+            error_code_set(ERROR_CODE_FILE_IS_DIRECTORY);
+        } else {
+            windows_error_set(error);
+        }
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Standard streams
+ * ------------------------------------------------------------------------------------------ */
+
+IoFile io_stream_get(IoStream stream) {
+    HANDLE handle;
+
+    if (stream == IO_STREAM_INPUT) {
+        handle = GetStdHandle(STD_INPUT_HANDLE);
+    } else if (stream == IO_STREAM_OUTPUT) {
+        handle = GetStdHandle(STD_OUTPUT_HANDLE);
+    } else if (stream == IO_STREAM_ERROR) {
+        handle = GetStdHandle(STD_ERROR_HANDLE);
+    } else {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return windows_file_make(NULL);
+    }
+    if ((handle == NULL) || (handle == INVALID_HANDLE_VALUE)) {
+        error_code_set(ERROR_CODE_STREAM_UNAVAILABLE);
+        return windows_file_make(NULL);
+    }
+    return windows_file_make(handle);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Memory
+ * ------------------------------------------------------------------------------------------ */
+
+Span platform_memory_allocate(usize size) {
+    void* data;
+
+    if (size == 0) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return memory_span_make(NULL, 0);
+    }
+    data = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (data == NULL) {
+        error_code_set(ERROR_CODE_MEMORY_UNAVAILABLE);
+        return memory_span_make(NULL, 0);
+    }
+    return memory_span_make(data, size);
+}
+
+bool32 platform_memory_release(Span block) {
+    if ((block.data == NULL) || !VirtualFree(block.data, 0, MEM_RELEASE)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Paths and directories
+ * ------------------------------------------------------------------------------------------ */
+
+/* The state of an open directory. `FindFirstFileW` gives the first entry, thus the state keeps
+ * the next entry until a read takes it. */
+typedef struct WindowsDirectory {
+    HANDLE search;
+    bool32 hasEntry;
+    WIN32_FIND_DATAW entry;
+} WindowsDirectory;
+
+PlatformPathKind platform_path_kind_get(String path) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    DWORD attributes;
+
+    if (!windows_path_convert(units, path)) {
+        return PLATFORM_PATH_KIND_UNKNOWN;
+    }
+    attributes = windows_attributes_get(units);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+
+        if ((error == ERROR_FILE_NOT_FOUND) || (error == ERROR_PATH_NOT_FOUND) || (error == ERROR_DIRECTORY) ||
+            (error == ERROR_BAD_NETPATH) || (error == ERROR_BAD_NET_NAME)) {
+            return PLATFORM_PATH_KIND_NONE;
+        }
+        windows_error_set(error);
+        return PLATFORM_PATH_KIND_UNKNOWN;
+    }
+    return ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) ? PLATFORM_PATH_KIND_DIRECTORY : PLATFORM_PATH_KIND_FILE;
+}
+
+usize platform_directory_open_size(String path) {
+    if (!windows_path_check(path)) {
+        return PLATFORM_SIZE_INVALID;
+    }
+    return sizeof(WindowsDirectory);
+}
+
+static PlatformDirectory windows_directory_make(WindowsDirectory* state) {
+    PlatformDirectory directory;
+
+    directory.handle = state;
+    return directory;
+}
+
+/* Tells if a name is `.` or `..`. */
+static bool32 windows_name_is_special(const WCHAR* name) {
+    return (name[0] == L'.') && ((name[1] == 0) || ((name[1] == L'.') && (name[2] == 0)));
+}
+
+/* Moves to the next entry that is not `.` or `..`. Gives FALSE on an error of the system. */
+static bool32 windows_directory_skip(WindowsDirectory* state) {
+    while (state->hasEntry && windows_name_is_special(state->entry.cFileName)) {
+        if (!FindNextFileW(state->search, &state->entry)) {
+            DWORD error = GetLastError();
+
+            state->hasEntry = FALSE;
+            if (error != ERROR_NO_MORE_FILES) {
+                windows_error_set(error);
+                return FALSE;
+            }
+        }
+    }
+    return TRUE;
+}
+
+PlatformDirectory platform_directory_open(Span destination, String path) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    WindowsDirectory state;
+    usize count;
+    DWORD attributes;
+
+    count = windows_path_convert(units, path);
+    if (count == 0) {
+        return windows_directory_make(NULL);
+    }
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return windows_directory_make(NULL);
+    }
+    if (destination.size < sizeof(WindowsDirectory)) {
+        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
+        return windows_directory_make(NULL);
+    }
+    if (((uptr)destination.data % COMPILER_ALIGN_OF(WindowsDirectory)) != 0) {
+        error_code_set(ERROR_CODE_SPAN_MISALIGNED);
+        return windows_directory_make(NULL);
+    }
+
+    attributes = windows_attributes_get(units);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        windows_error_set(GetLastError());
+        return windows_directory_make(NULL);
+    }
+    if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        error_code_set(ERROR_CODE_PATH_NOT_DIRECTORY);
+        return windows_directory_make(NULL);
+    }
+
+    /* The pattern `*` after the path selects each entry. */
+    if ((units[count - 1] != L'/') && (units[count - 1] != L'\\')) {
+        units[count] = L'/';
+        count += 1;
+    }
+    units[count] = L'*';
+    units[count + 1] = 0;
+
+    state.search = FindFirstFileW(units, &state.entry);
+    state.hasEntry = TRUE;
+    if (state.search == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+
+        /* The root of a drive has no entries `.` and `..`, thus it can have no entries. */
+        if (error != ERROR_FILE_NOT_FOUND) {
+            windows_error_set(error);
+            return windows_directory_make(NULL);
+        }
+        state.hasEntry = FALSE;
+    }
+    if (!windows_directory_skip(&state)) {
+        if (state.search != INVALID_HANDLE_VALUE) {
+            FindClose(state.search);
+        }
+        return windows_directory_make(NULL);
+    }
+    memory_copy(destination.data, &state, sizeof(state));
+    return windows_directory_make((WindowsDirectory*)destination.data);
+}
+
+/* Gives the number of units in the name of the next entry. */
+static usize windows_directory_name_units(const WindowsDirectory* state) {
+    usize count = 0;
+
+    while ((count < MAX_PATH) && (state->entry.cFileName[count] != 0)) {
+        count += 1;
+    }
+    return count;
+}
+
+usize platform_directory_read_size(PlatformDirectory directory) {
+    WindowsDirectory* state = (WindowsDirectory*)directory.handle;
+
+    if (state == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return PLATFORM_SIZE_INVALID;
+    }
+    if (!state->hasEntry) {
+        return 0;
+    }
+    return windows_text_size(state->entry.cFileName, windows_directory_name_units(state));
+}
+
+String platform_directory_read(Span destination, PlatformDirectory directory) {
+    WindowsDirectory* state = (WindowsDirectory*)directory.handle;
+    String name;
+
+    if ((state == NULL) || (destination.data == NULL)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_make(NULL, 0);
+    }
+    if (!state->hasEntry) {
+        return string_make((const char*)destination.data, 0);
+    }
+    name = windows_text_write(destination, state->entry.cFileName, windows_directory_name_units(state));
+    if (name.data == NULL) {
+        return name;
+    }
+    if (!FindNextFileW(state->search, &state->entry)) {
+        DWORD error = GetLastError();
+
+        state->hasEntry = FALSE;
+        if (error != ERROR_NO_MORE_FILES) {
+            windows_error_set(error);
+            return string_make(NULL, 0);
+        }
+    }
+    if (!windows_directory_skip(state)) {
+        return string_make(NULL, 0);
+    }
+    return name;
+}
+
+bool32 platform_directory_close(PlatformDirectory directory) {
+    WindowsDirectory* state = (WindowsDirectory*)directory.handle;
+
+    if (state == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    if ((state->search != INVALID_HANDLE_VALUE) && !FindClose(state->search)) {
+        windows_error_set(GetLastError());
+        return FALSE;
+    }
+    state->search = INVALID_HANDLE_VALUE;
+    state->hasEntry = FALSE;
+    return TRUE;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The process
+ * ------------------------------------------------------------------------------------------ */
+
+/* Gets the path of the executable in UTF-16. `units` has `WINDOWS_PATH_UNITS` units.
+ * Gives the number of units, or 0 on failure. */
+static usize windows_process_path_units(WCHAR* units) {
+    DWORD count = GetModuleFileNameW(NULL, units, WINDOWS_PATH_UNITS);
+
+    if (count == 0) {
+        windows_error_set(GetLastError());
+        return 0;
+    }
+    if ((count >= WINDOWS_PATH_UNITS) || (count > PLATFORM_PATH_SIZE_MAX)) {
+        error_code_set(ERROR_CODE_PATH_TOO_LONG);
+        return 0;
+    }
+    for (DWORD index = 0; index < count; index += 1) {
+        if (units[index] == L'\\') {
+            units[index] = L'/';
+        }
+    }
+    return count;
+}
+
+usize platform_process_path_get_size(void) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    usize count = windows_process_path_units(units);
+    usize size;
+
+    if (count == 0) {
+        return PLATFORM_SIZE_INVALID;
+    }
+    size = windows_text_size(units, count);
+    if ((size != PLATFORM_SIZE_INVALID) && (size > PLATFORM_PATH_SIZE_MAX)) {
+        error_code_set(ERROR_CODE_PATH_TOO_LONG);
+        return PLATFORM_SIZE_INVALID;
+    }
+    return size;
+}
+
+String platform_process_path_get(Span destination) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    usize count;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_make(NULL, 0);
+    }
+    count = windows_process_path_units(units);
+    if (count == 0) {
+        return string_make(NULL, 0);
+    }
+    if (windows_text_size(units, count) > PLATFORM_PATH_SIZE_MAX) {
+        error_code_set(ERROR_CODE_PATH_TOO_LONG);
+        return string_make(NULL, 0);
+    }
+    return windows_text_write(destination, units, count);
+}
+
+/* Gets the value of an environment variable in UTF-16. `value` has `WINDOWS_VARIABLE_UNITS`
+ * units. Gives the number of units, or `PLATFORM_SIZE_INVALID` on failure. */
+static usize windows_variable_units(WCHAR* value, String name) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    int count;
+    DWORD size;
+
+    if ((name.data == NULL) || (name.size == 0) || (name.size > PLATFORM_PATH_SIZE_MAX)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return PLATFORM_SIZE_INVALID;
+    }
+    for (usize index = 0; index < name.size; index += 1) {
+        if ((name.data[index] == '\0') || (name.data[index] == '=')) {
+            error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+            return PLATFORM_SIZE_INVALID;
+        }
+    }
+    count =
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.data, (int)name.size, units, WINDOWS_PATH_UNITS - 1);
+    if (count <= 0) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return PLATFORM_SIZE_INVALID;
+    }
+    units[count] = 0;
+
+    /* A variable with an empty value also gives 0. Only the error tells the two cases apart. */
+    SetLastError(ERROR_SUCCESS);
+    size = GetEnvironmentVariableW(units, value, WINDOWS_VARIABLE_UNITS);
+    if (size == 0) {
+        DWORD error = GetLastError();
+
+        if (error != ERROR_SUCCESS) {
+            windows_error_set(error);
+            return PLATFORM_SIZE_INVALID;
+        }
+    }
+    if (size >= WINDOWS_VARIABLE_UNITS) {
+        error_code_set(ERROR_CODE_SYSTEM_FAILED);
+        return PLATFORM_SIZE_INVALID;
+    }
+    return size;
+}
+
+usize platform_environment_get_size(String name) {
+    WCHAR value[WINDOWS_VARIABLE_UNITS];
+    usize count = windows_variable_units(value, name);
+    usize size;
+
+    if (count == PLATFORM_SIZE_INVALID) {
+        return PLATFORM_SIZE_INVALID;
+    }
+    size = windows_text_size(value, count);
+    if (size == PLATFORM_SIZE_INVALID) {
+        error_code_set(ERROR_CODE_SYSTEM_FAILED);
+    }
+    return size;
+}
+
+String platform_environment_get(Span destination, String name) {
+    WCHAR value[WINDOWS_VARIABLE_UNITS];
+    usize count;
+    String result;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_make(NULL, 0);
+    }
+    count = windows_variable_units(value, name);
+    if (count == PLATFORM_SIZE_INVALID) {
+        return string_make(NULL, 0);
+    }
+    result = windows_text_write(destination, value, count);
+    if ((result.data == NULL) && (error_code_get() == ERROR_CODE_PATH_INVALID)) {
+        error_code_set(ERROR_CODE_SYSTEM_FAILED);
+    }
+    return result;
+}
