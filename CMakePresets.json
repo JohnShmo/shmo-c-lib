@@ -1,0 +1,90 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": { "major": 4, "minor": 0, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+            }
+        },
+        {
+            "name": "clang",
+            "hidden": true,
+            "inherits": "base",
+            "cacheVariables": { "CMAKE_C_COMPILER": "clang" }
+        },
+        {
+            "name": "gcc",
+            "hidden": true,
+            "inherits": "base",
+            "cacheVariables": { "CMAKE_C_COMPILER": "gcc" }
+        },
+        {
+            "name": "msvc",
+            "hidden": true,
+            "inherits": "base",
+            "cacheVariables": { "CMAKE_C_COMPILER": "cl" }
+        },
+        {
+            "name": "debug",
+            "hidden": true,
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "release",
+            "hidden": true,
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+        {
+            "name": "linux-x64",
+            "hidden": true,
+            "inherits": "clang",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+            "cacheVariables": {
+                "CMAKE_SYSTEM_NAME": "Linux",
+                "CMAKE_SYSTEM_PROCESSOR": "x86_64",
+                "CMAKE_C_COMPILER_TARGET": "x86_64-linux-gnu",
+                "CMAKE_TRY_COMPILE_TARGET_TYPE": "STATIC_LIBRARY",
+                "CMAKE_LINKER_TYPE": "LLD"
+            }
+        },
+        { "name": "clang-debug", "displayName": "Clang, Debug", "inherits": ["clang", "debug"] },
+        { "name": "clang-release", "displayName": "Clang, Release", "inherits": ["clang", "release"] },
+        { "name": "gcc-debug", "displayName": "GCC, Debug", "inherits": ["gcc", "debug"] },
+        { "name": "gcc-release", "displayName": "GCC, Release", "inherits": ["gcc", "release"] },
+        { "name": "msvc-debug", "displayName": "MSVC, Debug", "inherits": ["msvc", "debug"] },
+        { "name": "msvc-release", "displayName": "MSVC, Release", "inherits": ["msvc", "release"] },
+        { "name": "linux-x64-debug", "displayName": "Clang for Linux x64, Debug", "inherits": ["linux-x64", "debug"] },
+        { "name": "linux-x64-release", "displayName": "Clang for Linux x64, Release", "inherits": ["linux-x64", "release"] }
+    ],
+    "buildPresets": [
+        { "name": "clang-debug", "configurePreset": "clang-debug" },
+        { "name": "clang-release", "configurePreset": "clang-release" },
+        { "name": "gcc-debug", "configurePreset": "gcc-debug" },
+        { "name": "gcc-release", "configurePreset": "gcc-release" },
+        { "name": "msvc-debug", "configurePreset": "msvc-debug" },
+        { "name": "msvc-release", "configurePreset": "msvc-release" },
+        { "name": "linux-x64-debug", "configurePreset": "linux-x64-debug" },
+        { "name": "linux-x64-release", "configurePreset": "linux-x64-release" }
+    ],
+    "testPresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "output": { "outputOnFailure": true }
+        },
+        { "name": "clang-debug", "inherits": "base", "configurePreset": "clang-debug" },
+        { "name": "clang-release", "inherits": "base", "configurePreset": "clang-release" },
+        { "name": "gcc-debug", "inherits": "base", "configurePreset": "gcc-debug" },
+        { "name": "gcc-release", "inherits": "base", "configurePreset": "gcc-release" },
+        { "name": "msvc-debug", "inherits": "base", "configurePreset": "msvc-debug" },
+        { "name": "msvc-release", "inherits": "base", "configurePreset": "msvc-release" },
+        { "name": "linux-x64-debug", "inherits": "base", "configurePreset": "linux-x64-debug" },
+        { "name": "linux-x64-release", "inherits": "base", "configurePreset": "linux-x64-release" }
+    ]
+}

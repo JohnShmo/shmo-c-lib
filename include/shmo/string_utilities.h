@@ -1,0 +1,448 @@
+#ifndef SHMO_STRING_UTILITIES_H
+#define SHMO_STRING_UTILITIES_H
+
+/**
+ * @file
+ * Operations on strings.
+ *
+ * A `String` refers to bytes that it does not own, and no function changes these bytes.
+ * A function that makes a string writes it into a destination `Span` that the caller gives.
+ * For each such function, a function that has the suffix `_size` gives the necessary size.
+ *
+ * The destination can overlap the input strings. The function then keeps the bytes of each
+ * input string until it copies them. If it cannot do this, it fails.
+ *
+ * A function that fails sets the error code of the thread, and it does not write to the
+ * destination. Refer to error_code.h.
+ */
+
+#include "shmo/base.h"
+#include "shmo/collection.h"
+#include "shmo/memory_utilities.h"
+
+/** A sequence of bytes that a function can read but cannot change. It has no terminator. */
+typedef struct String {
+    /** The first byte. The value can be `NULL` only if `size` is zero. */
+    const char* data;
+    /** The number of bytes. */
+    usize size;
+} String;
+
+/**
+ * The collections of strings. A `StringList` is a sequence of strings that a function can read
+ * but cannot change. A `StringArray` is a sequence of strings that a function can change.
+ * The functions are `string_list_make`, `string_array_make`, and `string_list_from_array`.
+ */
+COLLECTION_TYPEDEF(String, String, string);
+
+/** The result of a search that finds no occurrence. */
+#define STRING_INDEX_NONE USIZE_MAX
+
+/** The result of a size function that fails. */
+#define STRING_SIZE_INVALID USIZE_MAX
+
+/** Gives a `String` for a string literal. Use it as an expression in a function. */
+#define STRING_LITERAL(literal) string_make(("" literal ""), sizeof(literal) - 1)
+
+/** Gives the initial value of a `String` object for a string literal. */
+#define STRING_INITIALIZER(literal) {("" literal ""), sizeof(literal) - 1}
+
+/* ---------------------------------------------------------------------------------------------
+ * Strings that use the bytes of their inputs
+ * ------------------------------------------------------------------------------------------ */
+
+/**
+ * Makes a `String` from its parts.
+ *
+ * @param data The first byte. It can be `NULL` only if `size` is zero.
+ * @param size The number of bytes.
+ * @return The `String`.
+ */
+static inline String string_make(const char* data, usize size) {
+    String text;
+
+    text.data = data;
+    text.size = size;
+    return text;
+}
+
+/**
+ * Makes a `String` from a C string.
+ *
+ * @param text A sequence of bytes that ends with a zero byte. It can be `NULL`.
+ * @return The bytes before the zero byte. The result is empty if `text` is `NULL`.
+ */
+SHMO_API String string_from_terminated(const char* text);
+
+/**
+ * Tells if a string has no bytes.
+ *
+ * @param text The string.
+ * @return `TRUE` if the size is zero, and `FALSE` if not.
+ */
+static inline bool32 string_is_empty(String text) { return text.size == 0; }
+
+/**
+ * Tells if two strings contain the same bytes.
+ *
+ * @param left The first string.
+ * @param right The second string.
+ * @return `TRUE` if the sizes and all bytes are equal, and `FALSE` if not.
+ */
+SHMO_API bool32 string_match(String left, String right);
+
+/**
+ * Compares two strings byte by byte. Each byte is an unsigned number.
+ *
+ * @param left The first string.
+ * @param right The second string.
+ * @return Zero if the strings are equal. A negative number if `left` comes first in sequence.
+ *         A positive number if `right` comes first. A string comes before each longer string
+ *         that starts with it.
+ */
+SHMO_API i32 string_compare(String left, String right);
+
+/**
+ * Tells if a string starts with a different string.
+ *
+ * @param text The string to examine.
+ * @param prefix The bytes to look for. An empty prefix gives `TRUE`.
+ * @return `TRUE` if the first bytes of `text` are equal to `prefix`, and `FALSE` if not.
+ */
+SHMO_API bool32 string_starts_with(String text, String prefix);
+
+/**
+ * Tells if a string ends with a different string.
+ *
+ * @param text The string to examine.
+ * @param suffix The bytes to look for. An empty suffix gives `TRUE`.
+ * @return `TRUE` if the last bytes of `text` are equal to `suffix`, and `FALSE` if not.
+ */
+SHMO_API bool32 string_ends_with(String text, String suffix);
+
+/**
+ * Finds the first occurrence of a pattern in a string.
+ *
+ * @param text The string to examine.
+ * @param pattern The bytes to look for. An empty pattern occurs at the position zero.
+ * @return The position of the first byte of the occurrence, or `STRING_INDEX_NONE`.
+ */
+SHMO_API usize string_find(String text, String pattern);
+
+/**
+ * Finds the last occurrence of a pattern in a string.
+ *
+ * @param text The string to examine.
+ * @param pattern The bytes to look for. An empty pattern occurs at the position `text.size`.
+ * @return The position of the first byte of the occurrence, or `STRING_INDEX_NONE`.
+ */
+SHMO_API usize string_find_last(String text, String pattern);
+
+/**
+ * Gives a part of a string.
+ *
+ * @param text The string.
+ * @param start The position of the first byte of the part.
+ * @param end The position after the last byte of the part.
+ * @return The part. If `start` is larger than `end`, or `end` is larger than `text.size`,
+ *         the function sets `ERROR_CODE_RANGE_INVALID` and gives a `String` that has `NULL` data.
+ */
+SHMO_API String string_slice(String text, usize start, usize end);
+
+/**
+ * Removes the white space at the start and at the end of a string. White space is a space,
+ * a tab, a line feed, a vertical tab, a form feed, or a carriage return.
+ *
+ * @param text The string.
+ * @return The part of the string between the white space.
+ */
+SHMO_API String string_trim(String text);
+
+/**
+ * Removes the white space at the start of a string.
+ *
+ * @param text The string.
+ * @return The part of the string after the white space.
+ */
+SHMO_API String string_trim_start(String text);
+
+/**
+ * Removes the white space at the end of a string.
+ *
+ * @param text The string.
+ * @return The part of the string before the white space.
+ */
+SHMO_API String string_trim_end(String text);
+
+/**
+ * Divides a string at the first occurrence of a separator.
+ *
+ * @param text The string.
+ * @param separator The bytes to look for. An empty separator does not occur in a string.
+ * @param before Receives the part before the separator. Without a separator, it receives `text`.
+ * @param after Receives the part after the separator. Without a separator, it receives the
+ *        empty string at the end of `text`.
+ * @return `TRUE` if the string contains the separator, and `FALSE` if not.
+ */
+SHMO_API bool32 string_cut(String text, String separator, String* before, String* after);
+
+/* ---------------------------------------------------------------------------------------------
+ * Strings that the function writes into a destination
+ *
+ * Each function gives a `String` or a pointer that refers to the start of the destination.
+ * On failure, the data of the `String` or the pointer is `NULL`.
+ *
+ * Each function can fail with three error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`.
+ * It also shows that a string that has bytes has `NULL` data.
+ * The code `ERROR_CODE_SIZE_OVERFLOW` shows that the result is too large for a `usize`.
+ * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination has fewer bytes than the result.
+ *
+ * Each size function gives `STRING_SIZE_INVALID` on failure.
+ * ------------------------------------------------------------------------------------------ */
+
+/**
+ * Gives the size of the destination that `string_copy` needs.
+ *
+ * @param text The string to copy.
+ * @return The number of bytes.
+ */
+SHMO_API usize string_copy_size(String text);
+
+/**
+ * Copies a string into a destination.
+ *
+ * @param destination The block that receives the bytes. It can overlap `text`.
+ * @param text The string to copy.
+ * @return The copy, or a `String` that has `NULL` data on failure.
+ */
+SHMO_API String string_copy(Span destination, String text);
+
+/**
+ * Gives the size of the destination that `string_concatenate` needs.
+ *
+ * @param left The first string.
+ * @param right The second string.
+ * @return The number of bytes, or `STRING_SIZE_INVALID` on failure.
+ */
+SHMO_API usize string_concatenate_size(String left, String right);
+
+/**
+ * Writes two strings one after the other into a destination.
+ *
+ * @param destination The block that receives the bytes. It can overlap the two strings.
+ * @param left The first string.
+ * @param right The second string.
+ * @return The result, or a `String` that has `NULL` data on failure. The function fails with
+ *         `ERROR_CODE_SPAN_OVERLAP` if each string has bytes where the result puts the
+ *         other string.
+ */
+SHMO_API String string_concatenate(Span destination, String left, String right);
+
+/**
+ * Gives the size of the destination that `string_join` needs.
+ *
+ * @param parts The strings to join. It can be `NULL` only if `count` is zero.
+ * @param count The number of strings.
+ * @param separator The string to put between each two strings.
+ * @return The number of bytes, or `STRING_SIZE_INVALID` on failure.
+ */
+SHMO_API usize string_join_size(const String* parts, usize count, String separator);
+
+/**
+ * Writes a sequence of strings into a destination, with a separator between each two strings.
+ *
+ * The function writes the strings from the first to the last, or from the last to the first.
+ * It selects the sequence that keeps the bytes of each string until it copies them.
+ *
+ * @param destination The block that receives the bytes. It can overlap the strings and the
+ *        separator. It must not overlap the array `parts`.
+ * @param parts The strings to join. It can be `NULL` only if `count` is zero.
+ * @param count The number of strings.
+ * @param separator The string to put between each two strings.
+ * @return The result, or a `String` that has `NULL` data on failure. The function fails with
+ *         `ERROR_CODE_SPAN_OVERLAP` if the two sequences each change a string before its copy.
+ */
+SHMO_API String string_join(Span destination, const String* parts, usize count, String separator);
+
+/**
+ * Gives the size of the destination that `string_repeat` needs.
+ *
+ * @param text The string to repeat.
+ * @param count The number of copies.
+ * @return The number of bytes, or `STRING_SIZE_INVALID` on failure.
+ */
+SHMO_API usize string_repeat_size(String text, usize count);
+
+/**
+ * Writes a number of copies of a string one after the other into a destination.
+ *
+ * @param destination The block that receives the bytes. It can overlap `text`.
+ * @param text The string to repeat.
+ * @param count The number of copies.
+ * @return The result, or a `String` that has `NULL` data on failure.
+ */
+SHMO_API String string_repeat(Span destination, String text, usize count);
+
+/**
+ * Gives the size of the destination that `string_replace` needs.
+ *
+ * @param text The string to examine.
+ * @param pattern The bytes to look for. It must not be empty.
+ * @param replacement The bytes to put in the position of each occurrence.
+ * @return The number of bytes, or `STRING_SIZE_INVALID` on failure.
+ */
+SHMO_API usize string_replace_size(String text, String pattern, String replacement);
+
+/**
+ * Writes a string into a destination with each occurrence of a pattern replaced.
+ *
+ * The function looks for the occurrences from the start of the string. An occurrence does not
+ * start in a different occurrence.
+ *
+ * @param destination The block that receives the bytes. It can overlap `text`. The function
+ *        can use all its bytes while it operates.
+ * @param text The string to examine.
+ * @param pattern The bytes to look for. An empty pattern gives `ERROR_CODE_ARGUMENT_INVALID`.
+ * @param replacement The bytes to put in the position of each occurrence.
+ * @return The result, or a `String` that has `NULL` data on failure. The function fails with
+ *         `ERROR_CODE_SPAN_OVERLAP` in two conditions. The first is that `pattern` or
+ *         `replacement` has bytes where the function writes. The second is that `text` starts
+ *         before the destination, overlaps it, and is larger than it.
+ */
+SHMO_API String string_replace(Span destination, String text, String pattern, String replacement);
+
+/**
+ * Gives the size of the destination that `string_to_upper` needs.
+ *
+ * @param text The string to change.
+ * @return The number of bytes.
+ */
+SHMO_API usize string_to_upper_size(String text);
+
+/**
+ * Writes a string into a destination with each ASCII letter in upper case.
+ *
+ * @param destination The block that receives the bytes. It can overlap `text`.
+ * @param text The string to change.
+ * @return The result, or a `String` that has `NULL` data on failure.
+ */
+SHMO_API String string_to_upper(Span destination, String text);
+
+/**
+ * Gives the size of the destination that `string_to_lower` needs.
+ *
+ * @param text The string to change.
+ * @return The number of bytes.
+ */
+SHMO_API usize string_to_lower_size(String text);
+
+/**
+ * Writes a string into a destination with each ASCII letter in lower case.
+ *
+ * @param destination The block that receives the bytes. It can overlap `text`.
+ * @param text The string to change.
+ * @return The result, or a `String` that has `NULL` data on failure.
+ */
+SHMO_API String string_to_lower(Span destination, String text);
+
+/**
+ * Gives the size of the destination that `string_to_terminated` needs.
+ *
+ * @param text The string to change into a C string.
+ * @return The number of bytes, or `STRING_SIZE_INVALID` on failure.
+ */
+SHMO_API usize string_to_terminated_size(String text);
+
+/**
+ * Writes a string into a destination as a C string, with a zero byte after its last byte.
+ * The function does not look for zero bytes in the string.
+ *
+ * @param destination The block that receives the bytes. It can overlap `text`.
+ * @param text The string to change into a C string.
+ * @return The start of the destination, or `NULL` on failure.
+ */
+SHMO_API char* string_to_terminated(Span destination, String text);
+
+/* ---------------------------------------------------------------------------------------------
+ * Numbers as text
+ *
+ * A function writes an integer as decimal digits, with a minus sign before a negative number.
+ * It writes no zeros before the first digit that is not zero. Zero gives the text `0`.
+ * ------------------------------------------------------------------------------------------ */
+
+/** The largest number of bytes that `string_from_u64` or `string_from_i64` writes. */
+#define STRING_NUMBER_SIZE_MAX 20
+
+/**
+ * Gives the size of the destination that `string_from_u64` needs.
+ *
+ * @param value The number.
+ * @return The number of bytes, from 1 to `STRING_NUMBER_SIZE_MAX`.
+ */
+SHMO_API usize string_from_u64_size(u64 value);
+
+/**
+ * Writes an unsigned integer as text into a destination.
+ *
+ * @param destination The block that receives the bytes.
+ * @param value The number.
+ * @return The text, or a `String` that has `NULL` data on failure.
+ */
+SHMO_API String string_from_u64(Span destination, u64 value);
+
+/**
+ * Gives the size of the destination that `string_from_i64` needs.
+ *
+ * @param value The number.
+ * @return The number of bytes, from 1 to `STRING_NUMBER_SIZE_MAX`.
+ */
+SHMO_API usize string_from_i64_size(i64 value);
+
+/**
+ * Writes a signed integer as text into a destination.
+ *
+ * @param destination The block that receives the bytes.
+ * @param value The number.
+ * @return The text, or a `String` that has `NULL` data on failure.
+ */
+SHMO_API String string_from_i64(Span destination, i64 value);
+
+/* ---------------------------------------------------------------------------------------------
+ * Lists of strings that the function writes into a destination
+ *
+ * The function writes `String` objects into the destination. On failure, the data of the
+ * list is `NULL`.
+ * ------------------------------------------------------------------------------------------ */
+
+/**
+ * Gives the size of the destination that `string_list_from_terminated` needs.
+ *
+ * @param texts The C strings. It can be `NULL` only if `count` is zero.
+ * @param count The number of C strings.
+ * @return The number of bytes, or `STRING_SIZE_INVALID` on failure.
+ */
+SHMO_API usize string_list_from_terminated_size(const char* const* texts, usize count);
+
+/**
+ * Makes a list of strings from an array of C strings.
+ *
+ * The function writes one `String` for each C string into the destination. It does not copy
+ * the bytes of the C strings. Thus the list is correct only while the C strings stay in memory.
+ *
+ * The function can fail with these error codes, in addition to the three common codes.
+ * The code `ERROR_CODE_SPAN_MISALIGNED` shows that the destination does not start at an
+ * address that a `String` permits.
+ * The code `ERROR_CODE_SPAN_OVERLAP` shows that the destination overlaps the array `texts` or
+ * one of the C strings.
+ *
+ * @param destination The block that receives the `String` objects.
+ * @param texts The C strings. It can be `NULL` only if `count` is zero. An element that is
+ *        `NULL` gives an empty string.
+ * @param count The number of C strings.
+ * @return The list, or a `StringList` that has `NULL` data on failure. A list that has no
+ *         strings has the data of the destination.
+ */
+SHMO_API StringList string_list_from_terminated(Span destination, const char* const* texts, usize count);
+
+#endif

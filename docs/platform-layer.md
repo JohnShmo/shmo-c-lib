@@ -1,0 +1,558 @@
+# Platform layer
+
+The platform layer is the interface between the library and the operating system. Each operating system has one C source file. That file defines the functions of `platform.h` and the system functions of `file_io.h`. All other files use only the headers.
+
+The platform layer runs the program. It collects the arguments of the command line, and it calls the function `main` of the program.
+
+The platform layer also gives access to memory, to directories, and to facts about the process. The functions for files and for the standard streams are in the io module. Refer to [File input and output](file-io.md).
+
+## Files
+
+| File | Library | Contents |
+| --- | --- | --- |
+| `include/shmo/platform.h` | `shmo` | The interface |
+| `include/shmo/start.h` | `shmo_start` | The declarations of the entry point and of the function `main` |
+| `src/platform_windows.c` | `shmo` | The code for Windows |
+| `src/platform_linux.c` | `shmo` | The code for Linux |
+| `src/platform_linux_<processor>.S` | `shmo` | The functions for one processor family on Linux that C cannot express |
+| `src/start_windows.c` | `shmo_start` | The entry point for Windows |
+| `src/start_linux_<processor>.S` | `shmo_start` | The entry point for one processor family on Linux |
+| `src/image_windows_thread.c` | `shmo`, `shmo_start` | The directory of the thread-local objects of a Windows image |
+| `src/image_windows_x86.S` | `shmo`, `shmo_start` | The thread-local symbol for Clang on 32-bit x86 Windows |
+| `src/image_windows_msvc_x86.asm` | `shmo`, `shmo_start` | The thread-local symbol for MSVC on 32-bit x86 Windows |
+| `src/image_windows_float.c` | `shmo_runtime`, `shmo_start` | The mark of a Windows image that uses floating-point numbers |
+
+`CMakeLists.txt` selects the source files from the target operating system. `shmo` is a shared library. `shmo_start` is a static library, the start library. Refer to [Build](build.md).
+
+| Test file | Contents |
+| --- | --- |
+| `tests/argument_test.c` | The test program for the arguments |
+| `tests/argument_count.cmake` | The script that starts a program with a number of arguments |
+| `tests/platform_test.c` | The test program for files, streams, memory, directories, and the process |
+| `tests/platform_run.cmake` | The script that starts the test program of the platform layer in an empty work directory |
+| `tests/c_runtime_test.c` | A test program that uses the C runtime library together with the library |
+
+## Interface
+
+| Function | Operation |
+| --- | --- |
+| `platform_process_run` | Collects the arguments of the command line, calls the function of the program, and stops the process with its result |
+| `platform_process_exit` | Stops the process immediately and gives an exit status to the operating system |
+| `platform_memory_allocate` | Gets a block of memory from the system |
+| `platform_memory_release` | Gives a block of memory back to the system |
+| `platform_path_kind_get` | Tells if a path names a file, a directory, or nothing |
+| `platform_directory_open_size` | Gives the size of the state of an open directory |
+| `platform_directory_open` | Opens a directory, and writes its state into a destination |
+| `platform_directory_read_size` | Gives the size of the next name of a directory |
+| `platform_directory_read` | Gives the next name of a directory |
+| `platform_directory_close` | Closes a directory |
+| `platform_process_path_get_size` | Gives the size of the path of the executable file |
+| `platform_process_path_get` | Gives the path of the executable file |
+| `platform_environment_get_size` | Gives the size of the value of an environment variable |
+| `platform_environment_get` | Gives the value of an environment variable |
+
+`start.h` declares two more functions. The start library defines `platform_process_start`, and the program defines `main`. Refer to [Start of a program](#start-of-a-program).
+
+The functions follow the interface rules. Refer to [Interface rules](interface-rules.md). Each function that fails sets the error code of the thread. Each function examines its arguments before it calls the system.
+
+| Macro | Value | Function |
+| --- | --- | --- |
+| `PLATFORM_PATH_SIZE_MAX` | 4095 | The largest number of bytes in a path |
+| `PLATFORM_NAME_SIZE_MAX` | 765 | The largest number of bytes in the name of one entry of a directory |
+| `PLATFORM_SIZE_INVALID` | `USIZE_MAX` | The result of a size function that fails. The io module also uses this value. |
+
+`PlatformMainFunction` is the type of the function of a program. `main` has this type.
+
+```c
+typedef i32 (*PlatformMainFunction)(StringList args);
+```
+
+## Start of a program
+
+A program has one of two forms.
+
+| Form | Entry point | Function of the program | Source of the arguments |
+| --- | --- | --- | --- |
+| Without the C runtime library | `platform_process_start` in the start library | `i32 main(StringList args)` | The platform layer |
+| With the C runtime library | The start code of the C runtime library | The C function `main` | The C runtime library |
+
+A program without the C runtime library links `shmo`, `shmo_runtime`, and `shmo_start`. It includes `shmo/start.h`. A program with the C runtime library links only `shmo`. It does not include `shmo/start.h`. Refer to [Build](build.md).
+
+A program without the C runtime library starts in these steps:
+
+1. The loader of the system loads the executable and its shared libraries. It prepares the thread-local objects of the first thread. Refer to [Thread-local objects](#thread-local-objects).
+2. The loader starts the executable at `platform_process_start`.
+3. `platform_process_start` calls `platform_process_run` with the address of `main`. On Linux, it also gives the address of the first stack.
+4. `platform_process_run` collects the arguments of the command line.
+5. It calls `main` with the arguments.
+6. It gives the result of `main` to `platform_process_exit`.
+
+Only the start code calls `platform_process_run`. The function does not return.
+
+`platform_process_exit` stops the process at once. In a program that uses the C runtime library, it does not do the work of the C function `exit`. For example, it does not call the functions that `atexit` records.
+
+## The function `main`
+
+```c
+i32 main(StringList args);
+```
+
+`main` is the entry point of a program without the C runtime library. `start.h` declares it, and each such program defines it. Each test program of the library defines its own `main`.
+
+The parameter `args` is a `StringList`. Refer to [String utilities](string-utilities.md). Each string is one argument of the command line in UTF-8. The first string is usually the name of the program. The list and the bytes of its strings stay in memory until the process stops.
+
+On Linux, a program can start a process without arguments. The list is then empty. Linux does not examine the bytes of an argument, thus an argument can contain bytes that are not UTF-8.
+
+The result of `main` is the exit status of the process. Zero shows success.
+
+The program does not contain the C runtime library. Thus the C compiler has no rule for the parameters of `main`.
+
+GCC and Clang for MinGW and Cygwin add a call to `__main` at the start of `main`. The C runtime library usually supplies that function. `start_windows.c` defines it, and the function does nothing. The macro `COMPILER_HAS_MAIN_START` tells if the C compiler adds the call. Refer to [Base layer](base-layer.md).
+
+## Arguments
+
+Each platform layer has a static object for the list of arguments. The object has `PLATFORM_ARGUMENT_COUNT_MAX` strings. The platform layer gets no memory from the operating system for the arguments.
+
+| Macro | Value | Function |
+| --- | --- | --- |
+| `PLATFORM_ARGUMENT_COUNT_MAX` | 4096 | The largest number of arguments. The name of the program is one of them. |
+| `PLATFORM_EXIT_ARGUMENTS_REFUSED` | 2 | The exit status of a process that has too many arguments |
+
+If a process has more arguments than the limit, `platform_process_run` does not call the function of the program. It stops the process with the exit status `PLATFORM_EXIT_ARGUMENTS_REFUSED`. The process writes no message.
+
+| System | Source of the arguments | Bytes of the arguments |
+| --- | --- | --- |
+| Windows | The command line from `GetCommandLineW`. The platform layer divides it. | In the static object, after the list |
+| Linux | The first stack of the process. The kernel divides the arguments. | On the first stack |
+
+In a program that uses the C runtime library, the platform layer does not collect the arguments. The limit does not apply to such a program.
+
+## Paths
+
+A path is UTF-8 text with no terminator, as an argument of `main` is. The character `/` divides the parts of a path on each system. Windows also accepts `\`. A relative path starts at the work directory of the process.
+
+These paths are failures:
+
+| Path | Error code |
+| --- | --- |
+| A path that has bytes and `NULL` data | `ERROR_CODE_ARGUMENT_INVALID` |
+| An empty path | `ERROR_CODE_PATH_INVALID` |
+| A path that contains a zero byte | `ERROR_CODE_PATH_INVALID` |
+| A path that has more than `PLATFORM_PATH_SIZE_MAX` bytes | `ERROR_CODE_PATH_TOO_LONG` |
+| On Windows, a path that is not correct UTF-8, or that contains a character that Windows does not permit | `ERROR_CODE_PATH_INVALID` |
+
+Linux does not examine the bytes of a path. Thus, on Linux, a path that is not correct UTF-8 is a correct path.
+
+A path below a file, such as `notes.txt/part`, names nothing. On each system, a function gives the same result for it as for a path that does not exist.
+
+The functions of the io module use the same rules for a path. Refer to [File input and output](file-io.md).
+
+## Memory
+
+`platform_memory_allocate` gets a block of memory from the system. It is an allocator, which the interface rules permit. Each byte of the block is zero. The block starts at the start of a page. Thus each type can have its address.
+
+`platform_memory_release` gives the block back to the system. Give it the `Span` that `platform_memory_allocate` gave, with the same data and the same size.
+
+| Failure | Error code |
+| --- | --- |
+| The size is zero. | `ERROR_CODE_ARGUMENT_INVALID` |
+| The system has no block of that size. | `ERROR_CODE_MEMORY_UNAVAILABLE` |
+| The release gets a block that has `NULL` data, or a block that the system does not know. | `ERROR_CODE_ARGUMENT_INVALID` |
+
+## Directories
+
+`platform_path_kind_get` gives the kind of the thing that a path names.
+
+| Kind | Meaning |
+| --- | --- |
+| `PLATFORM_PATH_KIND_UNKNOWN` | The function failed. The error code tells the cause. |
+| `PLATFORM_PATH_KIND_NONE` | Nothing has the path. This result is not a failure. |
+| `PLATFORM_PATH_KIND_FILE` | A thing that is not a directory |
+| `PLATFORM_PATH_KIND_DIRECTORY` | A directory |
+
+`PlatformDirectory` is an open directory. Its state is in the destination of `platform_directory_open`. Thus keep that destination until the call of `platform_directory_close`. The destination must start at an address that a pointer permits.
+
+`platform_directory_read` gives one name for each call. It does not give the names `.` and `..`. The sequence of the names comes from the system. After the last name, the result is empty and has the data of the destination.
+
+If the destination is too small for a name, the function fails with `ERROR_CODE_SPAN_TOO_SMALL`. The entry then stays the next entry. `platform_directory_read_size` gives the size of the next name, or zero after the last name. A destination of `PLATFORM_NAME_SIZE_MAX` bytes is sufficient for each name.
+
+This example reads all names of a directory.
+
+```c
+usize size = platform_directory_open_size(path);
+PlatformDirectory directory;
+
+/* Get a destination `state` of `size` bytes or more, then open. */
+directory = platform_directory_open(state, path);
+if (directory.handle == NULL) {
+    return error_code_get();
+}
+while (TRUE) {
+    String name = platform_directory_read(SPAN_FROM_ARRAY(nameBytes), directory);
+
+    if ((name.data == NULL) || (name.size == 0)) {
+        break;
+    }
+    /* Use the name. */
+}
+platform_directory_close(directory);
+```
+
+| Failure of `platform_directory_open` | Error code |
+| --- | --- |
+| The destination has `NULL` data. | `ERROR_CODE_ARGUMENT_INVALID` |
+| The destination is smaller than the size that `platform_directory_open_size` gives. | `ERROR_CODE_SPAN_TOO_SMALL` |
+| The destination does not start at an address that the state permits. | `ERROR_CODE_SPAN_MISALIGNED` |
+| Nothing has the path. | `ERROR_CODE_FILE_NOT_FOUND` |
+| The path names a thing that is not a directory. | `ERROR_CODE_PATH_NOT_DIRECTORY` |
+| The system does not permit the access. | `ERROR_CODE_FILE_ACCESS_DENIED` |
+
+## The process
+
+`platform_process_path_get` gives the path of the executable file of the process. The character `/` divides its parts on each system.
+
+`platform_environment_get` gives the value of an environment variable. A name must have 1 to `PLATFORM_PATH_SIZE_MAX` bytes, and no zero byte and no `=`. A variable that the process does not have gives `ERROR_CODE_VARIABLE_NOT_FOUND`. A variable that has an empty value gives an empty result with the data of the destination.
+
+On Windows, the case of a letter in the name has no effect. On Linux, the case has an effect.
+
+On Linux, the list of variables comes from the first stack of the process, or from the C runtime library. Refer to [Environment on Linux](#environment-on-linux).
+
+## Error codes
+
+The platform layer and the io module change each error of the system into a code of `error_code.h`. Refer to [Interface rules](interface-rules.md).
+
+| Code | Cause on Windows | Cause on Linux |
+| --- | --- | --- |
+| `ERROR_CODE_FILE_NOT_FOUND` | `ERROR_FILE_NOT_FOUND`, `ERROR_PATH_NOT_FOUND`, `ERROR_DIRECTORY`, and the two network path errors | `ENOENT`, `ENOTDIR` |
+| `ERROR_CODE_FILE_ACCESS_DENIED` | `ERROR_ACCESS_DENIED`, a sharing or lock violation, `ERROR_WRITE_PROTECT` | `EACCES`, `EPERM`, `EROFS` |
+| `ERROR_CODE_FILE_IS_DIRECTORY` | `ERROR_ACCESS_DENIED` for a path that names a directory | `EISDIR` |
+| `ERROR_CODE_PATH_INVALID` | `ERROR_INVALID_NAME`, `ERROR_BAD_PATHNAME`, `ERROR_NO_UNICODE_TRANSLATION`, text that is not correct UTF-8 | None |
+| `ERROR_CODE_PATH_TOO_LONG` | `ERROR_FILENAME_EXCED_RANGE` | `ENAMETOOLONG` |
+| `ERROR_CODE_STORAGE_FULL` | `ERROR_DISK_FULL`, `ERROR_HANDLE_DISK_FULL` | `ENOSPC`, `EDQUOT`, `EFBIG` |
+| `ERROR_CODE_MEMORY_UNAVAILABLE` | `ERROR_NOT_ENOUGH_MEMORY`, `ERROR_OUTOFMEMORY`, `ERROR_COMMITMENT_LIMIT` | `ENOMEM` |
+| `ERROR_CODE_FILE_SIZE_UNKNOWN` | A file that is not a disk file | `ESPIPE` |
+| `ERROR_CODE_SIZE_OVERFLOW` | A size of 4 GiB or more on a 32-bit processor | `EOVERFLOW`, and a size of 4 GiB or more on a 32-bit processor |
+| `ERROR_CODE_STREAM_UNAVAILABLE` | `GetStdHandle` gives no handle | None |
+| `ERROR_CODE_ARGUMENT_INVALID` | `ERROR_INVALID_HANDLE`, and `ERROR_ACCESS_DENIED` for a read or a write in the incorrect mode | `EBADF` |
+| `ERROR_CODE_VARIABLE_NOT_FOUND` | `ERROR_ENVVAR_NOT_FOUND` | No entry in the environment |
+| `ERROR_CODE_SYSTEM_FAILED` | Each other error | Each other error |
+
+`ERROR_CODE_SYSTEM_FAILED` is one code for many causes. The interface rules permit this exception for errors of the system only.
+
+A read and a write of a file use some rules of their own. Refer to [File input and output](file-io.md#error-codes).
+
+## Thread-local objects
+
+The macro `THREAD_LOCAL` marks an object that has one copy for each thread. The error code of the thread is such an object. The linker puts the initial values of the thread-local objects of an image in one part of the image. Each thread needs a block of memory that contains a copy of that part.
+
+On each system, the loader makes the block of the first thread. It does this before the entry point of the executable runs. Thus the platform layer does not prepare the thread-local objects. The loader needs data in the image. The C runtime library usually supplies that data. On Windows, the library and the start library supply it to an image without the C runtime library.
+
+## Windows
+
+The code calls the functions of the system library `kernel32`. It contains no code for one specific processor.
+
+### Arguments on Windows
+
+Windows gives the arguments as one text in UTF-16. `platform_windows.c` gets the text from `GetCommandLineW`, and it divides the text with `command_line_split`. Refer to [Command line](command-line.md).
+
+`command_line_split` writes the list and the bytes of the arguments into one destination. A zero byte follows the bytes of each argument. Thus each argument is also a C string. The static object has memory for the two parts:
+
+- `PLATFORM_ARGUMENT_COUNT_MAX` strings for the list.
+- 102397 bytes for the arguments in UTF-8 and their zero bytes.
+
+Windows permits a maximum of 32767 units in a command line. One unit gives a maximum of 3 bytes in UTF-8. Each of a maximum of `PLATFORM_ARGUMENT_COUNT_MAX` arguments adds one zero byte. Thus the bytes of the arguments always go into the object.
+
+The platform layer counts the arguments with `command_line_split_count` before it divides the text. It stops the process if the count is larger than the limit.
+
+### Entry point on Windows
+
+Windows starts the executable at `platform_process_start` after it loads the libraries of the executable. `start_windows.c` defines the function. Windows gives the arguments as one text, thus the function gives `NULL` in place of a stack address to `platform_process_run`.
+
+### Image objects on Windows
+
+An image is an executable or a shared library. A Windows image without the C runtime library needs some objects that the C runtime library usually supplies. The library supplies them in these files.
+
+| Object | File | Function |
+| --- | --- | --- |
+| `_tls_used`, `_tls_index`, `_tls_start`, `_tls_end` | `image_windows_thread.c` | The directory of the thread-local objects |
+| `__tls_array` | `image_windows_x86.S`, `image_windows_msvc_x86.asm` | The position of the list of thread-local blocks on 32-bit x86 |
+| `_fltused` | `image_windows_float.c` | The mark of an image that uses floating-point numbers |
+
+The loader of Windows makes the thread-local block of each image for each thread. It does this for the first thread and for each thread that starts later. The loader reads the position of the initial values from a directory in the image.
+
+| Object | Function |
+| --- | --- |
+| `_tls_used` | The directory. The linker looks for an object that has this name. |
+| `_tls_index` | The loader writes the index of the block of the image to this object. |
+| `_tls_start` | The first byte of the initial values. Its section is `.tls`. |
+| `_tls_end` | The byte after the initial values. Its section is `.tls$ZZZ`. |
+
+The linker sorts the sections by name. Thus the thread-local objects of all files of the image are between `_tls_start` and `_tls_end`.
+
+The library `shmo` contains `image_windows_thread.c` for its own thread-local objects. The start library gives the file to each other image. The code of a thread-local object reads `_tls_index`. Thus the linker takes the file from the start library only for an image that has thread-local objects.
+
+On 32-bit x86, code for a thread-local object reads the list of blocks from the data of its thread. MSVC and Clang take the position of the list from the address of the symbol `__tls_array`. C cannot define a symbol that has a constant address. Thus one assembly file for each of these compilers defines the symbol. `shmo` and the start library contain the file. GCC does not use the symbol.
+
+The Microsoft linker looks for the object `_fltused` in each image that has floating-point code. The object has no other use. The runtime library `shmo_runtime` contains `image_windows_float.c`. The start library gives the file to each other image.
+
+### Memory, directories, and the process on Windows
+
+Windows uses UTF-16 for each path, name, and value. `MultiByteToWideChar` changes a path from UTF-8, and `WideCharToMultiByte` changes a result back to UTF-8. The conversion of a path refuses text that is not correct UTF-8. The conversion of a name refuses a unit that UTF-8 cannot hold.
+
+| Operation | Functions of `kernel32` |
+| --- | --- |
+| The process | `GetCommandLineW`, `ExitProcess`, `GetModuleFileNameW`, `GetEnvironmentVariableW` |
+| Memory | `VirtualAlloc`, `VirtualFree` |
+| Directories | `GetFileAttributesW`, `FindFirstFileW`, `FindNextFileW`, `FindClose` |
+
+`FindFirstFileW` gives the first entry when it opens the directory. Thus the state of a directory keeps the next entry until a read takes it.
+
+`platform_process_path_get` changes each `\` in the path into `/`.
+
+The name of an environment variable that is not correct UTF-8 gives `ERROR_CODE_ARGUMENT_INVALID`. A value that UTF-8 cannot hold gives `ERROR_CODE_SYSTEM_FAILED`.
+
+### Stack on Windows
+
+The functions that change a path keep the text in a block on the stack. The block for the value of an environment variable has 64 KiB.
+
+An executable reserves `SHMO_STACK_SIZE` bytes for its stack. The default value is 0x100000, which is 1 MiB. Windows gives a page to the stack when the code first touches the guard page below the stack. Thus a function with a stack frame of one page or more first calls the stack probe function of `shmo_runtime`. Refer to [Base layer](base-layer.md) and [Build](build.md).
+
+## Linux
+
+The library does not contain the C standard library, thus the code calls the kernel directly. The function `linux_system_call` does the call. It takes the number of the system call and six arguments.
+
+### System calls on Linux
+
+Each processor family has its own instruction for the call, its own registers, and its own system call numbers. C cannot express the instruction and the registers. Thus each processor family has one assembly file that defines `linux_system_call`. `platform_linux.c` declares the function and contains the numbers. The symbol is hidden. Thus the library does not export it.
+
+| Processor | Assembly file | Instruction |
+| --- | --- | --- |
+| x64 | `platform_linux_x64.S` | `syscall` |
+| 32-bit x86 | `platform_linux_x86.S` | `int 0x80` |
+| ARM64 | `platform_linux_arm64.S` | `svc` |
+| 32-bit ARM | `platform_linux_arm32.S` | `svc` |
+| 64-bit RISC-V | `platform_linux_riscv.S` | `ecall` |
+| 32-bit RISC-V | `platform_linux_riscv.S` | `ecall` |
+
+The build gives all the assembly files to the assembler. Each file uses the fact macros of `compiler.h`, and it is empty for all other processors. For a processor that has no system call numbers in `platform_linux.c`, the build stops with an error message.
+
+The C compiler is also the assembler. Thus the Linux build needs Clang or GCC.
+
+The numbers come from the system call tables of the Linux kernel sources.
+
+| System call | x64 | 32-bit x86 | 32-bit ARM | ARM64 and RISC-V |
+| --- | --- | --- | --- | --- |
+| `read` | 0 | 3 | 3 | 63 |
+| `write` | 1 | 4 | 4 | 64 |
+| `close` | 3 | 6 | 6 | 57 |
+| `lseek`, or `_llseek` on a 32-bit processor | 8 | 140 | 140 | 62 |
+| The memory map call | 9 | 192 | 192 | 222 |
+| `munmap` | 11 | 91 | 91 | 215 |
+| `getdents64` | 217 | 220 | 217 | 61 |
+| `exit_group` | 231 | 252 | 248 | 94 |
+| `openat` | 257 | 295 | 322 | 56 |
+| `unlinkat` | 263 | 301 | 328 | 35 |
+| `readlinkat` | 267 | 305 | 332 | 78 |
+| `faccessat` | 269 | 307 | 334 | 48 |
+
+| Flag of `openat` | Value | Exception |
+| --- | --- | --- |
+| Read | `0` | None |
+| Write | `01` | None |
+| Create | `0100` | None |
+| Truncate | `01000` | None |
+| Close on exec | `02000000` | None |
+| Directory | `0200000` | `040000` on ARM64 and 32-bit ARM |
+| Large file | `0100000` on 32-bit x86 and 32-bit RISC-V | `0400000` on 32-bit ARM. Zero on a 64-bit processor. |
+
+Each call of `openat` uses the flags close on exec and large file.
+
+### Entry point on Linux
+
+The kernel loads the executable and the system dynamic loader, for example `/lib64/ld-linux-x86-64.so.2` on x64. The dynamic loader loads the shared libraries. Then it starts the entry point of the executable without a C function call. The stack pointer then points to the data that the kernel prepared for the process:
+
+| Position | Contents |
+| --- | --- |
+| The address in the stack pointer | The number of arguments |
+| The subsequent positions | One pointer to each argument. Each argument ends with a zero byte. |
+| After the pointers | A null pointer |
+| After the null pointer | One pointer to each environment variable, in the form `NAME=value`, and then a null pointer |
+
+Each position has the size of a pointer.
+
+A C function cannot read the stack pointer. Thus the start library has one assembly file for each processor family. Each file defines `platform_process_start`. That function does these operations:
+
+1. It sets the frame pointer to zero. This marks the first frame of the program for a debugger.
+2. It puts the address of `main` in the register of the first argument of a C function. It puts the address in the stack pointer in the register of the second argument. On 32-bit x86, it puts the two values on the stack.
+3. It aligns the stack for a C function. On ARM64, the stack has that alignment when the process starts.
+4. It calls `platform_process_run`.
+
+| Processor | Assembly file |
+| --- | --- |
+| x64 | `start_linux_x64.S` |
+| 32-bit x86 | `start_linux_x86.S` |
+| ARM64 | `start_linux_arm64.S` |
+| 32-bit ARM | `start_linux_arm32.S` |
+| 64-bit RISC-V and 32-bit RISC-V | `start_linux_riscv.S` |
+
+`platform_process_run` is in `platform_linux.c`. It reads the number of arguments and the pointers. It stops the process if the number is larger than the limit. It makes the list with `string_list_from_terminated`. Refer to [String utilities](string-utilities.md). Then it calls the function of the program.
+
+The list refers to the bytes that the kernel put on the first stack. The platform layer does not copy them.
+
+The executable has a fixed address. The kernel sets the size of the stack.
+
+On RISC-V, the start code of the C runtime library sets the global pointer register. An executable without the C runtime library does not contain that code. Thus the build tells the linker not to use that register.
+
+### Environment on Linux
+
+`platform_environment_get` looks for the name in a list of C strings of the form `NAME=value`. A null pointer follows the last string. The list comes from one of two sources:
+
+| Process | Source of the list |
+| --- | --- |
+| Without the C runtime library | The pointers after the arguments on the first stack. `platform_process_run` keeps their address. |
+| With the C runtime library | The object `environ` of the C runtime library |
+
+`platform_linux.c` declares `environ` with `COMPILER_WEAK`. If no image of the process defines `environ`, its address is `NULL`. The function then uses the list from the first stack.
+
+The C runtime library changes `environ` when the program sets a variable. `platform_environment_get` reads `environ` at each call. Thus it gives the value that the program set.
+
+### Thread-local objects on Linux
+
+The dynamic loader makes the thread-local block of the first thread before the entry point of the executable runs. The block holds the objects of the executable and of each library that the loader loads at the start.
+
+The library uses the initial-exec model of thread-local storage. The build gives the option `-ftls-model=initial-exec` to the C compiler. The code reads a thread-local object at an offset from the thread pointer. The dynamic loader writes that offset into the library when it loads the library. Thus the code makes no call to the dynamic loader.
+
+For some 32-bit ARM processors, the C compiler calls the function `__aeabi_read_tp` to read the thread pointer. The C runtime library usually supplies that function. `platform_linux_arm32.S` defines it as a hidden symbol. The function continues in a function that the kernel supplies at a constant address.
+
+### Memory, directories, and the process on Linux
+
+Each function calls the kernel through `linux_system_call`.
+
+`platform_memory_allocate` uses the memory map call. It gets private memory that has no file. The kernel rounds the size up to a page. Thus the function refuses a size that is less than 64 KiB below `USIZE_MAX`. It gives `ERROR_CODE_MEMORY_UNAVAILABLE` for that size, and it does not call the kernel.
+
+The kernel has no call that gives the kind of a path without a `stat` struct. The layout of that struct is different for each processor. Thus `platform_path_kind_get` uses two calls:
+
+1. `faccessat` with no access rights. `ENOENT` or `ENOTDIR` shows that nothing has the path.
+2. `openat` with the directory flag. Success shows a directory. `ENOTDIR` shows a file.
+
+The kernel examines the directory flag before the access rights. Thus a directory that the process cannot read gives `EACCES`, and the function gives `PLATFORM_PATH_KIND_DIRECTORY`.
+
+`platform_directory_open` opens the path with the directory flag. The kernel gives `ENOTDIR` for a file and for a path below a file. The function then gets the kind of the path to select `ERROR_CODE_PATH_NOT_DIRECTORY` or `ERROR_CODE_FILE_NOT_FOUND`.
+
+`platform_directory_read` reads the entries with `getdents64` into a block of 2048 bytes in the state. Each entry has the same layout on each processor:
+
+| Offset | Size | Contents |
+| --- | --- | --- |
+| 0 | 8 | The inode number |
+| 8 | 8 | The offset of the next entry |
+| 16 | 2 | The size of the entry |
+| 18 | 1 | The type of the entry |
+| 19 | The remaining bytes | The name, with a zero byte after it |
+
+`platform_process_path_get` reads the link `/proc/self/exe` with `readlinkat`. The kernel cuts a path that does not fit into the block. Thus a full block shows a path that is too long.
+
+## Limits
+
+- The platform layer has no function for time or for threads.
+- It cannot make a directory, change the name of a file, or start a process.
+- On Linux, the dynamic loader makes the thread-local block of the first thread only. A function that starts a thread without the C runtime library must make the block for that thread.
+- On Linux, the initial-exec model is for a library that the dynamic loader loads when the process starts. A program that loads the library later, for example with `dlopen`, can fail.
+- On Windows, the system can refuse a path of more than 259 characters.
+- On a Windows computer, the presets build and test the Linux code for x64 only. The builds for the other processors compile, but no test examines their system call numbers at run time. Refer to [Build](build.md).
+- WSL 1 is not a Linux kernel. A function that passes the tests in WSL 1 can fail on a Linux kernel.
+
+## Tests
+
+### Tests of the arguments
+
+These tests start a program and examine the arguments that its function `main` receives. Thus they examine the full path from the operating system to `main`.
+
+The program `shmo_argument_test` reads the expected arguments from its own command line. Before the argument `--`, each argument is one expected value. An expected value is the letter `x`, and then two hexadecimal digits for each byte. The arguments after `--` must be equal to the expected values.
+
+```
+shmo_argument_test x74776f20776f726473 x61 -- "two words" a
+```
+
+| Test | Arguments that the test gives |
+| --- | --- |
+| `arguments_none_pass` | No arguments |
+| `arguments_plain_pass` | Arguments without special characters |
+| `arguments_white_space_pass` | Arguments that contain spaces and a tab |
+| `arguments_quotation_marks_pass` | Arguments that contain quotation marks |
+| `arguments_backslashes_pass` | Arguments that contain backslashes, also at the end and before a quotation mark |
+| `arguments_empty_pass` | Empty arguments |
+| `arguments_characters_pass` | Arguments that contain characters of 2, 3, and 4 bytes in UTF-8 |
+| `arguments_different_bytes_fail`, `arguments_different_count_fail` | Arguments that are not the expected values. The test passes if the program finds the difference. |
+
+The script `tests/argument_count.cmake` starts a program with a number of arguments. It compares the exit status, and it can examine the standard error stream. The build reads the limit from `include/shmo/platform.h`.
+
+| Test | Number of arguments | Exit status | Standard error stream |
+| --- | --- | --- | --- |
+| `arguments_at_limit_pass` | The limit | 0 | Not examined |
+| `arguments_over_limit_stop` | The limit plus 1 | 2 | Empty |
+
+With the argument `--count` and a number, `shmo_argument_test` makes sure that it has that number of arguments. The program does not use the exit status 2. Thus the exit status 2 comes only from the platform layer. Above the limit, the platform layer stops the process before `main`, and the process writes no message.
+
+The functions that divide a command line have their own tests. Refer to [Command line](command-line.md).
+
+### Tests of the platform functions
+
+The script `tests/platform_run.cmake` starts the test program `shmo_platform_test`. For each mode, the script removes the work directory of that mode in the build tree, and makes it again. Then it starts the program in that directory. Each path in the tests is relative. Thus the same tests run on Windows and, through WSL, on Linux. Refer to [Build](build.md).
+
+| Test | Mode | What it examines |
+| --- | --- | --- |
+| `platform_functions_pass` | No argument | The functions, with the test functions in `platform_test.c` |
+| `platform_streams_match` | `--streams` | The bytes of the standard output and error streams |
+| `platform_input_matches` | `--input` | The bytes that the program reads from the standard input stream |
+| `platform_names_match` | `--names` | Paths with characters of 2, 3, and 4 bytes in UTF-8 |
+| `platform_environment_matches` | `--environment` | The bytes of an environment variable that is not ASCII |
+
+In the test `platform_functions_pass`, the exit status of the program is the position of the first test function that fails. The first function has the position 1.
+
+Before the test `platform_functions_pass`, the script makes the directory `fixture`. It contains five files and one directory. The names include mixed case and characters that are not ASCII. The program does these tests of the platform layer:
+
+| Subject | Test |
+| --- | --- |
+| Memory | Blocks of 1 byte to 64 MiB: zero bytes, a write and a read of each page, the alignment, the release |
+| Memory | 1000 cycles of allocate and release, and each failure |
+| Paths | The kind of a file, a directory, a path that does not exist, and a path below a file |
+| Directories | All names of `fixture`, each one time. The size functions and the end. |
+| Directories | A destination that is too small for a name, and each failure of an open |
+| The process | The path of the executable ends with the name of the test program, contains no `\`, and has the kind `FILE`. |
+| The process | The variable `PATH` has a value. A variable that does not exist is a failure. Each failure of a name. |
+
+The program also examines the files and the streams. The tests `platform_streams_match` and `platform_input_matches` examine only the io module. Refer to [File input and output](file-io.md#tests).
+
+In the test `platform_names_match`, CMake writes a file with a name that is not ASCII. The program reads the file, and it finds its name in the work directory. Then the program writes a second file, and CMake reads it. Thus a different program examines each conversion of a path.
+
+In the test `platform_environment_matches`, the script sets the variable `SHMO_PLATFORM_VALUE`. Its value is not ASCII, and it contains `=`. WSL gives a Windows variable to a Linux program only if the variable `WSLENV` names it. Thus the script also adds the name to `WSLENV`.
+
+### Test of a program with the C runtime library
+
+The test `c_runtime_program_passes` starts the program `shmo_c_runtime_test`. That program uses the C runtime library and its start code. It does not link `shmo_start` or `shmo_runtime`. Its source file includes `<string.h>` together with the headers of the library. The program does these tests:
+
+- It uses functions of the library and of the C runtime library together.
+- It gets the value of the variable `PATH`, and it gets a variable that does not exist. On Linux, the values come from `environ` of the C runtime library.
+- It writes a line with `io_print`.
+
+A build for a different system has no C runtime library for that system. Thus a Linux build on a Windows computer does not have this test.
+
+## How to add a processor for Linux
+
+1. Add a file `src/platform_linux_<processor>.S` that defines `linux_system_call` for the processor. Make the symbol hidden.
+2. Add a file `src/start_linux_<processor>.S` that defines `platform_process_start`. Refer to [Entry point on Linux](#entry-point-on-linux).
+3. The C compiler can call a function to read the thread pointer. If it does this for the processor, define that function in the file of step 1.
+4. In `CMakeLists.txt`, add the file of step 1 to `SHMO_PLATFORM_SOURCES`, and the file of step 2 to `SHMO_START_SOURCES`.
+5. In `platform_linux.c`, add the system call numbers of the processor. Compare the flags of `openat` with the kernel sources of the processor.
+6. Build the library for the processor, and run the tests.
+
+## How to add an operating system
+
+1. Make sure that `compiler.h` has a fact macro for the operating system.
+2. Add a file `src/platform_<system>.c`. Define each function of `platform.h` in it. Also define each function of `file_io.h` that `file_io.c` does not define. Refer to [File input and output](file-io.md).
+3. Add the start code to the start library. It defines `platform_process_start`, and it calls `platform_process_run` with `main` and the data that the system gives for the arguments.
+4. Make sure that the loader of the system prepares the thread-local objects of each image. The loader can need data that the C runtime library usually supplies. Then add a file that defines that data. `image_windows_thread.c` is an example.
+5. In `platform_process_run`, collect the arguments into a static object, and apply the limit. Refer to [Arguments](#arguments).
+6. Call the function of the program with the arguments, and give its result to `platform_process_exit`.
+7. In `CMakeLists.txt`, add the operating system to the selection of the platform sources and of the start sources. In `cmake/shmo.cmake`, add the languages, the compile options, and the link options for the operating system.
+8. Build the library on the operating system, and run the tests.

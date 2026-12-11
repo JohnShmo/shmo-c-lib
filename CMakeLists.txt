@@ -1,0 +1,136 @@
+cmake_minimum_required(VERSION 4.0)
+
+project(shmo
+    VERSION 0.1.0
+    DESCRIPTION "A C99 base library that does not need the C runtime library"
+    LANGUAGES C)
+
+if(PROJECT_IS_TOP_LEVEL)
+    if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
+        message(FATAL_ERROR "Use a build directory that is not the source directory.")
+    endif()
+    # On Windows, an executable finds a library in its own directory. Thus all images go there.
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    enable_testing()
+endif()
+
+include(cmake/shmo.cmake)
+
+option(SHMO_TESTS "Build the tests of shmo." ${PROJECT_IS_TOP_LEVEL})
+
+# The images name each system library that they use.
+set(CMAKE_C_STANDARD_LIBRARIES "")
+
+# The options for the warnings of the C compiler. The assembler does not get them.
+if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set(SHMO_WARNING_OPTIONS /W4)
+else()
+    set(SHMO_WARNING_OPTIONS
+        -Wall
+        -Wextra
+        -Wpedantic
+        -pedantic-errors
+        -Wstrict-prototypes
+        -Wmissing-prototypes
+        -Werror=vla)
+endif()
+
+# Each operating system has one platform layer.
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    # The objects that a Windows image needs when it does not use the C runtime library: the
+    # directory of its thread-local objects, and the mark of floating-point code. On 32-bit x86,
+    # code for a thread-local object also uses a symbol that C cannot define. GCC does not use
+    # the symbol.
+    set(SHMO_IMAGE_THREAD_SOURCES src/image_windows_thread.c)
+    if(CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "X86")
+        list(APPEND SHMO_IMAGE_THREAD_SOURCES src/image_windows_msvc_x86.asm)
+    elseif(CMAKE_C_COMPILER_ID MATCHES "Clang" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+        list(APPEND SHMO_IMAGE_THREAD_SOURCES src/image_windows_x86.S)
+    endif()
+    set(SHMO_PLATFORM_SOURCES src/platform_windows.c ${SHMO_IMAGE_THREAD_SOURCES})
+    set(SHMO_START_SOURCES src/start_windows.c src/image_windows_float.c ${SHMO_IMAGE_THREAD_SOURCES})
+else()
+    # Each assembly file is for one processor family. For all other processors, it is empty.
+    set(SHMO_PLATFORM_SOURCES
+        src/platform_linux.c
+        src/platform_linux_arm32.S
+        src/platform_linux_arm64.S
+        src/platform_linux_riscv.S
+        src/platform_linux_x64.S
+        src/platform_linux_x86.S)
+    set(SHMO_START_SOURCES
+        src/start_linux_arm32.S
+        src/start_linux_arm64.S
+        src/start_linux_riscv.S
+        src/start_linux_x64.S
+        src/start_linux_x86.S)
+endif()
+
+# The functions that the output of the C compiler calls for operations that the processor
+# does not have. Some of these functions use registers in a way that C cannot express.
+# On Windows, the library also contains the stack probe function.
+set(SHMO_RUNTIME_SOURCES src/runtime.c)
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    list(APPEND SHMO_RUNTIME_SOURCES src/image_windows_float.c)
+    if(CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "X86")
+        list(APPEND SHMO_RUNTIME_SOURCES src/runtime_msvc_x86.asm)
+    elseif(CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+        list(APPEND SHMO_RUNTIME_SOURCES src/runtime_windows_msvc_x64.asm)
+    elseif(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        list(APPEND SHMO_RUNTIME_SOURCES src/runtime_windows_x86.S)
+    elseif(CMAKE_C_COMPILER_ARCHITECTURE_ID MATCHES "ARM64")
+        list(APPEND SHMO_RUNTIME_SOURCES src/runtime_windows_arm64.S)
+    else()
+        list(APPEND SHMO_RUNTIME_SOURCES src/runtime_windows_x64.S)
+    endif()
+else()
+    # The file is empty for all processors that are not 32-bit ARM.
+    list(APPEND SHMO_RUNTIME_SOURCES src/runtime_arm32.S)
+endif()
+
+# Adds a shared library of shmo. The library exports only the functions of its interface.
+function(shmo_add_library name symbol)
+    add_library(${name} SHARED ${ARGN})
+    shmo_target_rules(${name})
+    set_target_properties(${name} PROPERTIES DEFINE_SYMBOL ${symbol} C_VISIBILITY_PRESET hidden)
+    target_include_directories(${name} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+endfunction()
+
+# The runtime library: the functions that the output of the C compiler needs.
+shmo_add_library(shmo_runtime SHMO_RUNTIME_BUILD ${SHMO_RUNTIME_SOURCES})
+if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
+    # MSVC does not export a function that it also knows as an intrinsic function.
+    target_link_options(shmo_runtime PRIVATE
+        LINKER:/EXPORT:memcpy LINKER:/EXPORT:memmove LINKER:/EXPORT:memset LINKER:/EXPORT:memcmp)
+endif()
+
+# The library: the base layer, the arena, the strings, the files, and the platform layer.
+shmo_add_library(shmo SHMO_BUILD
+    src/arena.c
+    src/base.c
+    src/command_line.c
+    src/error_code.c
+    src/file_io.c
+    src/string_utilities.c
+    ${SHMO_PLATFORM_SOURCES})
+target_link_libraries(shmo PRIVATE shmo_runtime)
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    target_link_libraries(shmo PRIVATE kernel32)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    # The dynamic loader gives the thread-local objects of the library a place when the process
+    # starts. The code then reads them without a call to the loader.
+    target_compile_options(shmo PRIVATE "$<$<COMPILE_LANGUAGE:C>:-ftls-model=initial-exec>")
+endif()
+
+# The start library: the entry point of an executable that does not use the C runtime library.
+add_library(shmo_start STATIC ${SHMO_START_SOURCES})
+shmo_target_rules(shmo_start)
+target_link_libraries(shmo_start PUBLIC shmo)
+target_compile_options(shmo_start PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+
+if(SHMO_TESTS)
+    add_subdirectory(tests)
+endif()

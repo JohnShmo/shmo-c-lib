@@ -1,0 +1,108 @@
+# The tests of shmo. Each test program defines its own function main.
+
+# Adds a test program that does not use the C runtime library.
+function(shmo_add_test_program name)
+    add_executable(${name} ${ARGN})
+    shmo_target_link(${name})
+    target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+endfunction()
+
+# Adds a test program and the test that runs it.
+function(shmo_add_test name test)
+    shmo_add_test_program(${name} ${ARGN})
+    add_test(NAME ${test} COMMAND ${name})
+endfunction()
+
+shmo_add_test(shmo_base_test base_layer_passes base_test.c)
+shmo_add_test(shmo_arena_test arena_functions_pass arena_test.c)
+shmo_add_test(shmo_string_test string_functions_pass string_test.c)
+shmo_add_test(shmo_command_line_test command_line_functions_pass command_line_test.c)
+
+# A program that uses the C runtime library and its start code also uses the library. The
+# program includes the headers of the C standard library next to the headers of shmo. A build
+# for a different system has no C runtime library for that system.
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(shmo_c_runtime_test c_runtime_test.c)
+    shmo_target_link(shmo_c_runtime_test C_RUNTIME)
+    target_compile_options(shmo_c_runtime_test PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+    add_test(NAME c_runtime_program_passes COMMAND shmo_c_runtime_test)
+endif()
+
+# The tests of the platform layer start the test program with a script. The script makes a new
+# work directory for each mode in the build tree, and examines the files and the output.
+shmo_add_test_program(shmo_platform_test platform_test.c)
+
+function(shmo_add_platform_test test mode)
+    add_test(NAME ${test} COMMAND ${CMAKE_COMMAND}
+        -DPROGRAM=$<TARGET_FILE:shmo_platform_test>
+        "-DEMULATOR=$<TARGET_PROPERTY:shmo_platform_test,CROSSCOMPILING_EMULATOR>"
+        -DMODE=${mode}
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/platform_work
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/platform_run.cmake)
+endfunction()
+
+shmo_add_platform_test(platform_functions_pass functions)
+shmo_add_platform_test(platform_streams_match streams)
+shmo_add_platform_test(platform_input_matches input)
+shmo_add_platform_test(platform_names_match names)
+shmo_add_platform_test(platform_environment_matches environment)
+
+# The tests of the arguments start a test program and tell it which arguments to expect.
+# Before the argument "--", each argument is the letter "x" and then the bytes of one expected
+# argument in UTF-8 as hexadecimal digits. The arguments to examine come after "--".
+shmo_add_test_program(shmo_argument_test argument_test.c)
+
+add_test(NAME arguments_none_pass COMMAND shmo_argument_test --)
+add_test(NAME arguments_plain_pass COMMAND shmo_argument_test
+    x616c706861 x62657461 x2d6f x6f75742e6d71
+    --
+    "alpha" "beta" "-o" "out.mq")
+add_test(NAME arguments_white_space_pass COMMAND shmo_argument_test
+    x74776f20776f726473 x7461620968657265 x206564676520 x20
+    --
+    "two words" "tab\there" " edge " " ")
+add_test(NAME arguments_quotation_marks_pass COMMAND shmo_argument_test
+    x7361792022686922 x22 x612262 x2222 x2271756f74656420776f72647322
+    --
+    "say \"hi\"" "\"" "a\"b" "\"\"" "\"quoted words\"")
+add_test(NAME arguments_backslashes_pass COMMAND shmo_argument_test
+    x433a5c6469725c66696c652e6d71 x747261696c5c x74776f5c5c x6261636b5c226d61726b x696e2061206469725c x5c5c22
+    --
+    "C:\\dir\\file.mq" "trail\\" "two\\\\" "back\\\"mark" "in a dir\\" "\\\\\"")
+add_test(NAME arguments_empty_pass COMMAND shmo_argument_test
+    x61 x x62 x
+    --
+    "a" "" "b" "")
+add_test(NAME arguments_characters_pass COMMAND shmo_argument_test
+    xc3a9 xe4b8ade6968720e69687 xf09f9880 x61c2a062
+    --
+    "é" "中文 文" "😀" "a b")
+
+# These tests make sure that the test program finds an argument that is not correct.
+add_test(NAME arguments_different_bytes_fail COMMAND shmo_argument_test x61 -- b)
+add_test(NAME arguments_different_count_fail COMMAND shmo_argument_test x61 -- a a)
+set_tests_properties(arguments_different_bytes_fail arguments_different_count_fail PROPERTIES WILL_FAIL TRUE)
+
+# Adds a test that starts a program with a number of arguments and examines its exit status.
+# The optional last argument is EMPTY or TEXT: the standard error stream must be empty, or must
+# have a message.
+function(shmo_add_argument_count_test test program total status)
+    add_test(NAME ${test} COMMAND ${CMAKE_COMMAND}
+        -DPROGRAM=$<TARGET_FILE:${program}>
+        "-DEMULATOR=$<TARGET_PROPERTY:${program},CROSSCOMPILING_EMULATOR>"
+        -DTOTAL=${total}
+        -DSTATUS=${status}
+        "-DERROR=${ARGN}"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/argument_count.cmake)
+endfunction()
+
+# The largest number of arguments comes from the interface of the platform layer.
+file(STRINGS ../include/shmo/platform.h argument_limit REGEX "^#define PLATFORM_ARGUMENT_COUNT_MAX [0-9]+$")
+string(REGEX REPLACE "^.* ([0-9]+)$" "\\1" argument_limit "${argument_limit}")
+if(NOT argument_limit MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "include/shmo/platform.h does not give the largest number of arguments.")
+endif()
+math(EXPR argument_excess "${argument_limit} + 1")
+
+shmo_add_argument_count_test(arguments_at_limit_pass shmo_argument_test ${argument_limit} 0)
+shmo_add_argument_count_test(arguments_over_limit_stop shmo_argument_test ${argument_excess} 2 EMPTY)

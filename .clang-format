@@ -1,0 +1,6 @@
+BasedOnStyle: Google
+IndentWidth: 4
+ColumnLimit: 120
+LineEnding: LF
+# A pragma operator accepts one string literal only. Thus the format must not divide a literal.
+BreakStringLiterals: false

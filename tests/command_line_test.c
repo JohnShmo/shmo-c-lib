@@ -1,0 +1,684 @@
+/**
+ * @file
+ * Tests of the command line functions.
+ *
+ * This file defines the function `main` of the test program. The exit status is zero if
+ * all tests pass. If a test fails, the exit status is the position of that test in `TESTS`.
+ * The first test has the position 1. The file test.h contains the parts that do this.
+ *
+ * The last tests are fuzzer tests. They make command lines from a sequence of random numbers
+ * that is the same in each run. One test compares each result with the result of a reference
+ * function in this file. One test makes a command line from random arguments with the usual
+ * quotation rules, and then examines that the functions give the same arguments.
+ */
+
+#include "shmo/command_line.h"
+
+#include "shmo/error_code.h"
+#include "shmo/memory_utilities.h"
+#include "shmo/string_utilities.h"
+#include "test.h"
+
+#define TEST_BLOCK_SIZE 4096
+#define TEST_LINE_UNITS 512
+#define TEST_ARGUMENT_COUNT 16
+#define TEST_ARGUMENT_UNITS 12
+#define TEST_GUARD 0x5A
+#define TEST_FUZZ_CASES 40000
+
+/* A destination that starts at an address that a `String` permits. */
+typedef union TestBlock {
+    String strings[TEST_BLOCK_SIZE / sizeof(String)];
+    u16 units[TEST_BLOCK_SIZE / sizeof(u16)];
+    char bytes[TEST_BLOCK_SIZE];
+} TestBlock;
+
+/* One expected argument as bytes in UTF-8. */
+typedef struct TestExpected {
+    char bytes[TEST_LINE_UNITS * 3];
+    usize size;
+} TestExpected;
+
+/* ---------------------------------------------------------------------------------------------
+ * Common operations
+ * ------------------------------------------------------------------------------------------ */
+
+static u32 test_random_next(u32* state) {
+    u32 value = *state;
+
+    value ^= value << 13;
+    value ^= value >> 17;
+    value ^= value << 5;
+    *state = value;
+    return value;
+}
+
+static usize test_units_from_ascii(u16* units, const char* text) {
+    usize size = 0;
+
+    while (text[size] != '\0') {
+        units[size] = (u16)(u8)text[size];
+        size += 1;
+    }
+    return size;
+}
+
+static bool32 test_block_is_guard(const TestBlock* block, usize start) {
+    for (usize index = start; index < TEST_BLOCK_SIZE; index += 1) {
+        if ((u8)block->bytes[index] != TEST_GUARD) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static bool32 test_failure_is(StringList result, ErrorCode code) {
+    return (result.data == NULL) && (result.size == 0) && (error_code_get() == code);
+}
+
+/*
+ * Changes UTF-16 into UTF-8 in a different way from command_line.c. It finds the number of
+ * bytes first, and then writes the bytes from the last to the first.
+ */
+static usize test_utf8_write(char* bytes, const u16* units, usize size) {
+    static const u8 marks[5] = {0x00, 0x00, 0xC0, 0xE0, 0xF0};
+    usize written = 0;
+    usize index = 0;
+
+    while (index < size) {
+        u32 codePoint = units[index];
+        bool32 high = (codePoint & 0xFC00u) == 0xD800u;
+        bool32 low = (codePoint & 0xFC00u) == 0xDC00u;
+        usize count;
+
+        index += 1;
+        if (high && (index < size) && ((units[index] & 0xFC00u) == 0xDC00u)) {
+            codePoint = 0x10000u + ((codePoint & 0x3FFu) * 0x400u) + (units[index] & 0x3FFu);
+            index += 1;
+        } else if (high || low) {
+            codePoint = 0xFFFDu;
+        }
+
+        count = (codePoint < 0x80u) ? 1 : ((codePoint < 0x800u) ? 2 : ((codePoint < 0x10000u) ? 3 : 4));
+        for (usize position = count; position > 1; position -= 1) {
+            bytes[written + position - 1] = (char)(u8)(0x80u | (codePoint % 64u));
+            codePoint /= 64u;
+        }
+        bytes[written] = (char)(u8)(marks[count] | codePoint);
+        written += count;
+    }
+    return written;
+}
+
+/*
+ * Divides a command line and compares the results of the three functions with the expected
+ * arguments. The destination has exactly the size that the size function gives. A zero byte
+ * follows the bytes of each argument.
+ */
+static bool32 test_split_check(const u16* units, usize size, const TestExpected* expected, usize count) {
+    static TestBlock block;
+    usize total = count * sizeof(String);
+    usize offset = count * sizeof(String);
+    StringList list;
+
+    for (usize index = 0; index < count; index += 1) {
+        total += expected[index].size + 1;
+    }
+    CHECK(command_line_split_count(units, size) == count);
+    CHECK(command_line_split_size(units, size) == total);
+    CHECK(total <= TEST_BLOCK_SIZE);
+
+    /* A destination that is too small stays the same. */
+    memory_fill(block.bytes, TEST_GUARD, TEST_BLOCK_SIZE);
+    list = command_line_split(memory_span_make(block.bytes, total - 1), units, size);
+    CHECK(test_failure_is(list, ERROR_CODE_SPAN_TOO_SMALL));
+    CHECK(test_block_is_guard(&block, 0));
+
+    error_code_set(ERROR_CODE_NONE);
+    list = command_line_split(memory_span_make(block.bytes, total), units, size);
+    CHECK(error_code_get() == ERROR_CODE_NONE);
+    CHECK((list.data == block.strings) && (list.size == count));
+    CHECK(test_block_is_guard(&block, total));
+    for (usize index = 0; index < count; index += 1) {
+        CHECK(list.data[index].data == (block.bytes + offset));
+        CHECK(list.data[index].size == expected[index].size);
+        CHECK(string_match(list.data[index], string_make(expected[index].bytes, expected[index].size)));
+        CHECK(list.data[index].data[list.data[index].size] == '\0');
+        offset += expected[index].size + 1;
+    }
+    return TRUE;
+}
+
+/* Examines a command line that has only ASCII characters. The last expected argument is NULL. */
+static bool32 test_line_is(const char* line, const char* const* arguments) {
+    static u16 units[TEST_LINE_UNITS];
+    static TestExpected expected[TEST_ARGUMENT_COUNT];
+    usize size = test_units_from_ascii(units, line);
+    usize count = 0;
+
+    while (arguments[count] != NULL) {
+        String text = string_from_terminated(arguments[count]);
+
+        CHECK(count < TEST_ARGUMENT_COUNT);
+        memory_copy(expected[count].bytes, arguments[count], text.size + 1);
+        expected[count].size = text.size;
+        count += 1;
+    }
+    return test_split_check(units, size, expected, count);
+}
+
+/* Examines a command line that has one argument after the name `p`. */
+static bool32 test_units_give(const u16* units, usize size, const char* bytes, usize bytesSize) {
+    static TestExpected expected[2];
+
+    expected[0].bytes[0] = 'p';
+    expected[0].size = 1;
+    memory_copy(expected[1].bytes, bytes, bytesSize);
+    expected[1].size = bytesSize;
+    return test_split_check(units, size, expected, 2);
+}
+
+#define TEST_LINE(line, ...)                                        \
+    do {                                                            \
+        static const char* const arguments[] = {__VA_ARGS__, NULL}; \
+        CHECK(test_line_is((line), arguments));                     \
+    } while (0)
+
+#define TEST_UNITS(bytes, ...)                                                               \
+    do {                                                                                     \
+        static const u16 units[] = {'p', ' ', __VA_ARGS__};                                  \
+        CHECK(test_units_give(units, ARRAY_COUNT(units), ("" bytes ""), sizeof(bytes) - 1)); \
+    } while (0)
+
+/* ---------------------------------------------------------------------------------------------
+ * Tests that have known results
+ * ------------------------------------------------------------------------------------------ */
+
+static bool32 test_program_name_check(void) {
+    TEST_LINE("", "");
+    TEST_LINE("tool", "tool");
+    TEST_LINE("tool a", "tool", "a");
+    TEST_LINE("\"C:\\Program Files\\tool.exe\" a", "C:\\Program Files\\tool.exe", "a");
+    TEST_LINE("C:\\dir\\\"sub dir\"\\tool.exe a", "C:\\dir\\sub dir\\tool.exe", "a");
+    TEST_LINE("\"\" a", "", "a");
+
+    /* A backslash before a quotation mark has no special function in the name. */
+    TEST_LINE("\"C:\\dir\\\" a", "C:\\dir\\", "a");
+    TEST_LINE("\\\"x y\\\" z", "\\x y\\", "z");
+
+    /* White space at the start gives an empty name. */
+    TEST_LINE(" a b", "", "a", "b");
+    TEST_LINE("\ta", "", "a");
+
+    /* A quotation mark that has no partner continues to the end. */
+    TEST_LINE("\"tool a b", "tool a b");
+    return TRUE;
+}
+
+static bool32 test_white_space_check(void) {
+    TEST_LINE("p a b c", "p", "a", "b", "c");
+    TEST_LINE("p   a \t b\t\t", "p", "a", "b");
+    TEST_LINE("p ", "p");
+    TEST_LINE("p \t ", "p");
+
+    /* Only the space and the tab divide arguments. */
+    TEST_LINE("p a\nb\rc\vd\fe", "p", "a\nb\rc\vd\fe");
+    return TRUE;
+}
+
+static bool32 test_quotation_marks_check(void) {
+    TEST_LINE("p \"abc\" d e", "p", "abc", "d", "e");
+    TEST_LINE("p \"a b\"", "p", "a b");
+    TEST_LINE("p a\"b c\"d e", "p", "ab cd", "e");
+    TEST_LINE("p \"a\tb\"", "p", "a\tb");
+    TEST_LINE("p \"a b", "p", "a b");
+    TEST_LINE("p a\"", "p", "a");
+
+    /* An argument can be empty. */
+    TEST_LINE("p \"\"", "p", "");
+    TEST_LINE("p \"\" \"\" ", "p", "", "");
+    TEST_LINE("p a \"\" b", "p", "a", "", "b");
+    TEST_LINE("p a\"\"b", "p", "ab");
+
+    /* Two quotation marks in a quoted part give one quotation mark, and the part continues. */
+    TEST_LINE("p a\"b\"\" c d", "p", "ab\" c d");
+    TEST_LINE("p \"a\"\"b\"", "p", "a\"b");
+    TEST_LINE("p \"a\"\"b c\" d", "p", "a\"b c", "d");
+    TEST_LINE("p \"\"\"", "p", "\"");
+    TEST_LINE("p \"\"\"\"", "p", "\"");
+    TEST_LINE("p \"\"\"\"\"\"", "p", "\"\"");
+    TEST_LINE("p \"\"\"a b\"\"\" c", "p", "\"a b\"", "c");
+    return TRUE;
+}
+
+static bool32 test_backslashes_check(void) {
+    /* A backslash that is not before a quotation mark is a usual character. */
+    TEST_LINE("p a\\b\\\\c \\\\ \\", "p", "a\\b\\\\c", "\\\\", "\\");
+    TEST_LINE("p C:\\dir\\ next", "p", "C:\\dir\\", "next");
+    TEST_LINE("p a\\\\b d\"e f\"g h", "p", "a\\\\b", "de fg", "h");
+
+    /* An odd number of backslashes before a quotation mark gives that quotation mark. */
+    TEST_LINE("p \\\"", "p", "\"");
+    TEST_LINE("p \\\"a\\\"", "p", "\"a\"");
+    TEST_LINE("p \"a\\\"b\"", "p", "a\"b");
+    TEST_LINE("p a\\\\\\\"b c d", "p", "a\\\"b", "c", "d");
+    TEST_LINE("p \"a\\\\\\\" b\"", "p", "a\\\" b");
+    TEST_LINE("p \\\\\\\\\\\"", "p", "\\\\\"");
+
+    /* An even number of backslashes before a quotation mark keeps its special function. */
+    TEST_LINE("p \\\\\"a b\"", "p", "\\a b");
+    TEST_LINE("p a\\\\\\\\\"b c\" d e", "p", "a\\\\b c", "d", "e");
+    TEST_LINE("p \"a\\\\\" b", "p", "a\\", "b");
+    TEST_LINE("p \"a b\\\\\\\\\"", "p", "a b\\\\");
+    return TRUE;
+}
+
+static bool32 test_characters_check(void) {
+    /* The limits of each size of a character in UTF-8. */
+    TEST_UNITS("\x7F", 0x007F);
+    TEST_UNITS("\xC2\x80", 0x0080);
+    TEST_UNITS("\xC3\xA9", 0x00E9);
+    TEST_UNITS("\xDF\xBF", 0x07FF);
+    TEST_UNITS("\xE0\xA0\x80", 0x0800);
+    TEST_UNITS("\xE4\xB8\xAD\xE6\x96\x87", 0x4E2D, 0x6587);
+    TEST_UNITS("\xED\x9F\xBF", 0xD7FF);
+    TEST_UNITS("\xEE\x80\x80", 0xE000);
+    TEST_UNITS("\xEF\xBF\xBF", 0xFFFF);
+    TEST_UNITS("\xF0\x90\x80\x80", 0xD800, 0xDC00);
+    TEST_UNITS("\xF0\x9F\x98\x80", 0xD83D, 0xDE00);
+    TEST_UNITS("\xF4\x8F\xBF\xBF", 0xDBFF, 0xDFFF);
+
+    /* A surrogate that has no partner gives the replacement character. */
+    TEST_UNITS("\xEF\xBF\xBD", 0xD83D);
+    TEST_UNITS("\xEF\xBF\xBD", 0xDE00);
+    TEST_UNITS(
+        "\xEF\xBF\xBD"
+        "a",
+        0xD83D, 'a');
+    TEST_UNITS("\xEF\xBF\xBD\xEF\xBF\xBD", 0xDE00, 0xD83D);
+    TEST_UNITS("\xEF\xBF\xBD\xF0\x9F\x98\x80", 0xD83D, 0xD83D, 0xDE00);
+    TEST_UNITS("\xEF\xBF\xBD", '"', 0xD83D, '"');
+
+    /* Two surrogates that are adjacent in the argument make one character. */
+    TEST_UNITS("\xF0\x9F\x98\x80", 0xD83D, '"', '"', 0xDE00);
+    TEST_UNITS("\xF0\x9F\x98\x80", '"', 0xD83D, '"', 0xDE00);
+    TEST_UNITS("\xEF\xBF\xBD\\\xEF\xBF\xBD", 0xD83D, '\\', 0xDE00);
+    TEST_UNITS("\xEF\xBF\xBD\"\xEF\xBF\xBD", 0xD83D, '\\', '"', 0xDE00);
+
+    /* A character that is not a space or a tab does not divide arguments. */
+    TEST_UNITS(
+        "a\xE3\x80\x80"
+        "b",
+        'a', 0x3000, 'b');
+    TEST_UNITS(
+        "a\xC2\xA0"
+        "b",
+        'a', 0x00A0, 'b');
+    TEST_UNITS("a\0b", 'a', 0, 'b');
+    TEST_UNITS("\xC3\xA9 \xE4\xB8\xAD", '"', 0x00E9, ' ', 0x4E2D, '"');
+    return TRUE;
+}
+
+static bool32 test_program_name_characters_check(void) {
+    static const u16 units[] = {'"', 0x00E9, ' ', 0xD83D, 0xDE00, '"', 0xD83D, ' ', 0x4E2D};
+    static TestExpected expected[2];
+
+    memory_copy(expected[0].bytes, "\xC3\xA9 \xF0\x9F\x98\x80\xEF\xBF\xBD", 10);
+    expected[0].size = 10;
+    memory_copy(expected[1].bytes, "\xE4\xB8\xAD", 3);
+    expected[1].size = 3;
+    return test_split_check(units, ARRAY_COUNT(units), expected, 2);
+}
+
+static bool32 test_empty_text_check(void) {
+    static TestBlock block;
+    StringList list;
+
+    CHECK(command_line_split_count(NULL, 0) == 1);
+    CHECK(command_line_split_size(NULL, 0) == (sizeof(String) + 1));
+    list = command_line_split(SPAN_FROM_ARRAY(block.bytes), NULL, 0);
+    CHECK((list.data == block.strings) && (list.size == 1));
+    CHECK((list.data[0].data != NULL) && (list.data[0].size == 0) && (list.data[0].data[0] == 0));
+    return TRUE;
+}
+
+static bool32 test_failures_check(void) {
+    static TestBlock block;
+    static const u16 units[] = {'p', ' ', 'a'};
+    usize size = ARRAY_COUNT(units);
+    usize total = command_line_split_size(units, size);
+    usize large = USIZE_MAX / (sizeof(String) + 2);
+
+    CHECK(total == ((2 * sizeof(String)) + 4));
+    memory_fill(block.bytes, TEST_GUARD, TEST_BLOCK_SIZE);
+
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(command_line_split_count(NULL, 1) == COMMAND_LINE_SIZE_INVALID);
+    CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(command_line_split_size(NULL, 1) == COMMAND_LINE_SIZE_INVALID);
+    CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(test_failure_is(command_line_split(SPAN_FROM_ARRAY(block.bytes), NULL, 1), ERROR_CODE_ARGUMENT_INVALID));
+
+    /* The functions do not read a command line that is too large. */
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(command_line_split_count(units, large) == COMMAND_LINE_SIZE_INVALID);
+    CHECK(error_code_get() == ERROR_CODE_SIZE_OVERFLOW);
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(command_line_split_size(units, large) == COMMAND_LINE_SIZE_INVALID);
+    CHECK(error_code_get() == ERROR_CODE_SIZE_OVERFLOW);
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(test_failure_is(command_line_split(SPAN_FROM_ARRAY(block.bytes), units, large), ERROR_CODE_SIZE_OVERFLOW));
+
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(test_failure_is(command_line_split(memory_span_make(NULL, total), units, size), ERROR_CODE_ARGUMENT_INVALID));
+
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(test_failure_is(command_line_split(memory_span_make(block.bytes, total - 1), units, size),
+                          ERROR_CODE_SPAN_TOO_SMALL));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(
+        test_failure_is(command_line_split(memory_span_make(block.bytes, 0), units, size), ERROR_CODE_SPAN_TOO_SMALL));
+
+    for (usize offset = 1; offset < COMPILER_ALIGN_OF(String); offset += 1) {
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(test_failure_is(command_line_split(memory_span_make(block.bytes + offset, total), units, size),
+                              ERROR_CODE_SPAN_MISALIGNED));
+    }
+    CHECK(test_block_is_guard(&block, 0));
+
+    /* A function that succeeds does not change the error code. */
+    error_code_set(ERROR_CODE_RANGE_INVALID);
+    CHECK(command_line_split_count(units, size) == 2);
+    CHECK(command_line_split_size(units, size) == total);
+    CHECK(command_line_split(SPAN_FROM_ARRAY(block.bytes), units, size).size == 2);
+    CHECK(error_code_get() == ERROR_CODE_RANGE_INVALID);
+    return TRUE;
+}
+
+static bool32 test_overlap_check(void) {
+    static TestBlock block;
+    usize size = 3;
+    usize total = (2 * sizeof(String)) + 4;
+    usize unitsInResult = (total + sizeof(u16) - 1) / sizeof(u16);
+
+    /* The command line can be at each position that has bytes in the result. */
+    for (usize start = 0; start < unitsInResult; start += 1) {
+        TestBlock saved;
+
+        memory_fill(block.bytes, TEST_GUARD, TEST_BLOCK_SIZE);
+        block.units[start] = 'p';
+        block.units[start + 1] = ' ';
+        block.units[start + 2] = 'a';
+        saved = block;
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(test_failure_is(command_line_split(memory_span_make(block.bytes, total), block.units + start, size),
+                              ERROR_CODE_SPAN_OVERLAP));
+        CHECK(memory_match(block.bytes, saved.bytes, TEST_BLOCK_SIZE));
+    }
+
+    /* A command line after the bytes of the result is permitted, also in the same block. */
+    block.units[unitsInResult] = 'p';
+    block.units[unitsInResult + 1] = ' ';
+    block.units[unitsInResult + 2] = 'a';
+    CHECK(command_line_split(SPAN_FROM_ARRAY(block.bytes), block.units + unitsInResult, size).size == 2);
+    return TRUE;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Fuzzer tests
+ * ------------------------------------------------------------------------------------------ */
+
+/* Gives a unit from a set that has many characters with a special function. */
+static u16 test_random_unit(u32* state) {
+    static const u16 others[] = {'a',    'b',    'c',    '\n',   0x00E9, 0x4E2D, 0x3000,
+                                 0xD800, 0xD83D, 0xDE00, 0xDBFF, 0xDC00, 0xFFFF};
+    u32 value = test_random_next(state) % 100;
+
+    if (value < 22) {
+        return '"';
+    }
+    if (value < 44) {
+        return '\\';
+    }
+    if (value < 58) {
+        return ' ';
+    }
+    if (value < 64) {
+        return '\t';
+    }
+    return others[test_random_next(state) % ARRAY_COUNT(others)];
+}
+
+static bool32 test_unit_is_space(u16 unit) { return (unit == ' ') || (unit == '\t'); }
+
+/*
+ * A reference function for the rules. It reads text that has a terminator, one piece at a
+ * time, and it writes each argument in UTF-16 with a terminator. The text must not contain
+ * a zero unit.
+ */
+static usize test_reference_split(const u16* text, u16* output) {
+    const u16* input = text;
+    bool32 quoted = FALSE;
+    usize count = 1;
+
+    while ((*input != 0) && (quoted || !test_unit_is_space(*input))) {
+        if (*input == '"') {
+            quoted = !quoted;
+        } else {
+            *output++ = *input;
+        }
+        input += 1;
+    }
+    *output++ = 0;
+    quoted = FALSE;
+
+    for (;;) {
+        while (test_unit_is_space(*input)) {
+            input += 1;
+        }
+        if (*input == 0) {
+            return count;
+        }
+        while ((*input != 0) && (quoted || !test_unit_is_space(*input))) {
+            if (*input == '\\') {
+                usize run = 0;
+                usize kept;
+
+                while (input[run] == '\\') {
+                    run += 1;
+                }
+                kept = (input[run] == '"') ? (run / 2) : run;
+                for (usize index = 0; index < kept; index += 1) {
+                    *output++ = '\\';
+                }
+                input += run;
+                if ((*input == '"') && ((run % 2) == 1)) {
+                    *output++ = '"';
+                    input += 1;
+                }
+            } else if (*input == '"') {
+                if (quoted && (input[1] == '"')) {
+                    *output++ = '"';
+                    input += 2;
+                } else {
+                    quoted = !quoted;
+                    input += 1;
+                }
+            } else {
+                *output++ = *input++;
+            }
+        }
+        *output++ = 0;
+        count += 1;
+    }
+}
+
+static bool32 test_fuzz_reference_check(void) {
+    static u16 units[TEST_LINE_UNITS];
+    static u16 reference[TEST_LINE_UNITS * 2];
+    static TestExpected expected[TEST_ARGUMENT_COUNT];
+    u32 state = 0x2F6E2B1Du;
+
+    for (usize round = 0; round < TEST_FUZZ_CASES; round += 1) {
+        usize size = test_random_next(&state) % 28;
+        const u16* argument = reference;
+        usize count;
+
+        for (usize index = 0; index < size; index += 1) {
+            units[index] = test_random_unit(&state);
+        }
+        units[size] = 0;
+        count = test_reference_split(units, reference);
+        CHECK(count <= TEST_ARGUMENT_COUNT);
+
+        for (usize index = 0; index < count; index += 1) {
+            usize length = 0;
+
+            while (argument[length] != 0) {
+                length += 1;
+            }
+            expected[index].size = test_utf8_write(expected[index].bytes, argument, length);
+            argument += length + 1;
+        }
+        CHECK(test_split_check(units, size, expected, count));
+    }
+    return TRUE;
+}
+
+/* Gives a unit for an argument. The result can be the first unit of a pair. */
+static u16 test_random_argument_unit(u32* state) {
+    static const u16 others[] = {'a', 'z', '0', '-', '/', '=', ':', '.', '\n', 0x00E9, 0x4E2D, 0x3000, 0xFFFD, 0xD83D};
+    u32 value = test_random_next(state) % 100;
+
+    if (value < 18) {
+        return '"';
+    }
+    if (value < 40) {
+        return '\\';
+    }
+    if (value < 52) {
+        return ' ';
+    }
+    if (value < 56) {
+        return '\t';
+    }
+    return others[test_random_next(state) % ARRAY_COUNT(others)];
+}
+
+static usize test_units_repeat(u16* line, usize position, u16 unit, usize count) {
+    for (usize index = 0; index < count; index += 1) {
+        line[position + index] = unit;
+    }
+    return position + count;
+}
+
+/*
+ * Adds one argument to a command line with the quotation rules that programs usually use to
+ * start a process on Windows. Gives the position after the argument.
+ */
+static usize test_argument_quote(u16* line, usize position, const u16* units, usize size, bool32 always) {
+    bool32 quote = always || (size == 0);
+
+    for (usize index = 0; index < size; index += 1) {
+        if (test_unit_is_space(units[index]) || (units[index] == '"')) {
+            quote = TRUE;
+        }
+    }
+    if (!quote) {
+        for (usize index = 0; index < size; index += 1) {
+            line[position++] = units[index];
+        }
+        return position;
+    }
+
+    line[position++] = '"';
+    for (usize index = 0; index <= size; index += 1) {
+        usize backslashes = 0;
+
+        while ((index < size) && (units[index] == '\\')) {
+            index += 1;
+            backslashes += 1;
+        }
+        if (index == size) {
+            position = test_units_repeat(line, position, '\\', backslashes * 2);
+        } else if (units[index] == '"') {
+            position = test_units_repeat(line, position, '\\', (backslashes * 2) + 1);
+            line[position++] = '"';
+        } else {
+            position = test_units_repeat(line, position, '\\', backslashes);
+            line[position++] = units[index];
+        }
+    }
+    line[position++] = '"';
+    return position;
+}
+
+static bool32 test_fuzz_round_trip_check(void) {
+    static const u16 nameUnits[] = {'t', 'o', 'l', '.', ':', '\\', ' ', 0x00E9, 0x4E2D};
+    static u16 line[TEST_LINE_UNITS];
+    static TestExpected expected[TEST_ARGUMENT_COUNT];
+    u32 state = 0x7A3C91E5u;
+
+    for (usize round = 0; round < TEST_FUZZ_CASES; round += 1) {
+        u16 units[TEST_ARGUMENT_UNITS + 1];
+        usize count = 1 + (test_random_next(&state) % 7);
+        usize nameSize = test_random_next(&state) % 9;
+        bool32 nameQuoted = (nameSize == 0) || ((test_random_next(&state) % 3) == 0);
+        usize position = 0;
+
+        /* The name has no quotation mark. It needs quotation marks if it has a space. */
+        for (usize index = 0; index < nameSize; index += 1) {
+            units[index] = nameUnits[test_random_next(&state) % ARRAY_COUNT(nameUnits)];
+            nameQuoted = nameQuoted || (units[index] == ' ');
+        }
+        if (nameQuoted) {
+            line[position++] = '"';
+        }
+        for (usize index = 0; index < nameSize; index += 1) {
+            line[position++] = units[index];
+        }
+        if (nameQuoted) {
+            line[position++] = '"';
+        }
+        expected[0].size = test_utf8_write(expected[0].bytes, units, nameSize);
+
+        for (usize argument = 1; argument < count; argument += 1) {
+            usize size = test_random_next(&state) % (TEST_ARGUMENT_UNITS / 2);
+            usize length = 0;
+
+            for (usize index = 0; index < size; index += 1) {
+                u16 unit = test_random_argument_unit(&state);
+
+                units[length++] = unit;
+                if (unit == 0xD83D) {
+                    units[length++] = (u16)(0xDC00u + (test_random_next(&state) % 0x400u));
+                }
+            }
+            expected[argument].size = test_utf8_write(expected[argument].bytes, units, length);
+
+            position = test_units_repeat(line, position, ' ', 1 + (test_random_next(&state) % 2));
+            if ((test_random_next(&state) % 5) == 0) {
+                line[position++] = '\t';
+            }
+            position = test_argument_quote(line, position, units, length, (test_random_next(&state) % 4) == 0);
+        }
+        position = test_units_repeat(line, position, ' ', test_random_next(&state) % 3);
+        CHECK(position <= TEST_LINE_UNITS);
+        CHECK(test_split_check(line, position, expected, count));
+    }
+    return TRUE;
+}
+
+static TestFunction* const TESTS[] = {
+    test_program_name_check,   test_white_space_check,     test_quotation_marks_check,
+    test_backslashes_check,    test_characters_check,      test_program_name_characters_check,
+    test_empty_text_check,     test_failures_check,        test_overlap_check,
+    test_fuzz_reference_check, test_fuzz_round_trip_check,
+};
+
+i32 main(StringList args) {
+    UNUSED(args);
+    return test_table_run(TESTS, ARRAY_COUNT(TESTS));
+}

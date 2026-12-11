@@ -1,0 +1,18 @@
+# clangd reads the compile commands that the preset clang-debug writes.
+CompileFlags:
+  CompilationDatabase: build/clang-debug
+---
+# The compile commands contain the platform layer and the start code of the host system only.
+# For the files of a different system, clangd uses a command of the host. Thus, each file of a
+# system gets the target of its system.
+If:
+  PathMatch: src/(platform|start)_linux.*
+CompileFlags:
+  Add: [--target=x86_64-linux-gnu]
+  Remove: [-gcodeview]
+---
+If:
+  PathMatch: src/(platform|start|image|runtime)_windows.*
+CompileFlags:
+  Add: [--target=x86_64-pc-windows-msvc]
+  Remove: [-fno-pie]

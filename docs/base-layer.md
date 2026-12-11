@@ -1,0 +1,480 @@
+# Base layer
+
+The base layer is the set of files that all other modules of the library use. It gives the facts about the platform, the primitive types, and the common macros. It also gives the memory functions, the arena, the collections, and the error code. The base layer contains no code for one specific module. This document also describes the runtime library `shmo_runtime`.
+
+The document [Interface rules](interface-rules.md) gives the rules for the library functions that use the base layer.
+
+In this document, "the compiler" is the C compiler.
+
+## Files
+
+| File | Contents |
+| --- | --- |
+| `include/shmo/compiler.h` | The facts about the C compiler and the platform, one macro name for each compiler extension, and the declarations of the four runtime functions |
+| `include/shmo/base.h` | The primitive types, the constants, the utility macros, the mark `SHMO_API`, and the assertions |
+| `src/base.c` | Build-time checks of the facts and of the primitive types |
+| `include/shmo/memory_utilities.h` | Operations on blocks of bytes, and the `Span` type |
+| `include/shmo/arena.h`, `src/arena.c` | The arena: a block of memory that gives its bytes in parts |
+| `include/shmo/collection.h` | The macro that defines the `List` type and the `Array` type of one item type, and the collections of `u8`, `u32`, and `u64` values |
+| `include/shmo/error_code.h` | The error codes, and the access to the error code of the current thread |
+| `src/error_code.c` | The object that holds the error code of each thread |
+| `include/shmo/runtime.h` | Operations on 64-bit integers that use only 32-bit instructions, and the mark `SHMO_RUNTIME_API` |
+| `src/runtime.c` | The functions that the output of a C compiler needs at link time |
+| `src/runtime_arm32.S` | The helper functions for 32-bit ARM that C cannot express |
+| `src/runtime_msvc_x86.asm` | The helper functions and the stack probe function for MSVC on 32-bit x86 |
+| `src/runtime_windows_x64.S`, `src/runtime_windows_msvc_x64.asm`, `src/runtime_windows_x86.S`, `src/runtime_windows_arm64.S` | The stack probe function for the other compilers and processors on Windows |
+| `src/image_windows_float.c` | The object `_fltused` of a Windows image |
+| `tests/test.h` | The parts that the test programs use |
+| `tests/base_test.c` | The test program for the base layer |
+| `tests/arena_test.c` | The test program for the arena |
+| `tests/c_runtime_test.c` | The test program that uses the C runtime library |
+
+The headers are in `include/shmo/`. A source file includes a header with the name of its directory, for example `#include "shmo/base.h"`. Each C source file includes `shmo/base.h`, directly or through a different header. `base.h` includes `compiler.h`. An assembly file includes only `shmo/compiler.h`. The guard macro of each header starts with `SHMO_`, for example `SHMO_BASE_H`.
+
+`compiler.h` is the only file that contains identifiers for one specific compiler. All other files use the macros of `compiler.h`.
+
+## Libraries
+
+The build makes three libraries. The document [Build](build.md) gives the files of each library and the CMake functions `shmo_target_rules` and `shmo_target_link`.
+
+| Library | Kind | Contents |
+| --- | --- | --- |
+| `shmo` | Shared | The base layer, the arena, the strings, the command line, the files, and the platform layer |
+| `shmo_runtime` | Shared | The runtime functions, the helper functions, the functions of `runtime.h`, and on Windows the stack probe function |
+| `shmo_start` | Static | The entry point of an executable, the function `COMPILER_MAIN_START`, and the objects that each Windows image needs |
+
+`shmo` uses `shmo_runtime`.
+
+An image is an executable or a shared library. An image that uses the C runtime library links only `shmo`. The C runtime library then supplies the runtime functions and the helper functions to the code of that image. An image that does not use the C runtime library links `shmo`, `shmo_runtime`, and `shmo_start`.
+
+### Exported functions
+
+A shared library exports only the functions of its interface and the functions that the compiler calls. A C function that has no mark for export is not visible outside its library.
+
+| Macro | File | Library | In the build of that library | In all other builds |
+| --- | --- | --- | --- | --- |
+| `SHMO_API` | `base.h` | `shmo` | `COMPILER_EXPORT` | `COMPILER_IMPORT` |
+| `SHMO_RUNTIME_API` | `runtime.h` | `shmo_runtime` | `COMPILER_EXPORT` | `COMPILER_IMPORT` |
+| `COMPILER_RUNTIME_EXPORT` | `compiler.h` | `shmo_runtime` | `COMPILER_EXPORT` | Empty |
+
+The build of `shmo` defines the macro `SHMO_BUILD`. The build of `shmo_runtime` defines the macro `SHMO_RUNTIME_BUILD`. `SHMO_API` marks the functions of `shmo`. `SHMO_RUNTIME_API` marks the functions of `runtime.h`. `COMPILER_RUNTIME_EXPORT` marks the four runtime functions. Refer to [Runtime functions](#runtime-functions).
+
+`runtime.c` marks each helper function with `COMPILER_EXPORT`. The helper functions of the Microsoft runtime for Clang are the exception: `COMPILER_HELPER_MSVC_ALIAS` exports them. The build of the runtime library is the only build that contains `runtime.c`.
+
+## Platform facts
+
+Each fact is a macro that has the value 1 or 0. You can use a fact in `#if` and in `if`.
+
+| Group | Macros | Rule |
+| --- | --- | --- |
+| Compiler | `COMPILER_CLANG`, `COMPILER_GCC`, `COMPILER_MSVC`, `COMPILER_UNKNOWN` | One macro has the value 1. |
+| Source language | `COMPILER_ASSEMBLY` | The value is 1 in an assembly file, and 0 in a C file. |
+| Helper functions | `COMPILER_HELPERS_GNU`, `COMPILER_HELPERS_ARM`, `COMPILER_HELPERS_MSVC` | Not more than one macro has the value 1. |
+| Operating system | `PLATFORM_OS_WINDOWS`, `PLATFORM_OS_LINUX`, `PLATFORM_OS_MACOS`, `PLATFORM_OS_FREEBSD`, `PLATFORM_OS_NETBSD`, `PLATFORM_OS_OPENBSD`, `PLATFORM_OS_UNKNOWN` | One macro has the value 1. |
+| Operating system interface | `PLATFORM_OS_POSIX` | The value is 1 for each system that has the POSIX interface. |
+| Processor | `PLATFORM_ARCH_X64`, `PLATFORM_ARCH_X86`, `PLATFORM_ARCH_ARM64`, `PLATFORM_ARCH_ARM32`, `PLATFORM_ARCH_RISCV64`, `PLATFORM_ARCH_RISCV32`, `PLATFORM_ARCH_UNKNOWN` | One macro has the value 1. |
+| Data model | `PLATFORM_DATA_MODEL_ILP32`, `PLATFORM_DATA_MODEL_LLP64`, `PLATFORM_DATA_MODEL_LP64` | One macro has the value 1. |
+| Byte order | `PLATFORM_ENDIAN_LITTLE`, `PLATFORM_ENDIAN_BIG` | One macro has the value 1. |
+
+An operating system or a processor that `compiler.h` does not know is not an error. The base layer needs only the data model. With a compiler that `compiler.h` does not know, the extension macros use standard C99 only.
+
+### Data model
+
+The data model gives the number of bits in each standard integer type and in a pointer. These macros hold the numbers:
+
+- `PLATFORM_CHAR_BITS`
+- `PLATFORM_SHORT_BITS`
+- `PLATFORM_INT_BITS`
+- `PLATFORM_LONG_BITS`
+- `PLATFORM_LONG_LONG_BITS`
+- `PLATFORM_POINTER_BITS`
+
+`compiler.h` finds the pointer size first. It reads the data model macros of the compiler, such as `_WIN64`, `__LP64__`, and `__ILP32__`. If the compiler supplies none of them, `compiler.h` uses the processor family. If the processor family is also unknown, the build stops with an error message.
+
+Then `compiler.h` selects the data model from the pointer size and the operating system.
+
+| Pointer size | Operating system | Data model | `char` | `short` | `int` | `long` | `long long` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 32 bits | All | ILP32 | 8 | 16 | 32 | 32 | 64 |
+| 64 bits | Windows | LLP64 | 8 | 16 | 32 | 32 | 64 |
+| 64 bits | All others | LP64 | 8 | 16 | 32 | 64 | 64 |
+
+`base.c` compares each number in this table with the size that the C compiler uses. If a number is incorrect for the platform, the build stops.
+
+## Primitive types
+
+The platform facts select each primitive type. For each size, `base.h` examines the standard C types from the smallest to the largest. It takes the first type that has that size. Thus each primitive type is the smallest standard type that can hold its values.
+
+| Type | Contents | Types that `base.h` examines, in sequence |
+| --- | --- | --- |
+| `i8`, `u8` | An integer that has 8 bits | `char` |
+| `i16`, `u16` | An integer that has 16 bits | `short`, `int` |
+| `i32`, `u32` | An integer that has 32 bits | `int`, `long` |
+| `i64`, `u64` | An integer that has 64 bits | `long`, `long long` |
+| `isize`, `usize` | A size or a count of objects in memory | `i32` and `u32`, `i64` and `u64` |
+| `iptr`, `uptr` | An integer that can hold a pointer | `i32` and `u32`, `i64` and `u64` |
+| `bool8` | A truth value that has 8 bits | `i8` |
+| `bool32` | A truth value that has 32 bits | `i32` |
+| `f32` | A floating-point number that has 32 bits | `float` |
+| `f64` | A floating-point number that has 64 bits | `double` |
+
+A type name that starts with `i` has a sign. A type name that starts with `u` has no sign. If no standard type has the necessary size, the build stops with an error message.
+
+The data model changes the result for some types.
+
+| Data model | `i64` | `usize` | `uptr` |
+| --- | --- | --- | --- |
+| ILP32 | `long long` | `unsigned int` | `unsigned int` |
+| LLP64 | `long long` | `unsigned long long` | `unsigned long long` |
+| LP64 | `long` | `unsigned long` | `unsigned long` |
+
+### Names
+
+The rule of the library for a type name is `PascalCase`. The primitive types are an exception to this rule. The option `TypedefIgnoredRegexp` in `.clang-tidy` lists the names that the exception permits.
+
+### `usize` and the size type of the C compiler
+
+The C compiler has its own type for the size of an object. `COMPILER_SIZE_TYPE` is the name of that type. On some 32-bit platforms, that type is `unsigned long` and `usize` is `unsigned int`. The two types have the same size, but the C compiler does not accept one in place of the other.
+
+Use `usize` in all source code. The runtime functions are the only exception. The C compiler knows these functions, and it does not accept a declaration that has a different size type.
+
+## Constants
+
+| Macro | Value |
+| --- | --- |
+| `NULL` | A pointer that does not point to an object |
+| `TRUE`, `FALSE` | The two values of `bool8` and `bool32` |
+| `I8_MIN`, `I16_MIN`, `I32_MIN`, `I64_MIN` | The smallest value of each signed integer type |
+| `I8_MAX`, `I16_MAX`, `I32_MAX`, `I64_MAX` | The largest value of each signed integer type |
+| `U8_MAX`, `U16_MAX`, `U32_MAX`, `U64_MAX` | The largest value of each unsigned integer type |
+| `ISIZE_MIN`, `ISIZE_MAX`, `USIZE_MAX` | The limits of `isize` and `usize` |
+| `IPTR_MIN`, `IPTR_MAX`, `UPTR_MAX` | The limits of `iptr` and `uptr` |
+| `BUILD_DEBUG` | 1 if the build keeps the debug checks, and 0 if not |
+
+`base.h` defines `NULL`, `TRUE`, and `FALSE` only if they have no definition. Thus a source file can include `base.h` together with an operating system header or a header of the C standard library.
+
+The build removes the debug checks if the macro `NDEBUG` has a definition. The Release build type of CMake defines `NDEBUG`.
+
+## Utility macros
+
+| Macro | Result |
+| --- | --- |
+| `ARRAY_COUNT(array)` | The number of elements in an array |
+| `MIN(left, right)` | The smaller of two values |
+| `MAX(left, right)` | The larger of two values |
+| `CLAMP(value, low, high)` | The value, kept between `low` and `high` |
+| `KILOBYTES(count)`, `MEGABYTES(count)`, `GIGABYTES(count)` | A number of bytes as a `usize` |
+| `IS_POWER_OF_TWO(value)` | 1 if the value is a power of two, and 0 if not |
+| `ALIGN_DOWN(value, alignment)` | The largest multiple of `alignment` that is not larger than the value |
+| `ALIGN_UP(value, alignment)` | The smallest multiple of `alignment` that is not smaller than the value |
+| `UNUSED(value)` | No result. The macro shows that the code does not read a value on purpose. |
+| `THREAD_LOCAL` | No result. The macro marks an object that has one copy for each thread. |
+| `STRINGIFY(text)` | A string literal that contains the argument. A macro in the argument expands first. |
+| `STRINGIFY_DIRECT(text)` | A string literal that contains the argument. A macro in the argument does not expand. |
+| `CONCAT(left, right)` | One token that contains the two arguments. A macro in an argument expands first. |
+| `CONCAT_DIRECT(left, right)` | One token that contains the two arguments. A macro in an argument does not expand. |
+
+`MIN`, `MAX`, and `CLAMP` can evaluate an argument two times. Do not give them an argument that changes a value. For `ALIGN_DOWN` and `ALIGN_UP`, the alignment must be a power of two.
+
+Put `THREAD_LOCAL` after `static` or `extern` in the declaration of an object. The loader of the operating system prepares the thread-local objects of the first thread before `main` starts. Refer to [Platform layer](platform-layer.md).
+
+## Assertions
+
+| Macro | Time of the check | Result if the condition is false |
+| --- | --- | --- |
+| `STATIC_ASSERT(condition, name)` | Build | The build stops. |
+| `ASSERT(condition)` | Operation, in a debug build only | The program stops. |
+| `ASSERT_ALWAYS(condition)` | Operation, in all builds | The program stops. |
+| `UNREACHABLE()` | Operation, in all builds | The program stops when control gets to the macro. |
+
+The name of a `STATIC_ASSERT` is an identifier that tells what the assertion examines. Each name must be unique in its scope. In a build without the debug checks, `ASSERT` does not evaluate its condition.
+
+## Compiler extension macros
+
+`compiler.h` gives one name to each extension. The name is the same for all compilers.
+
+| Macro | Function |
+| --- | --- |
+| `COMPILER_SIZE_TYPE` | The type that the compiler uses for the size of an object |
+| `COMPILER_NO_RETURN` | Marks a function that does not return to its caller |
+| `COMPILER_NO_INLINE` | Marks a function that the compiler must not expand in line |
+| `COMPILER_FORCE_INLINE` | Marks a function that the compiler must expand in line |
+| `COMPILER_ALIGN_OF(type)` | Gives the alignment of a type in bytes |
+| `COMPILER_OFFSET_OF(type, member)` | Gives the offset in bytes of a member of a struct type |
+| `COMPILER_LIKELY(condition)`, `COMPILER_UNLIKELY(condition)` | Tell the compiler the usual result of a condition |
+| `COMPILER_FALLTHROUGH` | Shows that one `case` continues into the subsequent `case` on purpose |
+| `COMPILER_TRAP()` | Stops the program immediately |
+| `COMPILER_MEMORY_COPY`, `COMPILER_MEMORY_MOVE`, `COMPILER_MEMORY_FILL`, `COMPILER_MEMORY_COMPARE` | Call the runtime functions. The compiler can expand the call in line. |
+| `COMPILER_RUNTIME_BEGIN`, `COMPILER_RUNTIME_END` | Start and end the region that defines the runtime functions |
+| `COMPILER_RUNTIME_EXPORT` | Marks the declarations of the four runtime functions for export in the build of the runtime library |
+| `COMPILER_EXPORT` | Puts a function in the symbol table of the shared library that defines it |
+| `COMPILER_IMPORT` | Declares a function that a different shared library defines |
+| `COMPILER_HAS_MAIN_START` | A fact macro. The value is 1 if the compiler adds a call at the start of the function `main`. |
+| `COMPILER_MAIN_START` | The name of the function that such a compiler calls at the start of `main`. The start library defines the function. |
+| `COMPILER_HELPER_GNU(name)`, `COMPILER_HELPER_ARM(name)`, `COMPILER_HELPER_MSVC(name)` | Give the name of a helper function of one family |
+| `COMPILER_HELPER_ARM_CALL`, `COMPILER_HELPER_MSVC_CALL` | Mark a helper function that has a special rule for its arguments |
+| `COMPILER_HELPER_MSVC_ALIAS(name, size)` | Gives a helper function the name that the compiler calls, and exports the function with that name |
+| `COMPILER_THREAD_LOCAL` | Marks an object that has one copy for each thread. Use `THREAD_LOCAL` in source code. |
+| `COMPILER_HAS_THREAD_LOCAL` | A fact macro. The value is 1 if the compiler can make thread-local objects. |
+| `COMPILER_SECTION(name)` | Puts an object in the section of the object file that has this name |
+| `COMPILER_WEAK` | Marks the declaration of an object that the program can lack. The address of a missing object is `NULL`. |
+
+If a compiler does not have an extension, the macro has a definition that is correct without it. For example, `COMPILER_NO_INLINE` is empty for a compiler that `compiler.h` does not know.
+
+`COMPILER_THREAD_LOCAL` is also empty for such a compiler. All threads then use one copy of each object that has the mark.
+
+`COMPILER_WEAK` is empty for MSVC and for a compiler that `compiler.h` does not know. With these compilers, a declared object must exist.
+
+On Windows, `COMPILER_EXPORT` and `COMPILER_IMPORT` give the marks `dllexport` and `dllimport`. With Clang and GCC on a different system, the two macros give the default visibility. With a compiler that `compiler.h` does not know, the two macros are empty.
+
+Only the objects of a Windows image use `COMPILER_SECTION`. Only the platform layer for Linux uses `COMPILER_WEAK`.
+
+## Memory functions
+
+`memory_utilities.h` contains the operations on blocks of bytes. Use these functions and not the runtime functions.
+
+| Function | Operation |
+| --- | --- |
+| `memory_copy` | Copies bytes between two blocks that do not overlap |
+| `memory_move` | Copies bytes between two blocks that can overlap |
+| `memory_fill` | Sets each byte of a block to one value |
+| `memory_zero` | Sets each byte of a block to zero |
+| `memory_compare` | Compares two blocks and gives their sequence |
+| `memory_match` | Tells if two blocks contain the same bytes |
+| `memory_overlap` | Tells if two blocks have one or more bytes in common |
+
+The header defines each function as `static inline`. A function calls a runtime function through a macro of `compiler.h`. In an image that uses the C runtime library, the C runtime library supplies that runtime function.
+
+### The `Span` type
+
+A `Span` is a block of bytes that a function can write. It has the members `data` and `size`. A caller gives a `Span` to a function that needs memory for its result.
+
+| Macro or function | Result |
+| --- | --- |
+| `SPAN_FROM_ARRAY(array)` | A `Span` that contains all bytes of an array |
+| `memory_span_make(data, size)` | A `Span` for a pointer and a number of bytes |
+
+## Arena
+
+An arena is a block of memory that gives its bytes in parts, from the start to the end. The caller owns the block, and gives it to `arena_make` as a `Span`. A function that cannot know the size of its result gets an `Arena*`. Refer to [Interface rules](interface-rules.md).
+
+| Member | Contents |
+| --- | --- |
+| `data` | The first byte of the block |
+| `size` | The number of bytes in the block |
+| `used` | The number of bytes from the start of the block to the first free byte |
+
+| Function or macro | Operation |
+| --- | --- |
+| `arena_make(block)` | Makes an arena from a block. All bytes are free. |
+| `arena_allocate(arena, size, alignment)` | Takes a part of `size` bytes from the free bytes |
+| `arena_allocate_array(arena, count, size, alignment)` | Takes a part for `count` objects of `size` bytes |
+| `ARENA_ALLOCATE(arena, type)` | Takes a part for one object of a type |
+| `ARENA_ALLOCATE_ARRAY(arena, type, count)` | Takes a part for `count` objects of a type |
+| `arena_mark_get(arena)` | Gives the mark of the free bytes |
+| `arena_reset(arena, mark)` | Makes free each part that the arena gave after the mark |
+
+These rules apply:
+
+- Each byte of a part is zero. The arena sets the bytes when it gives the part. Thus a part after `arena_reset` is also zero.
+- A part starts at the first free address that its alignment permits. The alignment must be a power of two. The padding comes from the address, so that the block itself can start at each address.
+- Two parts that have the alignment 1 and that follow each other are adjacent. Thus a function can write a text in parts, and the parts make one `String`.
+- A part of zero bytes gives an address, and takes no bytes.
+- An arena does not get memory from the system. A full arena is a failure with the code `ERROR_CODE_ARENA_FULL`. On failure, the arena does not change.
+- `arena_allocate_array` fails with `ERROR_CODE_SIZE_OVERFLOW` if the size of the part is too large for a `usize`.
+- A block that has `NULL` data gives an arena that has no bytes. Each part from that arena fails with `ERROR_CODE_ARGUMENT_INVALID`.
+
+## Collections
+
+A collection is a sequence of items of one type. It refers to memory that it does not own. The name of a collection type tells if a function can change the items.
+
+| Name | Items | Members |
+| --- | --- | --- |
+| `<Item>List` | A function can read the items but cannot change them. | `const <Item> *data`, `usize size` |
+| `<Item>Array` | A function can change the items. | `<Item> *data`, `usize size` |
+
+The member `size` is the number of items, and not the number of bytes. To pass a collection to a function, copy the struct.
+
+Use a `List` for a parameter if the function only reads the items. Use an `Array` only if the function changes them.
+
+The macro `COLLECTION_TYPEDEF(type, typeName, functionName)` in `collection.h` defines the two types of one item type. It also defines three functions. Use the macro at file scope, and put a semicolon after it.
+
+```c
+COLLECTION_TYPEDEF(String, String, string);
+```
+
+| Function | Result |
+| --- | --- |
+| `<item>_list_make(data, size)` | A `List` for a pointer and a number of items |
+| `<item>_array_make(data, size)` | An `Array` for a pointer and a number of items |
+| `<item>_list_from_array(array)` | The items of an `Array` as a `List` |
+
+The argument `typeName` is the start of the type names. The argument `functionName` is the start of the function names. For the example, the macro defines `StringList`, `StringArray`, `string_list_make`, `string_array_make`, and `string_list_from_array`.
+
+`collection.h` also defines the collections of three primitive types, because many modules use them: `U8List`, `U32List`, and `U64List`, with their `Array` types and functions.
+
+C changes no `Array` into a `List` automatically. Use `<item>_list_from_array`.
+
+## Error code
+
+Each thread has one error code. A library function that fails sets it. `error_code.h` declares the type `ErrorCode` and the functions `error_code_get` and `error_code_set`.
+
+The object that holds the error code is a thread-local object in `error_code.c`. The document [Interface rules](interface-rules.md) lists the codes and gives the rules for them.
+
+## Runtime functions
+
+A C compiler can call `memcpy`, `memmove`, `memset`, and `memcmp` for source code that does not name them. The copy of a struct is an example. The C runtime library usually supplies these functions. The library does not need the C runtime library, thus `runtime.c` defines them. The runtime library `shmo_runtime` contains `runtime.c`, and it exports the four functions.
+
+`compiler.h` declares the four functions. The declarations have the same types as the declarations in `<string.h>`. Thus a source file can include `<string.h>` together with the headers of the library. In the build of the runtime library, `COMPILER_RUNTIME_EXPORT` marks the declarations for export. In all other builds, the declarations have no mark.
+
+MSVC does not export a function that it also knows as an intrinsic function. Thus `CMakeLists.txt` gives the linker of MSVC one `/EXPORT` option for each of the four functions.
+
+A compiler can also replace a loop with a call to one of these functions. In `runtime.c`, such a replacement makes a function that calls itself. `COMPILER_RUNTIME_BEGIN` and `COMPILER_RUNTIME_END` prevent the replacement in the region between them.
+
+Some platforms have more functions of this type, and `runtime.c` defines them also:
+
+- On macOS, the compiler can call `bzero` and `__bzero`.
+- On 32-bit ARM, the compiler can call the memory functions of the ARM run-time ABI. `__aeabi_memcpy` is an example.
+
+With MSVC, the compiler does not optimize the four runtime functions.
+
+An image that uses the C runtime library gets the runtime functions from the C runtime library.
+
+### Stack probe function
+
+On Windows, the stack of a thread grows one page at a time. Windows gives a page to the stack when the code first touches the guard page below the stack. A function that has a stack frame of one page or more first calls a stack probe function. The stack probe function touches each page of the frame from the top. The C runtime library usually supplies it. On Windows, the runtime library defines it and exports it.
+
+| File | Compiler and processor | Names in the object file |
+| --- | --- | --- |
+| `runtime_windows_x64.S` | Clang and GCC on x64 | `__chkstk` for Clang, `___chkstk_ms` for GCC |
+| `runtime_windows_msvc_x64.asm` | MSVC on x64 | `__chkstk` |
+| `runtime_windows_x86.S` | Clang and GCC on 32-bit x86 | `__chkstk` for Clang, `___chkstk_ms` for GCC |
+| `runtime_msvc_x86.asm` | MSVC on 32-bit x86 | `__chkstk` |
+| `runtime_windows_arm64.S` | Clang on ARM64 | `__chkstk` |
+
+On x64 and on ARM64, the caller moves the stack pointer after the call. GCC on 32-bit x86 also moves it after the call. For Clang and MSVC on 32-bit x86, `__chkstk` moves the stack pointer itself.
+
+The document [Build](build.md) gives the size of the stack of an executable.
+
+### Objects of a Windows image
+
+The Microsoft linker and the loader of Windows need some objects in each image. The C runtime library usually supplies them. For an image that does not use the C runtime library, the libraries of shmo supply them.
+
+| Object | File | Use |
+| --- | --- | --- |
+| `_fltused` | `image_windows_float.c` | The linker looks for this object in each image that has floating-point code. The object has no other use. |
+| `_tls_used`, `_tls_index`, `_tls_start`, `_tls_end` | `image_windows_thread.c` | The directory of the thread-local objects of the image. The loader reads it. |
+| `__tls_array` | `image_windows_x86.S` for Clang, `image_windows_msvc_x86.asm` for MSVC | On 32-bit x86, code for a thread-local object reads the address of this symbol. GCC does not use the symbol. |
+
+Each library contains the objects that it needs itself:
+
+- `shmo` contains the files for the thread-local objects. The error code is a thread-local object of `shmo`.
+- `shmo_runtime` contains `image_windows_float.c`. The functions of `runtime.h` use floating-point numbers.
+- `shmo_start` contains all of these files.
+
+The linker takes a file from a static library only if the image refers to a symbol of that file. Thus each image gets one copy of an object, and only if the image needs it.
+
+The document [Platform layer](platform-layer.md#image-objects-on-windows) gives the details of these objects.
+
+## Helper functions
+
+On a 32-bit processor, a C compiler calls helper functions for some operations on 64-bit integers. Division is an example. A library of the C compiler usually supplies these functions. An image that does not use the C runtime library does not link that library. Thus the runtime library defines the helper functions, and it exports them.
+
+Each family of compilers has its own names and its own rules for the helper functions. `compiler.h` has one fact macro for each family.
+
+| Fact macro | Family | Targets | Definition |
+| --- | --- | --- | --- |
+| `COMPILER_HELPERS_GNU` | The GCC runtime. `__udivdi3` is an example. | Clang and GCC for a 32-bit processor that is not ARM | `runtime.c` |
+| `COMPILER_HELPERS_ARM` | The ARM run-time ABI. `__aeabi_uldivmod` is an example. | Clang and GCC for 32-bit ARM | `runtime.c` and `runtime_arm32.S` |
+| `COMPILER_HELPERS_MSVC` | The Microsoft runtime. `_alldiv` is an example. | MSVC and Clang for 32-bit x86 on Windows | `runtime_msvc_x86.asm` for MSVC, and `runtime.c` for Clang |
+
+On a 64-bit processor, each of these fact macros has the value 0, and the runtime library defines no helper functions.
+
+`runtime.h` declares the operations that the helper functions in `runtime.c` use. `SHMO_RUNTIME_API` marks each of them, thus the runtime library exports them.
+
+| Functions | Operation |
+| --- | --- |
+| `runtime_u32_divide`, `runtime_i32_divide`, `runtime_u64_divide`, `runtime_i64_divide` | Divide two integers, and give the quotient and the remainder |
+| `runtime_u64_multiply` | Multiplies two 64-bit integers |
+| `runtime_u64_shift_left`, `runtime_u64_shift_right`, `runtime_i64_shift_right` | Move the bits of a 64-bit integer |
+| `runtime_u64_to_f64`, `runtime_i64_to_f64`, `runtime_u64_to_f32`, `runtime_i64_to_f32` | Change a 64-bit integer into a floating-point number |
+| `runtime_f64_to_u64`, `runtime_f64_to_i64` | Change a floating-point number into a 64-bit integer |
+
+These functions use only operations that need no helper function. Thus a helper function cannot call itself. Do not call these functions from other source code. Use the C operators.
+
+### Assembly files
+
+A C source file contains no assembly instructions. Assembly instructions are in assembly files, and the build puts these files into the libraries.
+
+Some helper functions get or give values in registers that a C function cannot use for that purpose. These functions are in two assembly files:
+
+- `runtime_arm32.S` defines the two division functions of the ARM run-time ABI that give two 64-bit results. Each function calls a function of `runtime.c`.
+- `runtime_msvc_x86.asm` defines the helper functions for MSVC. MSVC expects that a helper function changes only a small set of registers. Thus these functions call no C function.
+
+The stack probe functions and the symbol `__tls_array` are also in assembly files.
+
+A file that has the suffix `.S` can include `shmo/compiler.h` and use the fact macros. In such a file, `COMPILER_ASSEMBLY` has the value 1, and `compiler.h` gives no C declarations. Each `.S` file is empty for a platform that does not use it. A file that has the suffix `.asm` is for the assembler of MSVC. The build uses it only for the compiler and the processor of that file.
+
+On Windows, an assembly file exports its functions itself. A `.S` file puts the linker option `-export:` in the section `.drectve`. A `.asm` file uses `proc export`.
+
+### Limits
+
+- The runtime library has no functions for floating-point arithmetic. A 32-bit processor must have instructions for `f32` and `f64`.
+- With MSVC for 32-bit x86, the helper functions use the SSE2 instructions. The option `/arch:IA32` makes the compiler call functions that the runtime library does not define.
+
+## Tests
+
+The program `shmo_base_test` examines the base layer during operation. The CMake test `base_layer_passes` runs it. `tests/base_test.c` contains the tests.
+
+The tests compare the functions of `runtime.h` with the C operators and with known results. On a 32-bit processor, the C operators call the helper functions. Thus the tests also examine the helper functions.
+
+The tests also examine these subjects:
+
+- The utility macros, the compiler extension macros, and the byte order
+- The memory functions and the `Span` type
+- The copy of a large struct. The C compiler can call a runtime function for it.
+- A function that has a stack frame of 64 kilobytes. On Windows, that function calls the stack probe function.
+- The thread-local objects. The tests read the initial values and the alignment, and then they change the values.
+- The error code of the first thread
+
+The program `shmo_arena_test` examines the arena. The CMake test `arena_functions_pass` runs it. The tests examine these subjects:
+
+- The alignment and the zero bytes of each part
+- The padding after a block that starts at an odd address
+- Adjacent parts
+- Each failure, and the size overflow of an array
+- The reset to a mark
+
+The program `shmo_c_runtime_test` uses the C runtime library and its start code. The CMake test `c_runtime_program_passes` runs it. `tests/c_runtime_test.c` includes `<string.h>` together with the headers of the library. The program links only `shmo`. It uses the memory functions of the C runtime library, an arena, a number as text, an environment variable, and the standard output stream. A build for a different system does not make this program, because that build has no C runtime library for the other system.
+
+`tests/test.h` contains the macro `CHECK` and the function `test_table_run`. `test.h` includes `start.h`. Each test program that includes `test.h` defines the function `i32 main(StringList args)`, and gives its table of test functions to `test_table_run`.
+
+The tests of the collection types are in `tests/string_test.c`. They use the collections of strings, and they define the collections of a second item type.
+
+The exit status of a test program is zero if all tests pass. If a test fails, the exit status is the position of that test in the table `TESTS`. The first test has the position 1.
+
+The static assertions in `base.c` examine the facts and the types at build time. The library `shmo` contains `base.c`, thus each build of the library does these checks.
+
+## How to add a platform
+
+1. In `compiler.h`, add a fact macro for the operating system or the processor.
+2. Add the fact macro to `PLATFORM_OS_UNKNOWN` or to `PLATFORM_ARCH_UNKNOWN`.
+3. If the compiler supplies no data model macro, add the processor to the selection of `PLATFORM_POINTER_BITS`.
+4. If the standard types have different sizes, add a branch to the data model table.
+5. In `base.c`, add the fact macro to the assertion for its group.
+6. If the platform layer has no code for the platform, add it. Refer to [Platform layer](platform-layer.md).
+7. Build the libraries and the tests for the platform. Refer to [Build](build.md).
+8. If the linker cannot find a helper function or a stack probe function, add the function to the runtime library.
+9. Run the tests.
+
+The typedef selection in `base.h` does not change for a platform that has a different data model. It reads only the numbers from the data model table.
+
+## How to add a compiler
+
+1. In `compiler.h`, add a fact macro for the compiler, and add it to `COMPILER_UNKNOWN`.
+2. Add a branch for the compiler to the extension macros. Define each macro that the other branches define.
+3. Add a branch for `COMPILER_EXPORT` and `COMPILER_IMPORT`.
+4. Add a branch for `COMPILER_RUNTIME_BEGIN` and `COMPILER_RUNTIME_END`.
+5. In `base.c`, add the fact macro to the assertion for the compilers.
+6. Add presets for the compiler to `CMakePresets.json`.
+7. Add the options of the compiler to `CMakeLists.txt` and to `cmake/shmo.cmake`.

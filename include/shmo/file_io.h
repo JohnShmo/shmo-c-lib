@@ -1,0 +1,211 @@
+#ifndef SHMO_FILE_IO_H
+#define SHMO_FILE_IO_H
+
+/**
+ * @file
+ * Input and output through files.
+ *
+ * Each input and each output goes through an open file. A standard stream of the process is
+ * also an open file. `io_print` and `io_scan` use the standard output and input streams.
+ *
+ * A path follows the rules of platform.h. The functions that get a path can fail with these
+ * error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that a path that has bytes has `NULL` data.
+ * The code `ERROR_CODE_PATH_INVALID` shows that the path is empty, contains a zero byte, or
+ * is not text that the system permits.
+ * The code `ERROR_CODE_PATH_TOO_LONG` shows that the path has too many bytes.
+ *
+ * A function that fails sets the error code of the thread. Refer to error_code.h.
+ */
+
+#include "shmo/base.h"
+#include "shmo/memory_utilities.h"
+#include "shmo/platform.h"
+#include "shmo/string_utilities.h"
+
+/* ---------------------------------------------------------------------------------------------
+ * Files
+ * ------------------------------------------------------------------------------------------ */
+
+/** An open file. A `NULL` handle shows that the file is not open. */
+typedef struct IoFile {
+    /** The value that the system gives for the open file. */
+    void* handle;
+} IoFile;
+
+/** The access that `io_open` gets for a file. */
+typedef enum IoFileMode {
+    /** Read the bytes of a file that exists. */
+    IO_FILE_MODE_READ,
+    /** Make a file, or remove all bytes of a file that exists, and then write to it. */
+    IO_FILE_MODE_WRITE
+} IoFileMode;
+
+/**
+ * Opens a file.
+ *
+ * The function can fail with these error codes, in addition to the codes of a path.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that `mode` is not an `IoFileMode`.
+ * The code `ERROR_CODE_FILE_NOT_FOUND` shows that nothing has the path. The mode
+ * `IO_FILE_MODE_READ` needs the file, and each mode needs the directory of the file.
+ * The code `ERROR_CODE_FILE_ACCESS_DENIED` shows that the system does not permit the access.
+ * The code `ERROR_CODE_FILE_IS_DIRECTORY` shows that the path names a directory.
+ *
+ * @param path The path of the file.
+ * @param mode The access to get.
+ * @return The open file, or a file that has a `NULL` handle on failure.
+ */
+SHMO_API IoFile io_open(String path, IoFileMode mode);
+
+/**
+ * Closes a file that `io_open` opened. Do not close a standard stream.
+ *
+ * @param file The open file. After the call, the handle is not correct.
+ * @return `TRUE` on success. `FALSE` on failure, with `ERROR_CODE_ARGUMENT_INVALID` for a
+ *         `NULL` handle, and `ERROR_CODE_SYSTEM_FAILED` for an error of the system.
+ */
+SHMO_API bool32 io_close(IoFile file);
+
+/**
+ * Gives the number of bytes from the position of a file to its end. This is the size of the
+ * destination that `io_read_full` needs for the remaining bytes.
+ *
+ * A different process can change the size of the file after the call. Thus read until a read
+ * gives an empty result.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the handle is `NULL`.
+ * The code `ERROR_CODE_FILE_SIZE_UNKNOWN` shows that the file has no size. A pipe is an example.
+ * The code `ERROR_CODE_SIZE_OVERFLOW` shows that the number is too large for a `usize`.
+ *
+ * @param file The open file.
+ * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
+ */
+SHMO_API usize io_read_size(IoFile file);
+
+/**
+ * Reads bytes from the position of a file with one read of the system, and moves the position
+ * after them.
+ *
+ * The result has at least one byte if the file has bytes before its end, and not more bytes
+ * than the destination. It can have fewer bytes than the destination before the end of the
+ * file. A console, a terminal, and a pipe give the bytes that they have, for example one line
+ * of text. An empty result shows the end of the file. It has the data of the destination. A
+ * destination that has no bytes also gives an empty result.
+ *
+ * On Windows, the function reads text from a console as UTF-16 and gives it as UTF-8. A part
+ * of the text that the destination does not hold stays for the next read. The character
+ * Ctrl+Z at the start of a line of the console ends the input.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows a `NULL` handle, a destination with `NULL` data,
+ * or a file that is not open for a read.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
+ *
+ * @param destination The block that receives the bytes.
+ * @param file The open file.
+ * @return The bytes, or a `String` that has `NULL` data on failure.
+ */
+SHMO_API String io_read(Span destination, IoFile file);
+
+/**
+ * Reads bytes from the position of a file until the destination is full or the file ends, and
+ * moves the position after them. The function calls `io_read` until one of the two occurs.
+ *
+ * A result that is smaller than the destination shows the end of the file.
+ *
+ * The function can fail with the error codes of `io_read`. On failure, the destination can
+ * contain a part of the bytes.
+ *
+ * @param destination The block that receives the bytes.
+ * @param file The open file.
+ * @return The bytes, or a `String` that has `NULL` data on failure.
+ */
+SHMO_API String io_read_full(Span destination, IoFile file);
+
+/**
+ * Writes all bytes to the position of a file, and moves the position after them.
+ *
+ * On Windows, the function writes text to a console as UTF-16. A different file gets the
+ * bytes with no change.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows a `NULL` handle, bytes with `NULL` data, or a
+ * file that is not open for a write.
+ * The code `ERROR_CODE_STORAGE_FULL` shows that the device has no space for the bytes.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows a different error of the system. The file can
+ * then contain a part of the bytes.
+ *
+ * @param file The open file.
+ * @param bytes The bytes to write.
+ * @return `TRUE` if the file received all bytes, and `FALSE` on failure.
+ */
+SHMO_API bool32 io_write(IoFile file, String bytes);
+
+/**
+ * Removes a file.
+ *
+ * The function can fail with these error codes, in addition to the codes of a path.
+ * The code `ERROR_CODE_FILE_NOT_FOUND` shows that nothing has the path.
+ * The code `ERROR_CODE_FILE_ACCESS_DENIED` shows that the system does not permit the removal.
+ * The code `ERROR_CODE_FILE_IS_DIRECTORY` shows that the path names a directory.
+ *
+ * @param path The path of the file.
+ * @return `TRUE` on success, and `FALSE` on failure.
+ */
+SHMO_API bool32 io_remove(String path);
+
+/* ---------------------------------------------------------------------------------------------
+ * Standard streams
+ * ------------------------------------------------------------------------------------------ */
+
+/** A standard stream of the process. The value of each stream is its file descriptor on POSIX. */
+typedef enum IoStream {
+    /** The standard input stream. */
+    IO_STREAM_INPUT,
+    /** The standard output stream. */
+    IO_STREAM_OUTPUT,
+    /** The standard error stream. */
+    IO_STREAM_ERROR
+} IoStream;
+
+/**
+ * Gives a standard stream as an open file. Read from the input stream with `io_read`, and
+ * write to the output streams with `io_write`. Do not close a stream.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that `stream` is not an `IoStream`.
+ * The code `ERROR_CODE_STREAM_UNAVAILABLE` shows that the process does not have the stream.
+ *
+ * @param stream The stream.
+ * @return The file of the stream, or a file that has a `NULL` handle on failure.
+ */
+SHMO_API IoFile io_stream_get(IoStream stream);
+
+/**
+ * Writes all bytes to the standard output stream. This is `io_write` on the file that
+ * `io_stream_get(IO_STREAM_OUTPUT)` gives.
+ *
+ * The function can fail with the error codes of `io_stream_get` and of `io_write`.
+ *
+ * @param text The bytes to write.
+ * @return `TRUE` if the stream received all bytes, and `FALSE` on failure.
+ */
+SHMO_API bool32 io_print(String text);
+
+/**
+ * Reads bytes from the standard input stream into a destination. This is `io_read` on the
+ * file that `io_stream_get(IO_STREAM_INPUT)` gives.
+ *
+ * The result has the bytes that the stream has, up to the size of the destination. From a
+ * console or a terminal, this is usually one line of text with its line end. An empty result
+ * shows the end of the input.
+ *
+ * The function can fail with the error codes of `io_stream_get` and of `io_read`.
+ *
+ * @param destination The block that receives the bytes.
+ * @return The bytes, or a `String` that has `NULL` data on failure.
+ */
+SHMO_API String io_scan(Span destination);
+
+#endif
