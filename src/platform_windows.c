@@ -34,23 +34,22 @@ STATIC_ASSERT(sizeof(WCHAR) == sizeof(u16), command_line_unit_size);
 /* The memory for the list of arguments and for the bytes of the arguments. */
 static String windowsArgumentStorage[PLATFORM_ARGUMENT_COUNT_MAX + WINDOWS_ARGUMENT_TEXT_STRINGS];
 
-/* Divides the command line of the process. Stops the process if it has too many arguments. */
+/*
+ * Divides the command line of the process. A process that has too many arguments gets a list with
+ * `NULL` data and the error code `ERROR_CODE_ARGUMENTS_TOO_MANY`.
+ */
 static StringList windows_arguments_collect(void) {
     const u16* text = (const u16*)GetCommandLineW();
     usize size = 0;
-    StringList arguments;
 
     while (text[size] != 0) {
         size += 1;
     }
     if (command_line_split_count(text, size) > PLATFORM_ARGUMENT_COUNT_MAX) {
-        platform_process_exit(PLATFORM_EXIT_ARGUMENTS_REFUSED);
+        error_code_set(ERROR_CODE_ARGUMENTS_TOO_MANY);
+        return string_list_make(NULL, 0);
     }
-    arguments = command_line_split(SPAN_FROM_ARRAY(windowsArgumentStorage), text, size);
-    if (arguments.data == NULL) {
-        platform_process_exit(PLATFORM_EXIT_ARGUMENTS_REFUSED);
-    }
-    return arguments;
+    return command_line_split(SPAN_FROM_ARRAY(windowsArgumentStorage), text, size);
 }
 
 /* ---------------------------------------------------------------------------------------------

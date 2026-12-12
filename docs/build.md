@@ -132,7 +132,7 @@ The check script does these three steps for each available preset with one comma
 | `arguments_<name>_pass` | Starts `shmo_argument_test` with arguments, and tells it which arguments to expect |
 | `arguments_<name>_fail` | Makes sure that `shmo_argument_test` finds an argument that is not correct |
 | `arguments_at_limit_pass` | Starts `shmo_argument_test` with the largest number of arguments |
-| `arguments_over_limit_stop` | Starts `shmo_argument_test` with too many arguments. The exit status must be 2, and the program must write no message. |
+| `arguments_over_limit_stop` | Starts `shmo_argument_test` with too many arguments. The program gets a list with no data and the error code `ERROR_CODE_ARGUMENTS_TOO_MANY`. The exit status must be 2, and the program must write no message. |
 | `platform_functions_pass` | Runs the tests of the files, streams, memory, directories, and process functions in a new work directory |
 | `platform_streams_match` | Compares the bytes of the standard output and error streams of `shmo_platform_test` |
 | `platform_input_matches` | Gives a file to the standard input stream of `shmo_platform_test`, and compares the bytes that it reads |

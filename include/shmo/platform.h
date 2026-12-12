@@ -28,7 +28,10 @@
 /** The largest number of arguments that a process accepts. The name of the program is one of them. */
 #define PLATFORM_ARGUMENT_COUNT_MAX 4096
 
-/** The exit status of a process that stops because it has too many arguments. */
+/**
+ * The exit status of a program that stops because it has too many arguments. The platform layer
+ * does not use it. A program that reads its arguments gives it when its list of arguments fails.
+ */
 #define PLATFORM_EXIT_ARGUMENTS_REFUSED 2
 
 /** The largest number of bytes in a path. */
@@ -253,7 +256,10 @@ SHMO_API String platform_environment_get(Span destination, String name);
 /**
  * The function that runs a program. `main` has this type.
  *
- * @param args The arguments of the command line in UTF-8.
+ * @param args The arguments of the command line in UTF-8. A list that has `NULL` data shows
+ *        that the platform layer could not collect the arguments. The error code then gives the
+ *        cause: `ERROR_CODE_ARGUMENTS_TOO_MANY` for a process that has more than
+ *        `PLATFORM_ARGUMENT_COUNT_MAX` arguments.
  * @return The exit status of the process.
  */
 typedef i32 (*PlatformMainFunction)(StringList args);
@@ -264,8 +270,9 @@ typedef i32 (*PlatformMainFunction)(StringList args);
  *
  * The function collects the arguments of the command line and gives them to the function of
  * the program. If the process has more than `PLATFORM_ARGUMENT_COUNT_MAX` arguments, the
- * function does not call the function of the program. It stops the process with the exit
- * status `PLATFORM_EXIT_ARGUMENTS_REFUSED`.
+ * function sets the error code `ERROR_CODE_ARGUMENTS_TOO_MANY`. It then calls the function of the
+ * program with a list that has `NULL` data. A program that does not read its arguments thus
+ * runs with each number of arguments. A program that reads them must examine the list first.
  *
  * @param function The function of the program, usually `main`.
  * @param stack On Linux, the address that the stack pointer has when the process starts. The
