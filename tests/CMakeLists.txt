@@ -17,6 +17,7 @@ shmo_add_test(shmo_base_test base_layer_passes base_test.c)
 shmo_add_test(shmo_arena_test arena_functions_pass arena_test.c)
 shmo_add_test(shmo_string_test string_functions_pass string_test.c)
 shmo_add_test(shmo_command_line_test command_line_functions_pass command_line_test.c)
+shmo_add_test(shmo_json_test json_functions_pass json_test.c)
 
 # A program that uses the C runtime library and its start code also uses the library. The
 # program includes the headers of the C standard library next to the headers of shmo. A build

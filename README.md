@@ -7,6 +7,7 @@ The library gives:
 - Primitive types, facts about the C compiler and the platform, and assertions
 - Spans, memory operations, and an arena
 - Strings that do not need a terminator, and numbers as text
+- A JSON parser and a JSON writer
 - Input and output through files, with the standard streams as files
 - Memory, directories, environment variables, and the path of the program from the operating system
 - The start of a program that does not use the C runtime library, with the arguments of the command line in UTF-8
@@ -63,6 +64,7 @@ The build of this program uses `shmo_target_link`. Refer to [Build](docs/build.m
 | [File input and output](docs/file-io.md) | Files, the standard streams, `io_print`, and `io_scan` |
 | [String utilities](docs/string-utilities.md) | The `String` type, its collections, and the `string_*` functions |
 | [Command line](docs/command-line.md) | The division of a Windows command line into arguments |
+| [JSON](docs/json.md) | The parse of a JSON text into values, the access to the values, and the writer |
 | [Build](docs/build.md) | The libraries, the use in a project, presets, build rules, tests, and the tool files |
 | [Check script](docs/check-script.md) | `check.py`: format, build, tests, commit, and pull request with one command |
 

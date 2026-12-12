@@ -57,7 +57,9 @@ typedef enum ErrorCode {
     /** The arena has too few free bytes for the part. */
     ERROR_CODE_ARENA_FULL,
     /** The command line has more arguments than `PLATFORM_ARGUMENT_COUNT_MAX`. */
-    ERROR_CODE_ARGUMENTS_TOO_MANY
+    ERROR_CODE_ARGUMENTS_TOO_MANY,
+    /** The type of the result has no value that is equal to the number. */
+    ERROR_CODE_NUMBER_OUT_OF_RANGE
 } ErrorCode;
 
 /**

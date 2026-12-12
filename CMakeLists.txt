@@ -106,13 +106,14 @@ if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
         LINKER:/EXPORT:memcpy LINKER:/EXPORT:memmove LINKER:/EXPORT:memset LINKER:/EXPORT:memcmp)
 endif()
 
-# The library: the base layer, the arena, the strings, the files, and the platform layer.
+# The library: the base layer, the arena, the strings, JSON, the files, and the platform layer.
 shmo_add_library(shmo SHMO_BUILD
     src/arena.c
     src/base.c
     src/command_line.c
     src/error_code.c
     src/file_io.c
+    src/json.c
     src/string_utilities.c
     ${SHMO_PLATFORM_SOURCES})
 target_link_libraries(shmo PRIVATE shmo_runtime)

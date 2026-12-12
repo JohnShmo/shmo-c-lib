@@ -39,7 +39,7 @@ The build makes three libraries. The document [Build](build.md) gives the files 
 
 | Library | Kind | Contents |
 | --- | --- | --- |
-| `shmo` | Shared | The base layer, the arena, the strings, the command line, the files, and the platform layer |
+| `shmo` | Shared | The base layer, the arena, the strings, the command line, JSON, the files, and the platform layer |
 | `shmo_runtime` | Shared | The runtime functions, the helper functions, the functions of `runtime.h`, and on Windows the stack probe function |
 | `shmo_start` | Static | The entry point of an executable, the function `COMPILER_MAIN_START`, and the objects that each Windows image needs |
 
