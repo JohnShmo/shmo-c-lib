@@ -408,7 +408,7 @@ def check_preset(preset: Preset, fresh: bool) -> str | None:
         ("build", [cmake, "--build", "--preset", preset.name]),
     ]
     if preset.has_tests:
-        steps.append(("tests", [tool("ctest"), "--preset", preset.name]))
+        steps.append(("tests", [tool("ctest"), "--preset", preset.name, "--parallel"]))
     for step, command in steps:
         print(f"\n==> {preset.name}: {step}")
         started = time.monotonic()
