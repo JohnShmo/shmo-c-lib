@@ -18,8 +18,9 @@ In this document, "the compiler" is the C compiler.
 | `include/shmo/collection.h` | The macro that defines the `List` type and the `Array` type of one item type, and the collections of `u8`, `u32`, and `u64` values |
 | `include/shmo/error_code.h` | The error codes, and the access to the error code of the current thread |
 | `src/error_code.c` | The object that holds the error code of each thread |
-| `include/shmo/runtime.h` | Operations on 64-bit integers that use only 32-bit instructions, and the mark `SHMO_RUNTIME_API` |
+| `include/shmo/runtime.h` | Operations on 64-bit integers that use only 32-bit instructions, the remainder of a floating-point division, and the mark `SHMO_RUNTIME_API` |
 | `src/runtime.c` | The functions that the output of a C compiler needs at link time |
+| `src/runtime_float.c` | The remainder of a floating-point division |
 | `src/runtime_arm32.S` | The helper functions for 32-bit ARM that C cannot express |
 | `src/runtime_msvc_x86.asm` | The helper functions and the stack probe function for MSVC on 32-bit x86 |
 | `src/runtime_windows_x64.S`, `src/runtime_windows_msvc_x64.asm`, `src/runtime_windows_x86.S`, `src/runtime_windows_arm64.S` | The stack probe function for the other compilers and processors on Windows |
@@ -433,6 +434,22 @@ On a 64-bit processor, each of these fact macros has the value 0, and the runtim
 
 These functions use only operations that need no helper function. Thus a helper function cannot call itself. Do not call these functions from other source code. Use the C operators.
 
+### The remainder of a floating-point division
+
+C has no operator for the remainder of a floating-point division. The C runtime library has the function `fmod`. An image without the C runtime library calls the functions of `runtime.h` in `runtime_float.c`:
+
+| Function | Operation |
+| --- | --- |
+| `runtime_f64_remainder`, `runtime_f32_remainder` | Give the remainder of the division of two `f64` or two `f32` numbers: the result of `fmod` and `fmodf` |
+
+These rules apply:
+
+- The result is `dividend - n * divisor`, where `n` is the quotient with its fraction removed. It has the sign of the dividend.
+- The result is exact. Each processor gives the same bits, because the functions calculate with the bits of the numbers.
+- A divisor of zero, a dividend that is infinite, and a NaN operand give NaN. An infinite divisor gives the dividend.
+- On a 32-bit processor, these functions can use the helper functions for 64-bit integers. They are not helper functions themselves.
+- An image that uses the C runtime library does not link `shmo_runtime`. It uses `fmod` and `fmodf`.
+
 ### Assembly files
 
 A C source file contains no assembly instructions. Assembly instructions are in assembly files, and the build puts these files into the libraries.
@@ -450,7 +467,7 @@ On Windows, an assembly file exports its functions itself. A `.S` file puts the 
 
 ### Limits
 
-- The runtime library has no functions for floating-point arithmetic. A 32-bit processor must have instructions for `f32` and `f64`.
+- The runtime library has no functions for floating-point arithmetic, other than the remainder. A 32-bit processor must have instructions for `f32` and `f64`.
 - With MSVC for 32-bit x86, the helper functions use the SSE2 instructions. The option `/arch:IA32` makes the compiler call functions that the runtime library does not define.
 
 ## Tests
@@ -458,6 +475,8 @@ On Windows, an assembly file exports its functions itself. A `.S` file puts the 
 The program `shmo_base_test` examines the base layer during operation. The CMake test `base_layer_passes` runs it. `tests/base_test.c` contains the tests.
 
 The tests compare the functions of `runtime.h` with the C operators and with known results. On a 32-bit processor, the C operators call the helper functions. Thus the tests also examine the helper functions.
+
+The tests of the remainder functions use known results of `fmod`, and the special operands: zero, infinity, NaN, and negative zero. Random numbers `a * 2^p` and `b * 2^q`, also subnormal numbers, get an exact result from integers: `((a * 2^(p - q)) mod b) * 2^q`.
 
 The tests also examine these subjects:
 
