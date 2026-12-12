@@ -115,8 +115,10 @@ The `linux-x64` presets are for Windows only. Refer to [Linux build on a Windows
 3. Run the tests.
 
    ```
-   ctest --preset clang-debug
+   ctest --preset clang-debug --parallel
    ```
+
+   The option `--parallel` runs more than one test at the same time. Without a number, CTest runs as many tests as the computer has processors.
 
 The check script does these three steps for each available preset with one command. Refer to [Check script](check-script.md).
 
@@ -140,6 +142,10 @@ The check script does these three steps for each available preset with one comma
 | `platform_environment_matches` | Gives an environment variable that is not ASCII to `shmo_platform_test` |
 
 A test passes if the exit status of its program is zero. The tests of the arguments at and over the limit and the `fail` tests are exceptions.
+
+Each test preset gives a time limit of 60 seconds to each test that does not have the test property `TIMEOUT`. A test that does not stop in its time limit fails. Thus a program that does not stop cannot stop the tests.
+
+The tests can run at the same time. Each test that writes files writes them in a directory that only that test uses. A new test must obey this rule.
 
 `shmo_c_runtime_test` includes `<string.h>` of the C standard library and the headers of shmo in one source file. It reads an environment variable through shmo, and it writes to the standard output stream. A build for a different system has no C runtime library of that system. Thus a Linux build on a Windows computer does not have this test.
 
@@ -192,8 +198,10 @@ Each preset uses the default target of its compiler. For a 32-bit build, do not 
 3. Run the tests.
 
    ```
-   ctest --test-dir build/msvc-x86 --output-on-failure
+   ctest --test-dir build/msvc-x86 --output-on-failure --parallel --timeout 60
    ```
+
+   A build without a preset does not get the time limit of the test presets. Thus give it with the option `--timeout`.
 
 ## Linux build on a Windows computer
 
@@ -204,7 +212,7 @@ The presets `linux-x64-debug` and `linux-x64-release` make images for Linux on a
 ```
 cmake --preset linux-x64-debug
 cmake --build --preset linux-x64-debug
-ctest --preset linux-x64-debug
+ctest --preset linux-x64-debug --parallel
 ```
 
 ### Tests in WSL

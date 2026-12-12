@@ -29,7 +29,7 @@ The source code contains no extensions of the C language. A macro in `include/sh
 ```
 cmake --preset clang-debug
 cmake --build --preset clang-debug
-ctest --preset clang-debug
+ctest --preset clang-debug --parallel
 ```
 
 `python check.py` formats the changed source files, and builds and tests each preset that is available on the computer. Refer to [Build](docs/build.md) and [Check script](docs/check-script.md).
