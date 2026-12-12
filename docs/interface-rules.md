@@ -140,8 +140,9 @@ if (part.data == NULL) {
 | `ERROR_CODE_INPUT_TOO_LARGE` | The input has more bytes or more parts than the numbers of the result can count. |
 | `ERROR_CODE_ARENA_FULL` | The arena has too few free bytes for the part, or it cannot make the bytes usable. |
 | `ERROR_CODE_ARGUMENTS_TOO_MANY` | The command line has more arguments than `PLATFORM_ARGUMENT_COUNT_MAX`. Only `platform_process_run` sets it, before it calls `main`. |
+| `ERROR_CODE_NUMBER_OUT_OF_RANGE` | The type of the result has no value that is equal to the number. A number with a fraction is an example for an integer type. |
 
-No function of the library sets `ERROR_CODE_INPUT_TOO_LARGE`. A program can set it in its own functions.
+Only the JSON functions of the library set `ERROR_CODE_INPUT_TOO_LARGE`. A program can set it in its own functions.
 
 ### Names of the codes
 

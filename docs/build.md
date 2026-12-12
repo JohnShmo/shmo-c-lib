@@ -24,7 +24,7 @@ The build makes three libraries.
 
 | Library | Kind | Contents |
 | --- | --- | --- |
-| `shmo` | Shared | The base layer, the arena, the strings, the command line, the files, and the platform layer |
+| `shmo` | Shared | The base layer, the arena, the strings, the command line, JSON, the files, and the platform layer |
 | `shmo_runtime` | Shared | The functions that the output of the C compiler needs: the memory functions, the helper functions for 64-bit integers, and on Windows the stack probe function. Refer to [Base layer](base-layer.md). |
 | `shmo_start` | Static | The entry point of an executable, and the objects that each Windows image needs. Refer to [Platform layer](platform-layer.md). |
 
@@ -130,6 +130,7 @@ The check script does these three steps for each available preset with one comma
 | `arena_functions_pass` | Runs the tests of the arena |
 | `string_functions_pass` | Runs the tests of the string utilities |
 | `command_line_functions_pass` | Runs the tests of the command line functions |
+| `json_functions_pass` | Runs the tests of the JSON functions |
 | `c_runtime_program_passes` | Runs `shmo_c_runtime_test` |
 | `arguments_<name>_pass` | Starts `shmo_argument_test` with arguments, and tells it which arguments to expect |
 | `arguments_<name>_fail` | Makes sure that `shmo_argument_test` finds an argument that is not correct |
