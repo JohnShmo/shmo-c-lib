@@ -3,11 +3,15 @@
 
 /**
  * @file
- * Operations on 64-bit integers that use only 32-bit instructions of the processor.
+ * Operations on 64-bit integers that use only 32-bit instructions of the processor, and the
+ * remainder of a floating-point division.
  *
- * On a 32-bit processor, a C compiler calls helper functions for these operations. runtime.c
- * defines the helper functions with the functions of this file. All other source code uses
- * the C operators.
+ * On a 32-bit processor, a C compiler calls helper functions for the operations on 64-bit
+ * integers. runtime.c defines the helper functions with these functions. All other source code
+ * uses the C operators.
+ *
+ * C has no operator for the remainder of a floating-point division. Source code calls the
+ * remainder functions of this file for it.
  *
  * The runtime library shmo_runtime contains these functions and the helper functions. An image
  * that does not use the C runtime library links it. An image that uses the C runtime library
@@ -148,5 +152,29 @@ SHMO_RUNTIME_API u64 runtime_f64_to_u64(f64 value);
  * @return The number with its fraction removed.
  */
 SHMO_RUNTIME_API i64 runtime_f64_to_i64(f64 value);
+
+/**
+ * Gives the remainder of the division of two `f64` numbers. This is the result of the C
+ * function `fmod`. The result is exact.
+ *
+ * @param dividend The number to divide.
+ * @param divisor The number to divide by.
+ * @return `dividend - n * divisor`, where `n` is the quotient with its fraction removed. The
+ *         result has the sign of the dividend. A divisor of zero, a dividend that is infinite,
+ *         and a NaN operand give NaN. An infinite divisor gives the dividend.
+ */
+SHMO_RUNTIME_API f64 runtime_f64_remainder(f64 dividend, f64 divisor);
+
+/**
+ * Gives the remainder of the division of two `f32` numbers. This is the result of the C
+ * function `fmodf`. The result is exact.
+ *
+ * @param dividend The number to divide.
+ * @param divisor The number to divide by.
+ * @return `dividend - n * divisor`, where `n` is the quotient with its fraction removed. The
+ *         result has the sign of the dividend. A divisor of zero, a dividend that is infinite,
+ *         and a NaN operand give NaN. An infinite divisor gives the dividend.
+ */
+SHMO_RUNTIME_API f32 runtime_f32_remainder(f32 dividend, f32 divisor);
 
 #endif

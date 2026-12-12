@@ -25,7 +25,7 @@ The build makes three libraries.
 | Library | Kind | Contents |
 | --- | --- | --- |
 | `shmo` | Shared | The base layer, the arena, the strings, the command line, JSON, the files, and the platform layer |
-| `shmo_runtime` | Shared | The functions that the output of the C compiler needs: the memory functions, the helper functions for 64-bit integers, and on Windows the stack probe function. Refer to [Base layer](base-layer.md). |
+| `shmo_runtime` | Shared | The functions that the output of the C compiler needs: the memory functions, the helper functions for 64-bit integers, and on Windows the stack probe function. It also has the remainder of a floating-point division. Refer to [Base layer](base-layer.md). |
 | `shmo_start` | Static | The entry point of an executable, and the objects that each Windows image needs. Refer to [Platform layer](platform-layer.md). |
 
 On Windows, the files are `shmo.dll` and `shmo_runtime.dll`, with the import libraries `shmo.lib` and `shmo_runtime.lib`. GCC on Windows writes `libshmo.dll` and `libshmo.dll.a`. On Linux, the files are `libshmo.so` and `libshmo_runtime.so`.

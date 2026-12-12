@@ -573,12 +573,212 @@ static bool32 test_convert_check(void) {
     return TRUE;
 }
 
+/* The bits of a floating-point number. The tests compare bits: two NaN values are not equal as
+ * numbers, and 0.0 and -0.0 are equal as numbers. */
+typedef union TestFloat64 {
+    f64 value;
+    u64 bits;
+} TestFloat64;
+
+typedef union TestFloat32 {
+    f32 value;
+    u32 bits;
+} TestFloat32;
+
+static f64 test_f64_from_bits(u64 bits) {
+    TestFloat64 number;
+
+    number.bits = bits;
+    return number.value;
+}
+
+static u64 test_f64_bits(f64 value) {
+    TestFloat64 number;
+
+    number.value = value;
+    return number.bits;
+}
+
+static f32 test_f32_from_bits(u32 bits) {
+    TestFloat32 number;
+
+    number.bits = bits;
+    return number.value;
+}
+
+static u32 test_f32_bits(f32 value) {
+    TestFloat32 number;
+
+    number.value = value;
+    return number.bits;
+}
+
+static bool32 test_f64_is_nan(f64 value) { return (test_f64_bits(value) & 0x7FFFFFFFFFFFFFFFu) > 0x7FF0000000000000u; }
+
+static bool32 test_f32_is_nan(f32 value) { return (test_f32_bits(value) & 0x7FFFFFFFu) > 0x7F800000u; }
+
+/* Gives the bits of `integer * 2^exponent`. The integer is less than 2^53, and the product must be
+ * a finite f64 value. No floating-point operation makes the value, thus it is exact. */
+static u64 test_f64_make(u64 integer, i32 exponent) {
+    if (integer == 0) {
+        return 0;
+    }
+    while ((integer < 0x0010000000000000u) && (exponent > -1074)) {
+        integer <<= 1;
+        exponent -= 1;
+    }
+    if (integer < 0x0010000000000000u) {
+        return integer;
+    }
+    return ((u64)(u32)(exponent + 1075) << 52) | (integer - 0x0010000000000000u);
+}
+
+/* Gives the bits of `integer * 2^exponent` for f32. The integer is less than 2^24. */
+static u32 test_f32_make(u32 integer, i32 exponent) {
+    if (integer == 0) {
+        return 0;
+    }
+    while ((integer < 0x00800000u) && (exponent > -149)) {
+        integer <<= 1;
+        exponent -= 1;
+    }
+    if (integer < 0x00800000u) {
+        return integer;
+    }
+    return ((u32)(exponent + 150) << 23) | (integer - 0x00800000u);
+}
+
+/* Gives `(left * 2^shift) mod right` with integers only. The right number is less than 2^53. */
+static u64 test_shifted_remainder(u64 left, u32 shift, u64 right) {
+    u64 rest = left % right;
+
+    for (u32 index = 0; index < shift; index += 1) {
+        rest <<= 1;
+        if (rest >= right) {
+            rest -= right;
+        }
+    }
+    return rest;
+}
+
+/* Values of the C function fmod, as bits: the dividend, the divisor, and the result. */
+static const u64 TEST_REMAINDERS_F64[][3] = {
+    {0x401E000000000000u, 0x4000000000000000u, 0x3FF8000000000000u},
+    {0xC01E000000000000u, 0x4000000000000000u, 0xBFF8000000000000u},
+    {0x4015333333333333u, 0x4000000000000000u, 0x3FF4CCCCCCCCCCCCu},
+    {0x7E37E43C8800759Cu, 0x01A56E1FC2F8F359u, 0x0194F722A6F79F9Cu},
+    {0x800012688B70E62Bu, 0x00000000000017B8u, 0x8000000000000343u},
+    {0x419D6F3454000000u, 0x3FB999999999999Au, 0x3FB999997C2A6546u},
+    {0x3FE6666666666666u, 0x3FB999999999999Au, 0x3FB9999999999994u},
+    {0x7FEFFFFFFFFFFFFFu, 0x0000000000000001u, 0x0000000000000000u},
+    {0x4480F0CF064DD592u, 0x401C000000000000u, 0x4010000000000000u},
+};
+
+static const u32 TEST_REMAINDERS_F32[][3] = {
+    {0x40A9999Au, 0x40000000u, 0x3FA66668u},
+    {0x7F7FC99Eu, 0x00800000u, 0x00000000u},
+    {0xBF333333u, 0x3DCCCCCDu, 0xBDCCCCCAu},
+};
+
+static bool32 test_remainder_special_check(void) {
+    volatile f64 zero = 0.0;
+    volatile f32 zeroNarrow = 0.0f;
+    f64 infinity = 1.0 / zero;
+    f64 nan = zero / zero;
+    f32 infinityNarrow = 1.0f / zeroNarrow;
+    f32 nanNarrow = zeroNarrow / zeroNarrow;
+
+    CHECK(test_f64_is_nan(runtime_f64_remainder(1.0, 0.0)));
+    CHECK(test_f64_is_nan(runtime_f64_remainder(infinity, 2.0)));
+    CHECK(test_f64_is_nan(runtime_f64_remainder(-infinity, infinity)));
+    CHECK(test_f64_is_nan(runtime_f64_remainder(nan, 2.0)));
+    CHECK(test_f64_is_nan(runtime_f64_remainder(2.0, nan)));
+    CHECK(test_f64_bits(runtime_f64_remainder(2.5, infinity)) == test_f64_bits(2.5));
+    CHECK(test_f64_bits(runtime_f64_remainder(-2.5, -infinity)) == test_f64_bits(-2.5));
+    CHECK(test_f64_bits(runtime_f64_remainder(0.0, 3.0)) == test_f64_bits(0.0));
+    CHECK(test_f64_bits(runtime_f64_remainder(-0.0, 3.0)) == test_f64_bits(-0.0));
+    CHECK(test_f64_bits(runtime_f64_remainder(-6.0, 3.0)) == test_f64_bits(-0.0));
+    CHECK(test_f64_bits(runtime_f64_remainder(-3.0, -3.0)) == test_f64_bits(-0.0));
+    CHECK(test_f64_bits(runtime_f64_remainder(1.5, -4.0)) == test_f64_bits(1.5));
+
+    CHECK(test_f32_is_nan(runtime_f32_remainder(1.0f, 0.0f)));
+    CHECK(test_f32_is_nan(runtime_f32_remainder(infinityNarrow, 2.0f)));
+    CHECK(test_f32_is_nan(runtime_f32_remainder(nanNarrow, 2.0f)));
+    CHECK(test_f32_is_nan(runtime_f32_remainder(2.0f, nanNarrow)));
+    CHECK(test_f32_bits(runtime_f32_remainder(2.5f, -infinityNarrow)) == test_f32_bits(2.5f));
+    CHECK(test_f32_bits(runtime_f32_remainder(-0.0f, 3.0f)) == test_f32_bits(-0.0f));
+    CHECK(test_f32_bits(runtime_f32_remainder(-6.0f, 3.0f)) == test_f32_bits(-0.0f));
+    CHECK(test_f32_bits(runtime_f32_remainder(7.5f, 2.0f)) == test_f32_bits(1.5f));
+
+    for (usize index = 0; index < ARRAY_COUNT(TEST_REMAINDERS_F64); index += 1) {
+        f64 result = runtime_f64_remainder(test_f64_from_bits(TEST_REMAINDERS_F64[index][0]),
+                                           test_f64_from_bits(TEST_REMAINDERS_F64[index][1]));
+        CHECK(test_f64_bits(result) == TEST_REMAINDERS_F64[index][2]);
+    }
+    for (usize index = 0; index < ARRAY_COUNT(TEST_REMAINDERS_F32); index += 1) {
+        f32 result = runtime_f32_remainder(test_f32_from_bits(TEST_REMAINDERS_F32[index][0]),
+                                           test_f32_from_bits(TEST_REMAINDERS_F32[index][1]));
+        CHECK(test_f32_bits(result) == TEST_REMAINDERS_F32[index][2]);
+    }
+    return TRUE;
+}
+
+/* Random numbers `a * 2^p` and `b * 2^q`, also subnormal numbers. The remainder is
+ * `((a * 2^(p - q)) mod b) * 2^q` when p >= q, and the integers give it exactly. */
+static bool32 test_remainder_random_check(void) {
+    volatile u32 rounds = 3000;
+    u64 state = 0x9E3779B97F4A7C15;
+
+    for (u32 round = 0; round < rounds; round += 1) {
+        u64 left = (test_random_next(&state) >> 11) | 1u;
+        u64 right = (test_random_next(&state) >> (11 + (test_random_next(&state) & 31))) | 1u;
+        i32 rightExponent = -1074 + (i32)(test_random_next(&state) % 1900u);
+        u32 shift = (u32)(test_random_next(&state) % (u64)(971 - rightExponent));
+        u64 sign = (test_random_next(&state) & 1u) << 63;
+        u64 divisorSign = (test_random_next(&state) & 1u) << 63;
+        u64 rest = test_shifted_remainder(left, shift, right);
+        u64 expected = (rest == 0) ? sign : (test_f64_make(rest, rightExponent) | sign);
+        f64 dividend = test_f64_from_bits(test_f64_make(left, rightExponent + (i32)shift) | sign);
+        f64 divisor = test_f64_from_bits(test_f64_make(right, rightExponent) | divisorSign);
+
+        CHECK(test_f64_bits(runtime_f64_remainder(dividend, divisor)) == expected);
+    }
+    for (u32 round = 0; round < rounds; round += 1) {
+        u32 left = (u32)(test_random_next(&state) >> 40) | 1u;
+        u32 right = (u32)(test_random_next(&state) >> (40 + (test_random_next(&state) & 15))) | 1u;
+        i32 rightExponent = -149 + (i32)(test_random_next(&state) % 230u);
+        u32 shift = (u32)(test_random_next(&state) % (u64)(104 - rightExponent));
+        u32 sign = (u32)(test_random_next(&state) & 1u) << 31;
+        u32 rest = (u32)test_shifted_remainder(left, shift, right);
+        u32 expected = (rest == 0) ? sign : (test_f32_make(rest, rightExponent) | sign);
+        f32 dividend = test_f32_from_bits(test_f32_make(left, rightExponent + (i32)shift) | sign);
+        f32 divisor = test_f32_from_bits(test_f32_make(right, rightExponent));
+
+        CHECK(test_f32_bits(runtime_f32_remainder(dividend, divisor)) == expected);
+    }
+    return TRUE;
+}
+
 static TestFunction* const TESTS[] = {
-    test_macros_check,      test_compiler_macros_check, test_byte_order_check,  test_float_check,
-    test_memory_copy_check, test_memory_move_check,     test_memory_fill_check, test_memory_compare_check,
-    test_span_check,        test_thread_local_check,    test_error_code_check,  test_struct_copy_check,
-    test_large_frame_check, test_divide_check,          test_multiply_check,    test_shift_check,
+    test_macros_check,
+    test_compiler_macros_check,
+    test_byte_order_check,
+    test_float_check,
+    test_memory_copy_check,
+    test_memory_move_check,
+    test_memory_fill_check,
+    test_memory_compare_check,
+    test_span_check,
+    test_thread_local_check,
+    test_error_code_check,
+    test_struct_copy_check,
+    test_large_frame_check,
+    test_divide_check,
+    test_multiply_check,
+    test_shift_check,
     test_convert_check,
+    test_remainder_special_check,
+    test_remainder_random_check,
 };
 
 i32 main(StringList args) {

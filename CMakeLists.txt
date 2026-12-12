@@ -69,8 +69,9 @@ endif()
 
 # The functions that the output of the C compiler calls for operations that the processor
 # does not have. Some of these functions use registers in a way that C cannot express.
-# On Windows, the library also contains the stack probe function.
-set(SHMO_RUNTIME_SOURCES src/runtime.c)
+# On Windows, the library also contains the stack probe function. The library also has the
+# remainder of a floating-point division, which C has no operator for.
+set(SHMO_RUNTIME_SOURCES src/runtime.c src/runtime_float.c)
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     list(APPEND SHMO_RUNTIME_SOURCES src/image_windows_float.c)
     if(CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "X86")
