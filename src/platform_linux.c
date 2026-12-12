@@ -32,6 +32,7 @@
 #define LINUX_CALL_CLOSE 3
 #define LINUX_CALL_SEEK 8
 #define LINUX_CALL_MEMORY_MAP 9
+#define LINUX_CALL_MEMORY_PROTECT 10
 #define LINUX_CALL_MEMORY_UNMAP 11
 #define LINUX_CALL_DIRECTORY_ENTRIES 217
 #define LINUX_CALL_EXIT_GROUP 231
@@ -44,6 +45,7 @@
 #define LINUX_CALL_WRITE 4
 #define LINUX_CALL_CLOSE 6
 #define LINUX_CALL_MEMORY_UNMAP 91
+#define LINUX_CALL_MEMORY_PROTECT 125
 #define LINUX_CALL_SEEK 140
 #define LINUX_CALL_MEMORY_MAP 192
 #define LINUX_CALL_DIRECTORY_ENTRIES 220
@@ -57,6 +59,7 @@
 #define LINUX_CALL_WRITE 4
 #define LINUX_CALL_CLOSE 6
 #define LINUX_CALL_MEMORY_UNMAP 91
+#define LINUX_CALL_MEMORY_PROTECT 125
 #define LINUX_CALL_SEEK 140
 #define LINUX_CALL_MEMORY_MAP 192
 #define LINUX_CALL_DIRECTORY_ENTRIES 217
@@ -78,6 +81,7 @@
 #define LINUX_CALL_EXIT_GROUP 94
 #define LINUX_CALL_MEMORY_UNMAP 215
 #define LINUX_CALL_MEMORY_MAP 222
+#define LINUX_CALL_MEMORY_PROTECT 226
 #else
 #error "The Linux platform layer has no system call function for this processor."
 #endif
@@ -113,7 +117,9 @@
 #define LINUX_SEEK_CURRENT 1
 #define LINUX_SEEK_END 2
 
-/* The arguments of the memory map call for memory that has no file. */
+/* The arguments of the memory map call for memory that has no file. The protect call takes the
+ * same access rights. */
+#define LINUX_MAP_NO_ACCESS 0x0
 #define LINUX_MAP_READ_WRITE 0x3
 #define LINUX_MAP_PRIVATE_NO_FILE 0x22
 
@@ -542,7 +548,8 @@ IoFile io_stream_get(IoStream stream) {
  * becomes zero, thus the function refuses such a size before the call. */
 #define LINUX_MEMORY_SIZE_MAX (USIZE_MAX - 0xFFFFu)
 
-Span platform_memory_allocate(usize size) {
+/* Maps private memory that has no file, with the access rights of its pages. */
+static Span linux_memory_map(usize size, iptr protection) {
     iptr result;
 
     if (size == 0) {
@@ -553,8 +560,7 @@ Span platform_memory_allocate(usize size) {
         error_code_set(ERROR_CODE_MEMORY_UNAVAILABLE);
         return memory_span_make(NULL, 0);
     }
-    result =
-        linux_system_call(LINUX_CALL_MEMORY_MAP, 0, (iptr)size, LINUX_MAP_READ_WRITE, LINUX_MAP_PRIVATE_NO_FILE, -1, 0);
+    result = linux_system_call(LINUX_CALL_MEMORY_MAP, 0, (iptr)size, protection, LINUX_MAP_PRIVATE_NO_FILE, -1, 0);
     if (linux_result_is_error(result)) {
         error_code_set((result == -LINUX_ERROR_NO_MEMORY) || (result == -LINUX_ERROR_INVALID)
                            ? ERROR_CODE_MEMORY_UNAVAILABLE
@@ -562,6 +568,25 @@ Span platform_memory_allocate(usize size) {
         return memory_span_make(NULL, 0);
     }
     return memory_span_make((void*)result, size);
+}
+
+Span platform_memory_allocate(usize size) { return linux_memory_map(size, LINUX_MAP_READ_WRITE); }
+
+Span platform_memory_reserve(usize size) { return linux_memory_map(size, LINUX_MAP_NO_ACCESS); }
+
+bool32 platform_memory_commit(Span block, usize size) {
+    iptr result;
+
+    if ((block.data == NULL) || (size == 0) || (size > block.size)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    result = linux_system_call(LINUX_CALL_MEMORY_PROTECT, (iptr)block.data, (iptr)size, LINUX_MAP_READ_WRITE, 0, 0, 0);
+    if (linux_result_is_error(result)) {
+        error_code_set(ERROR_CODE_MEMORY_UNAVAILABLE);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 bool32 platform_memory_release(Span block) {

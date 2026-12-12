@@ -39,6 +39,8 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `platform_process_run` | Collects the arguments of the command line, calls the function of the program, and stops the process with its result |
 | `platform_process_exit` | Stops the process immediately and gives an exit status to the operating system |
 | `platform_memory_allocate` | Gets a block of memory from the system |
+| `platform_memory_reserve` | Gets a block of addresses from the system, with no usable byte |
+| `platform_memory_commit` | Makes the first bytes of a reserved block usable |
 | `platform_memory_release` | Gives a block of memory back to the system |
 | `platform_path_kind_get` | Tells if a path names a file, a directory, or nothing |
 | `platform_directory_open_size` | Gives the size of the state of an open directory |
@@ -151,12 +153,20 @@ The functions of the io module use the same rules for a path. Refer to [File inp
 
 `platform_memory_allocate` gets a block of memory from the system. It is an allocator, which the interface rules permit. Each byte of the block is zero. The block starts at the start of a page. Thus each type can have its address.
 
-`platform_memory_release` gives the block back to the system. Give it the `Span` that `platform_memory_allocate` gave, with the same data and the same size.
+`platform_memory_reserve` gets a block of addresses from the system. It is also an allocator. No byte of the block is usable, and the system gives no memory to the block. The block starts at the start of a page.
+
+`platform_memory_commit` makes the first bytes of a reserved block usable. The system gives memory to those bytes. Each byte that becomes usable is zero. A byte that was usable before keeps its value. Thus a program can reserve a large block, and make its bytes usable when it needs them.
+
+The type of `platform_memory_commit` is `ArenaCommitFunction`, thus an arena can use it. Refer to [Base layer](base-layer.md#reserved-arena).
+
+`platform_memory_release` gives the block back to the system. Give it the `Span` that `platform_memory_allocate` or `platform_memory_reserve` gave, with the same data and the same size.
 
 | Failure | Error code |
 | --- | --- |
 | The size is zero. | `ERROR_CODE_ARGUMENT_INVALID` |
 | The system has no block of that size. | `ERROR_CODE_MEMORY_UNAVAILABLE` |
+| The commit gets a block that has `NULL` data, or a size that is larger than the block. | `ERROR_CODE_ARGUMENT_INVALID` |
+| The system does not make the bytes usable. | `ERROR_CODE_MEMORY_UNAVAILABLE` |
 | The release gets a block that has `NULL` data, or a block that the system does not know. | `ERROR_CODE_ARGUMENT_INVALID` |
 
 ## Directories
@@ -305,6 +315,8 @@ Windows uses UTF-16 for each path, name, and value. `MultiByteToWideChar` change
 | Memory | `VirtualAlloc`, `VirtualFree` |
 | Directories | `GetFileAttributesW`, `FindFirstFileW`, `FindNextFileW`, `FindClose` |
 
+`platform_memory_allocate` calls `VirtualAlloc` with `MEM_RESERVE` and `MEM_COMMIT`. `platform_memory_reserve` calls it with `MEM_RESERVE` and `PAGE_NOACCESS`. `platform_memory_commit` calls it with `MEM_COMMIT` for the first bytes of the block. Windows keeps memory for a page only after `MEM_COMMIT`.
+
 `FindFirstFileW` gives the first entry when it opens the directory. Thus the state of a directory keeps the next entry until a read takes it.
 
 `platform_process_path_get` changes each `\` in the path into `/`.
@@ -430,6 +442,10 @@ Each function calls the kernel through `linux_system_call`.
 
 `platform_memory_allocate` uses the memory map call. It gets private memory that has no file. The kernel rounds the size up to a page. Thus the function refuses a size that is less than 64 KiB below `USIZE_MAX`. It gives `ERROR_CODE_MEMORY_UNAVAILABLE` for that size, and it does not call the kernel.
 
+`platform_memory_reserve` uses the same call with no access rights. `platform_memory_commit` uses the protect call. It gives read and write access to the first bytes of the block. The kernel counts a private page as memory only when the process can write the page. Thus the commit can fail with `ENOMEM`, and the reservation does not use memory.
+
+The kernel also gives `ENOMEM` for addresses that are not in a block. Thus `platform_memory_commit` gives `ERROR_CODE_MEMORY_UNAVAILABLE` for the two causes.
+
 The kernel has no call that gives the kind of a path without a `stat` struct. The layout of that struct is different for each processor. Thus `platform_path_kind_get` uses two calls:
 
 1. `faccessat` with no access rights. `ENOENT` or `ENOTDIR` shows that nothing has the path.
@@ -514,7 +530,9 @@ Before the test `platform_functions_pass`, the script makes the directory `fixtu
 | Subject | Test |
 | --- | --- |
 | Memory | Blocks of 1 byte to 64 MiB: zero bytes, a write and a read of each page, the alignment, the release |
-| Memory | 1000 cycles of allocate and release, and each failure |
+| Memory | 1000 cycles of allocate and release, and of reserve, commit, and release. Each failure. |
+| Memory | A reserved block of 16 GiB, or of 256 MiB on a 32-bit system: the alignment, zero bytes after each commit, the values after a commit of usable bytes, the release. A block that is not a multiple of a page. |
+| Memory | An arena from a reserved block of 256 MiB and `platform_memory_commit`: 64 parts, their alignment, and their zero bytes. The arena makes 64 MiB or less usable. |
 | Paths | The kind of a file, a directory, a path that does not exist, and a path below a file |
 | Directories | All names of `fixture`, each one time. The size functions and the end. |
 | Directories | A destination that is too small for a name, and each failure of an open |
