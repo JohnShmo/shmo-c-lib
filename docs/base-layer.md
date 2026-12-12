@@ -261,10 +261,10 @@ An arena is a block of memory that gives its bytes in parts, from the start to t
 | Member | Contents |
 | --- | --- |
 | `data` | The first byte of the block |
-| `size` | The number of bytes in the block |
+| `size` | The number of usable bytes at the start of the block |
 | `used` | The number of bytes from the start of the block to the first free byte |
-| `committed` | The number of usable bytes at the start of the block |
-| `commit` | The function that makes more bytes of the block usable, or `NULL` |
+| `reserved` | The number of bytes in a reserved block. Zero for an arena from `arena_make`. |
+| `commit` | The function that makes more bytes of a reserved block usable, or `NULL` |
 
 | Function or macro | Operation |
 | --- | --- |
@@ -287,13 +287,15 @@ These rules apply:
 - `arena_allocate_array` fails with `ERROR_CODE_SIZE_OVERFLOW` if the size of the part is too large for a `usize`.
 - A block that has `NULL` data gives an arena that has no bytes. Each part from that arena fails with `ERROR_CODE_ARGUMENT_INVALID`.
 
-An arena from `arena_make` can use each byte of its block. Its member `committed` is equal to `size`, and its member `commit` is `NULL`.
+An arena from `arena_make` can use each byte of its block. Its member `size` is the size of the block, and its members `reserved` and `commit` are zero. An arena that has no commit function uses only its `size` bytes. Thus a program can also make such an arena without `arena_make`. It sets `data` and `size`, and it sets each other member to zero. A program can also make `size` smaller, to give fewer bytes to the next parts.
 
 ### Reserved arena
 
 A reserved block has addresses, but the system gives memory only to its usable bytes. `platform_memory_reserve` gives such a block, and `platform_memory_commit` makes its first bytes usable. Refer to [Platform layer](platform-layer.md#memory). Thus a reserved block can be much larger than the memory that its arena uses.
 
 `arena_make_reserved` gets the block and a commit function. The function has the type `ArenaCommitFunction`. It makes the first `size` bytes of the block usable, and it gives `FALSE` on failure. `platform_memory_commit` has this type. A test can give its own function.
+
+The member `reserved` of the arena has the size of the block. The member `size` has the number of usable bytes, and it starts at zero.
 
 ```c
 typedef bool32 (*ArenaCommitFunction)(Span block, usize size);
@@ -305,7 +307,7 @@ When a part needs bytes after the usable bytes, the arena calls the function:
 2. If the part needs more bytes, or if the function fails, the arena asks for the bytes of the part. It rounds that number up to a multiple of `ARENA_COMMIT_UNIT`, which is 64 KiB.
 3. If the function fails again, the part fails with `ERROR_CODE_ARENA_FULL`.
 
-The arena does not ask for more bytes than the block has. Because the arena asks for two times the usable bytes, the number of calls increases slowly. An arena that uses 64 MiB in small parts makes 11 calls.
+After a call that does not fail, the member `size` has the new number of usable bytes. The arena does not ask for more bytes than the block has. Because the arena asks for two times the usable bytes, the number of calls increases slowly. An arena that uses 64 MiB in small parts makes 11 calls.
 
 `arena_reset` does not make bytes unusable. The bytes stay usable for the next parts.
 
@@ -473,6 +475,7 @@ The program `shmo_arena_test` examines the arena. The CMake test `arena_function
 - Adjacent parts
 - Each failure, and the size overflow of an array
 - The reset to a mark
+- An arena from its members, and a `size` that the test makes smaller
 - A reserved arena with a commit function of the test. The tests examine the size of each call: two times the usable bytes, a part that needs more, and the end of the block. A function that refuses a size, and an arena that has no function, are also in the tests.
 - Adjacent parts on the two sides of the end of the usable bytes, and a reset that keeps the usable bytes
 

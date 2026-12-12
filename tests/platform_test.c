@@ -434,8 +434,8 @@ static bool32 test_memory_arena(void) {
     }
 
     /* The arena made only a part of the block usable. */
-    CHECK((arena.used >= sum) && (arena.committed >= arena.used));
-    CHECK(arena.committed <= MEGABYTES(64));
+    CHECK((arena.used >= sum) && (arena.size >= arena.used));
+    CHECK(arena.size <= MEGABYTES(64));
     CHECK(platform_memory_release(block));
     return TRUE;
 }

@@ -35,17 +35,22 @@
  */
 typedef bool32 (*ArenaCommitFunction)(Span block, usize size);
 
-/** A block of memory that gives its bytes in parts. */
+/**
+ * A block of memory that gives its bytes in parts.
+ *
+ * An arena that has no commit function uses only its `size` bytes. Thus an arena that has its
+ * `data` and its `size`, and zero in each other member, is equal to an arena from `arena_make`.
+ */
 typedef struct Arena {
     /** The first byte of the block. */
     u8* data;
-    /** The number of bytes in the block. */
+    /** The number of usable bytes at the start of the block. */
     usize size;
     /** The number of bytes from the start of the block to the first free byte. */
     usize used;
-    /** The number of usable bytes at the start of the block. */
-    usize committed;
-    /** The function that makes more bytes of the block usable, or `NULL`. */
+    /** The number of bytes in a reserved block. Zero for an arena from `arena_make`. */
+    usize reserved;
+    /** The function that makes more bytes of a reserved block usable, or `NULL`. */
     ArenaCommitFunction commit;
 } Arena;
 
@@ -57,7 +62,8 @@ typedef struct Arena {
     ((type*)arena_allocate_array((arena), (count), sizeof(type), COMPILER_ALIGN_OF(type)))
 
 /**
- * Makes an arena from a block. All bytes of the block are free and usable.
+ * Makes an arena from a block. All bytes of the block are free and usable. The arena has no
+ * commit function.
  *
  * @param block The block. The caller keeps it until it stops the use of the arena.
  * @return The arena.
@@ -66,6 +72,8 @@ SHMO_API Arena arena_make(Span block);
 
 /**
  * Makes an arena from a reserved block. All bytes of the block are free, and no byte is usable.
+ * The member `size` of the arena starts at zero, and the member `reserved` has the size of the
+ * block.
  *
  * When a part needs bytes after the usable bytes, the arena calls the commit function. It asks
  * for two times the usable bytes. If the part needs more bytes, or if the function fails, the

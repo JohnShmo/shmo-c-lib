@@ -13,7 +13,7 @@ Arena arena_make(Span block) {
     arena.data = (u8*)block.data;
     arena.size = (block.data != NULL) ? block.size : 0;
     arena.used = 0;
-    arena.committed = arena.size;
+    arena.reserved = 0;
     arena.commit = NULL;
     return arena;
 }
@@ -21,38 +21,39 @@ Arena arena_make(Span block) {
 Arena arena_make_reserved(Span block, ArenaCommitFunction commit) {
     Arena arena = arena_make(block);
 
-    arena.committed = 0;
+    arena.reserved = arena.size;
+    arena.size = 0;
     arena.commit = commit;
     return arena;
 }
 
-/* Makes the usable bytes of an arena reach an end that is not after the block. */
+/* Makes the usable bytes of a reserved arena reach an end that is not after the block. */
 static bool32 arena_commit(Arena* arena, usize end) {
-    Span block = memory_span_make(arena->data, arena->size);
+    Span block = memory_span_make(arena->data, arena->reserved);
     usize rest = end % ARENA_COMMIT_UNIT;
     usize needed = end;
     usize doubled;
 
-    if (arena->commit == NULL) {
-        return FALSE;
-    }
+    ASSERT(arena->commit != NULL);
     if (rest != 0) {
-        needed = ((arena->size - end) > (ARENA_COMMIT_UNIT - rest)) ? (end + (ARENA_COMMIT_UNIT - rest)) : arena->size;
+        needed = ((arena->reserved - end) > (ARENA_COMMIT_UNIT - rest)) ? (end + (ARENA_COMMIT_UNIT - rest))
+                                                                        : arena->reserved;
     }
-    doubled = (arena->committed > (arena->size / 2)) ? arena->size : (arena->committed * 2);
+    doubled = (arena->size > (arena->reserved / 2)) ? arena->reserved : (arena->size * 2);
     if ((doubled > needed) && arena->commit(block, doubled)) {
-        arena->committed = doubled;
+        arena->size = doubled;
         return TRUE;
     }
     if (!arena->commit(block, needed)) {
         return FALSE;
     }
-    arena->committed = needed;
+    arena->size = needed;
     return TRUE;
 }
 
 void* arena_allocate(Arena* arena, usize size, usize alignment) {
     uptr address;
+    usize limit;
     usize padding;
     usize remaining;
     usize end;
@@ -62,19 +63,20 @@ void* arena_allocate(Arena* arena, usize size, usize alignment) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return NULL;
     }
-    ASSERT((arena->used <= arena->committed) && (arena->committed <= arena->size));
+    limit = (arena->commit != NULL) ? arena->reserved : arena->size;
+    ASSERT((arena->used <= arena->size) && (arena->size <= limit));
 
     /* The padding comes from the address, so that the block itself can have each alignment. */
     address = (uptr)(arena->data + arena->used);
     padding = (usize)((alignment - (address & (alignment - 1))) & (alignment - 1));
-    remaining = arena->size - arena->used;
+    remaining = limit - arena->used;
     if ((padding > remaining) || (size > (remaining - padding))) {
         error_code_set(ERROR_CODE_ARENA_FULL);
         return NULL;
     }
 
     end = arena->used + padding + size;
-    if ((end > arena->committed) && !arena_commit(arena, end)) {
+    if ((end > arena->size) && !arena_commit(arena, end)) {
         error_code_set(ERROR_CODE_ARENA_FULL);
         return NULL;
     }

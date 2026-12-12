@@ -97,13 +97,38 @@ static bool32 test_make(void) {
     CHECK(test_arena_is(&arena, test_start(), 100, 0));
     CHECK(arena_mark_get(&arena) == 0);
 
-    /* Each byte of the block is usable. */
-    CHECK((arena.committed == 100) && (arena.commit == NULL));
+    /* The arena has no reserved block and no commit function. */
+    CHECK((arena.reserved == 0) && (arena.commit == NULL));
 
     /* A block that has no data gives an arena that has no bytes. */
     arena = arena_make(memory_span_make(NULL, 100));
     CHECK(test_arena_is(&arena, NULL, 0, 0));
-    CHECK(arena.committed == 0);
+    CHECK((arena.reserved == 0) && (arena.commit == NULL));
+    return TRUE;
+}
+
+/* A program can make an arena from its members, and it can make the member `size` smaller. */
+static bool32 test_members(void) {
+    Arena arena;
+    u8* part;
+
+    memory_fill(testBytes, TEST_GUARD, sizeof(testBytes));
+    memory_zero(&arena, sizeof(arena));
+    arena.data = test_start();
+    arena.size = 16;
+    part = (u8*)arena_allocate(&arena, 16, 1);
+    CHECK((part == test_start()) && test_is_zero(part, 16) && (test_start()[16] == TEST_GUARD));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK((arena_allocate(&arena, 1, 1) == NULL) && (error_code_get() == ERROR_CODE_ARENA_FULL));
+
+    arena = test_arena_prepare(0, 64);
+    CHECK(arena_allocate(&arena, 8, 1) == test_start());
+    arena.size = arena.used + 4;
+    error_code_set(ERROR_CODE_NONE);
+    CHECK((arena_allocate(&arena, 5, 1) == NULL) && (error_code_get() == ERROR_CODE_ARENA_FULL));
+    CHECK(test_arena_is(&arena, test_start(), 12, 8));
+    CHECK(arena_allocate(&arena, 4, 1) == test_start() + 8);
+    CHECK(test_start()[12] == TEST_GUARD);
     return TRUE;
 }
 
@@ -288,8 +313,8 @@ static bool32 test_reset(void) {
 static bool32 test_reserved_make(void) {
     Arena arena = test_reserved_prepare(KILOBYTES(100), USIZE_MAX);
 
-    CHECK(test_arena_is(&arena, testReserved, KILOBYTES(100), 0));
-    CHECK((arena.committed == 0) && (arena.commit == test_commit));
+    CHECK(test_arena_is(&arena, testReserved, 0, 0));
+    CHECK((arena.reserved == KILOBYTES(100)) && (arena.commit == test_commit));
 
     /* A part of zero bytes needs no usable bytes. */
     CHECK(arena_allocate(&arena, 0, 1) == testReserved);
@@ -298,7 +323,7 @@ static bool32 test_reserved_make(void) {
     /* A block that has no data gives an arena that has no bytes. */
     arena = arena_make_reserved(memory_span_make(NULL, 100), test_commit);
     CHECK(test_arena_is(&arena, NULL, 0, 0));
-    CHECK(arena.committed == 0);
+    CHECK(arena.reserved == 0);
     return TRUE;
 }
 
@@ -309,7 +334,7 @@ static bool32 test_reserved_growth(void) {
 
     /* The first part makes one unit usable. */
     part = (u8*)arena_allocate(&arena, 1, 1);
-    CHECK((part == testReserved) && (arena.committed == ARENA_COMMIT_UNIT));
+    CHECK((part == testReserved) && (arena.size == ARENA_COMMIT_UNIT));
     CHECK(test_commits_are(SIZES, 1));
     CHECK((part[0] == 0) && (testReserved[1] == TEST_GUARD));
 
@@ -319,18 +344,18 @@ static bool32 test_reserved_growth(void) {
 
     /* The next byte makes two times the usable bytes usable. */
     part = (u8*)arena_allocate(&arena, 1, 1);
-    CHECK((part == testReserved + KILOBYTES(64)) && (arena.committed == KILOBYTES(128)));
+    CHECK((part == testReserved + KILOBYTES(64)) && (arena.size == KILOBYTES(128)));
     CHECK(test_commits_are(SIZES, 2));
 
     /* The part needs 192 KiB, which is less than two times the usable bytes. */
     part = (u8*)arena_allocate(&arena, KILOBYTES(64), 1);
-    CHECK((part == testReserved + KILOBYTES(64) + 1) && (arena.committed == KILOBYTES(256)));
+    CHECK((part == testReserved + KILOBYTES(64) + 1) && (arena.size == KILOBYTES(256)));
     CHECK(test_commits_are(SIZES, 3));
     CHECK(test_is_zero(part, KILOBYTES(64)) && (part[KILOBYTES(64)] == TEST_GUARD));
 
     /* The last part takes all bytes of the block. */
     part = (u8*)arena_allocate(&arena, TEST_RESERVED_SIZE - arena.used, 1);
-    CHECK((part != NULL) && (arena.used == TEST_RESERVED_SIZE) && (arena.committed == TEST_RESERVED_SIZE));
+    CHECK((part != NULL) && (arena.used == TEST_RESERVED_SIZE) && (arena.size == TEST_RESERVED_SIZE));
     CHECK(test_commits_are(SIZES, 4));
 
     /* A full arena makes no call. */
@@ -349,7 +374,7 @@ static bool32 test_reserved_large_part(void) {
     /* The part needs more than two times the usable bytes. The arena rounds the end of the part
      * up to a unit. */
     CHECK(arena_allocate(&arena, KILOBYTES(300), 1) == testReserved + 10);
-    CHECK(arena.committed == KILOBYTES(320));
+    CHECK(arena.size == KILOBYTES(320));
     CHECK(test_commits_are(SIZES, 2));
     return TRUE;
 }
@@ -361,14 +386,14 @@ static bool32 test_reserved_end(void) {
     /* The block is not a multiple of the unit. The arena does not ask for bytes after it. */
     CHECK(arena_allocate(&arena, KILOBYTES(64), 1) == testReserved);
     CHECK(arena_allocate(&arena, 1, 1) == testReserved + KILOBYTES(64));
-    CHECK(arena.committed == KILOBYTES(100));
+    CHECK(arena.size == KILOBYTES(100));
     CHECK(test_commits_are(SIZES, 2));
     CHECK(testReserved[KILOBYTES(100)] == TEST_GUARD);
 
     /* A block that is smaller than one unit. */
     arena = test_reserved_prepare(100, USIZE_MAX);
     CHECK(arena_allocate(&arena, 1, 1) == testReserved);
-    CHECK((arena.committed == 100) && (testCommitCount == 1) && (testCommitSizes[0] == 100));
+    CHECK((arena.size == 100) && (testCommitCount == 1) && (testCommitSizes[0] == 100));
     return TRUE;
 }
 
@@ -384,15 +409,15 @@ static bool32 test_reserved_refused(void) {
     /* The function refuses two times the usable bytes. The arena then asks for the bytes that
      * the part needs. */
     part = (u8*)arena_allocate(&arena, KILOBYTES(64), 1);
-    CHECK((part == testReserved + KILOBYTES(64) + 1) && (arena.committed == KILOBYTES(192)));
+    CHECK((part == testReserved + KILOBYTES(64) + 1) && (arena.size == KILOBYTES(192)));
     CHECK(test_commits_are(SIZES, 4));
 
     /* The function refuses the two sizes. The arena does not change. */
     error_code_set(ERROR_CODE_NONE);
     CHECK(arena_allocate(&arena, KILOBYTES(64), 1) == NULL);
     CHECK(error_code_get() == ERROR_CODE_ARENA_FULL);
-    CHECK(test_arena_is(&arena, testReserved, TEST_RESERVED_SIZE, KILOBYTES(128) + 1));
-    CHECK(arena.committed == KILOBYTES(192));
+    CHECK(test_arena_is(&arena, testReserved, KILOBYTES(192), KILOBYTES(128) + 1));
+    CHECK(arena.reserved == TEST_RESERVED_SIZE);
     CHECK(test_commits_are(SIZES, 6));
 
     /* The usable bytes still give parts. */
@@ -404,7 +429,7 @@ static bool32 test_reserved_refused(void) {
     CHECK(arena_allocate(&arena, 0, 1) == testReserved);
     error_code_set(ERROR_CODE_NONE);
     CHECK((arena_allocate(&arena, 1, 1) == NULL) && (error_code_get() == ERROR_CODE_ARENA_FULL));
-    CHECK((arena.used == 0) && (arena.committed == 0));
+    CHECK((arena.used == 0) && (arena.size == 0) && (arena.reserved == TEST_RESERVED_SIZE));
     return TRUE;
 }
 
@@ -419,19 +444,20 @@ static bool32 test_reserved_reset(void) {
     first = (u8*)arena_allocate(&arena, 3, 1);
     second = (u8*)arena_allocate(&arena, 5, 1);
     CHECK((first != NULL) && (second == first + 3));
-    CHECK((arena.committed == KILOBYTES(128)) && (testCommitCount == 2));
+    CHECK((arena.size == KILOBYTES(128)) && (testCommitCount == 2));
     memory_fill(first, 0x44, 8);
 
     /* A reset keeps the usable bytes. The part after the reset is zero. */
     arena_reset(&arena, 0);
     again = (u8*)arena_allocate(&arena, KILOBYTES(64) + 5, 1);
     CHECK((again == testReserved) && test_is_zero(again, KILOBYTES(64) + 5));
-    CHECK((arena.committed == KILOBYTES(128)) && (testCommitCount == 2));
+    CHECK((arena.size == KILOBYTES(128)) && (testCommitCount == 2));
     return TRUE;
 }
 
 static TestFunction* const TESTS[] = {
     test_make,
+    test_members,
     test_parts,
     test_alignment_from_address,
     test_adjacent,
