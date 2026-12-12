@@ -105,6 +105,8 @@ The parameter `args` is a `StringList`. Refer to [String utilities](string-utili
 
 On Linux, a program can start a process without arguments. The list is then empty. Linux does not examine the bytes of an argument, thus an argument can contain bytes that are not UTF-8.
 
+A list that has `NULL` data shows that the platform layer could not collect the arguments. The error code of the thread then gives the cause. Refer to [Arguments](#arguments). A program that reads its arguments must examine the list first.
+
 The result of `main` is the exit status of the process. Zero shows success.
 
 The program does not contain the C runtime library. Thus the C compiler has no rule for the parameters of `main`.
@@ -118,9 +120,21 @@ Each platform layer has a static object for the list of arguments. The object ha
 | Macro | Value | Function |
 | --- | --- | --- |
 | `PLATFORM_ARGUMENT_COUNT_MAX` | 4096 | The largest number of arguments. The name of the program is one of them. |
-| `PLATFORM_EXIT_ARGUMENTS_REFUSED` | 2 | The exit status of a process that has too many arguments |
+| `PLATFORM_EXIT_ARGUMENTS_REFUSED` | 2 | The exit status of a program that stops because it has too many arguments. The platform layer does not use it. |
 
-If a process has more arguments than the limit, `platform_process_run` does not call the function of the program. It stops the process with the exit status `PLATFORM_EXIT_ARGUMENTS_REFUSED`. The process writes no message.
+If a process has more arguments than the limit, `platform_process_run` sets the error code `ERROR_CODE_ARGUMENTS_TOO_MANY`. It then calls the function of the program with a list that has `NULL` data and no strings. Thus the limit applies only to a program that reads its arguments:
+
+- A program that does not read its arguments runs with each number of arguments.
+- A program that reads its arguments examines the list first. If the list has `NULL` data, the program usually stops with the exit status `PLATFORM_EXIT_ARGUMENTS_REFUSED`.
+
+```c
+i32 main(StringList args) {
+    if (args.data == NULL) {
+        return PLATFORM_EXIT_ARGUMENTS_REFUSED;
+    }
+    ...
+}
+```
 
 | System | Source of the arguments | Bytes of the arguments |
 | --- | --- | --- |
@@ -272,7 +286,7 @@ Windows gives the arguments as one text in UTF-16. `platform_windows.c` gets the
 
 Windows permits a maximum of 32767 units in a command line. One unit gives a maximum of 3 bytes in UTF-8. Each of a maximum of `PLATFORM_ARGUMENT_COUNT_MAX` arguments adds one zero byte. Thus the bytes of the arguments always go into the object.
 
-The platform layer counts the arguments with `command_line_split_count` before it divides the text. It stops the process if the count is larger than the limit.
+The platform layer counts the arguments with `command_line_split_count` before it divides the text. If the count is larger than the limit, it does not divide the text. The function of the program then gets a list that has `NULL` data.
 
 ### Entry point on Windows
 
@@ -407,7 +421,7 @@ A C function cannot read the stack pointer. Thus the start library has one assem
 | 32-bit ARM | `start_linux_arm32.S` |
 | 64-bit RISC-V and 32-bit RISC-V | `start_linux_riscv.S` |
 
-`platform_process_run` is in `platform_linux.c`. It reads the number of arguments and the pointers. It stops the process if the number is larger than the limit. It makes the list with `string_list_from_terminated`. Refer to [String utilities](string-utilities.md). Then it calls the function of the program.
+`platform_process_run` is in `platform_linux.c`. It reads the number of arguments and the pointers. If the number is larger than the limit, the function of the program gets a list that has `NULL` data. Else the function makes the list with `string_list_from_terminated`. Refer to [String utilities](string-utilities.md). Then it calls the function of the program.
 
 The list refers to the bytes that the kernel put on the first stack. The platform layer does not copy them.
 
@@ -507,7 +521,7 @@ The script `tests/argument_count.cmake` starts a program with a number of argume
 | `arguments_at_limit_pass` | The limit | 0 | Not examined |
 | `arguments_over_limit_stop` | The limit plus 1 | 2 | Empty |
 
-With the argument `--count` and a number, `shmo_argument_test` makes sure that it has that number of arguments. The program does not use the exit status 2. Thus the exit status 2 comes only from the platform layer. Above the limit, the platform layer stops the process before `main`, and the process writes no message.
+With the argument `--count` and a number, `shmo_argument_test` makes sure that it has that number of arguments. Above the limit, `main` gets a list that has `NULL` data. The program then gives the exit status 2 only if the error code is `ERROR_CODE_ARGUMENTS_TOO_MANY`, and it writes no message. A different error code gives the exit status 6. The program gives the exit status 2 in no other case. Thus the test examines that `main` runs, that its list has no data, and that the error code tells the cause.
 
 The functions that divide a command line have their own tests. Refer to [Command line](command-line.md).
 
@@ -570,7 +584,7 @@ A build for a different system has no C runtime library for that system. Thus a 
 2. Add a file `src/platform_<system>.c`. Define each function of `platform.h` in it. Also define each function of `file_io.h` that `file_io.c` does not define. Refer to [File input and output](file-io.md).
 3. Add the start code to the start library. It defines `platform_process_start`, and it calls `platform_process_run` with `main` and the data that the system gives for the arguments.
 4. Make sure that the loader of the system prepares the thread-local objects of each image. The loader can need data that the C runtime library usually supplies. Then add a file that defines that data. `image_windows_thread.c` is an example.
-5. In `platform_process_run`, collect the arguments into a static object, and apply the limit. Refer to [Arguments](#arguments).
+5. In `platform_process_run`, collect the arguments into a static object. Above the limit, set `ERROR_CODE_ARGUMENTS_TOO_MANY` and give a list that has `NULL` data. Refer to [Arguments](#arguments).
 6. Call the function of the program with the arguments, and give its result to `platform_process_exit`.
 7. In `CMakeLists.txt`, add the operating system to the selection of the platform sources and of the start sources. In `cmake/shmo.cmake`, add the languages, the compile options, and the link options for the operating system.
 8. Build the library on the operating system, and run the tests.

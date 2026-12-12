@@ -139,6 +139,7 @@ if (part.data == NULL) {
 | `ERROR_CODE_SYSTEM_FAILED` | The system gave an error that has no code of its own. |
 | `ERROR_CODE_INPUT_TOO_LARGE` | The input has more bytes or more parts than the numbers of the result can count. |
 | `ERROR_CODE_ARENA_FULL` | The arena has too few free bytes for the part, or it cannot make the bytes usable. |
+| `ERROR_CODE_ARGUMENTS_TOO_MANY` | The command line has more arguments than `PLATFORM_ARGUMENT_COUNT_MAX`. Only `platform_process_run` sets it, before it calls `main`. |
 
 No function of the library sets `ERROR_CODE_INPUT_TOO_LARGE`. A program can set it in its own functions.
 

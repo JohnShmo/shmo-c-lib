@@ -191,11 +191,10 @@ void platform_process_run(PlatformMainFunction function, const void* stack) {
     texts = (const char* const*)(words + 1);
     linuxEnvironment = texts + count + 1;
     if (count > PLATFORM_ARGUMENT_COUNT_MAX) {
-        platform_process_exit(PLATFORM_EXIT_ARGUMENTS_REFUSED);
-    }
-    arguments = string_list_from_terminated(SPAN_FROM_ARRAY(linuxArgumentStorage), texts, count);
-    if (arguments.data == NULL) {
-        platform_process_exit(PLATFORM_EXIT_ARGUMENTS_REFUSED);
+        error_code_set(ERROR_CODE_ARGUMENTS_TOO_MANY);
+        arguments = string_list_make(NULL, 0);
+    } else {
+        arguments = string_list_from_terminated(SPAN_FROM_ARRAY(linuxArgumentStorage), texts, count);
     }
     platform_process_exit(function(arguments));
 }

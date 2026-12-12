@@ -27,6 +27,8 @@ COMPILER_NO_RETURN void platform_process_start(void);
  *
  * @param args The arguments of the command line in UTF-8. The first argument is usually the
  *        name of the program. The list and its strings stay in memory until the process stops.
+ *        A list that has `NULL` data shows that the platform layer could not collect the
+ *        arguments. The error code then gives the cause. Refer to `PlatformMainFunction`.
  * @return The exit status of the process. Zero shows success.
  */
 i32 main(StringList args);

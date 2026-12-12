@@ -15,10 +15,12 @@
  * In the second form, the first argument is `--count`, and the second argument is a decimal
  * number. The process must have that number of arguments, with the name of the program.
  *
- * The exit status is zero if the arguments are correct. The exit status 2 always comes from
- * the platform layer, thus this file does not use it.
+ * The exit status is zero if the arguments are correct. A process that has too many arguments
+ * gets a list with `NULL` data. The program then gives the exit status 2, but only if the error
+ * code is `ERROR_CODE_ARGUMENTS_TOO_MANY`. No other case gives the exit status 2.
  */
 
+#include "shmo/error_code.h"
 #include "shmo/platform.h"
 #include "shmo/string_utilities.h"
 
@@ -30,6 +32,9 @@
 
 /** The exit status if an argument does not have the expected bytes. */
 #define TEST_EXIT_BYTES_DIFFERENT 5
+
+/** The exit status if the list of arguments has `NULL` data and a different error code. */
+#define TEST_EXIT_LIST_FAILED 6
 
 STATIC_ASSERT(PLATFORM_EXIT_ARGUMENTS_REFUSED < TEST_EXIT_FORM_INVALID, statuses_differ_from_refusal);
 
@@ -94,6 +99,10 @@ i32 main(StringList args) {
     usize separator = 1;
     usize expectedCount;
 
+    if (args.data == NULL) {
+        return (error_code_get() == ERROR_CODE_ARGUMENTS_TOO_MANY) ? PLATFORM_EXIT_ARGUMENTS_REFUSED
+                                                                   : TEST_EXIT_LIST_FAILED;
+    }
     for (usize index = 0; index < args.size; index += 1) {
         if ((args.data[index].data == NULL) && (args.data[index].size > 0)) {
             return TEST_EXIT_BYTES_DIFFERENT;
