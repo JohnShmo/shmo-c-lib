@@ -525,19 +525,36 @@ IoFile io_stream_get(IoStream stream) {
  * Memory
  * ------------------------------------------------------------------------------------------ */
 
-Span platform_memory_allocate(usize size) {
+/* Gets a block of addresses with the kind of allocation and the access rights of its pages. */
+static Span windows_memory_get(usize size, DWORD allocation, DWORD protection) {
     void* data;
 
     if (size == 0) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return memory_span_make(NULL, 0);
     }
-    data = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    data = VirtualAlloc(NULL, size, allocation, protection);
     if (data == NULL) {
         error_code_set(ERROR_CODE_MEMORY_UNAVAILABLE);
         return memory_span_make(NULL, 0);
     }
     return memory_span_make(data, size);
+}
+
+Span platform_memory_allocate(usize size) { return windows_memory_get(size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); }
+
+Span platform_memory_reserve(usize size) { return windows_memory_get(size, MEM_RESERVE, PAGE_NOACCESS); }
+
+bool32 platform_memory_commit(Span block, usize size) {
+    if ((block.data == NULL) || (size == 0) || (size > block.size)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    if (VirtualAlloc(block.data, size, MEM_COMMIT, PAGE_READWRITE) == NULL) {
+        error_code_set(ERROR_CODE_MEMORY_UNAVAILABLE);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 bool32 platform_memory_release(Span block) {

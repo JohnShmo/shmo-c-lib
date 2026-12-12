@@ -26,6 +26,7 @@
 
 #include "shmo/platform.h"
 
+#include "shmo/arena.h"
 #include "shmo/error_code.h"
 #include "shmo/file_io.h"
 #include "shmo/memory_utilities.h"
@@ -36,6 +37,14 @@
 #define TEST_GUARD 0x5A
 #define TEST_NAME_COUNT 6
 #define TEST_MEMORY_CYCLES 1000
+
+/* The size of a large reserved block. A 32-bit process has too few free addresses for the
+ * 64-bit size. */
+#if PLATFORM_POINTER_BITS == 64
+#define TEST_RESERVED_SIZE GIGABYTES(16)
+#else
+#define TEST_RESERVED_SIZE MEGABYTES(256)
+#endif
 
 /* The exit status of a mode that is not the test of the functions and that fails. */
 #define TEST_MODE_FAILED 100
@@ -353,12 +362,81 @@ static bool32 test_memory_blocks(void) {
 static bool32 test_memory_cycles(void) {
     for (usize cycle = 0; cycle < TEST_MEMORY_CYCLES; cycle += 1) {
         Span block = platform_memory_allocate(KILOBYTES(64));
+        Span reserved = platform_memory_reserve(MEGABYTES(1));
 
         CHECK(block.data != NULL);
         CHECK(((u8*)block.data)[KILOBYTES(64) - 1] == 0);
         ((u8*)block.data)[0] = 1;
         CHECK(platform_memory_release(block));
+
+        CHECK(reserved.data != NULL);
+        CHECK(platform_memory_commit(reserved, KILOBYTES(64)));
+        CHECK(((u8*)reserved.data)[KILOBYTES(64) - 1] == 0);
+        ((u8*)reserved.data)[0] = 1;
+        CHECK(platform_memory_release(reserved));
     }
+    return TRUE;
+}
+
+static bool32 test_memory_reserved(void) {
+    Span block = platform_memory_reserve(TEST_RESERVED_SIZE);
+    u8* bytes = (u8*)block.data;
+
+    CHECK((block.data != NULL) && (block.size == TEST_RESERVED_SIZE));
+    CHECK(((uptr)block.data % 4096) == 0);
+
+    CHECK(platform_memory_commit(block, 1));
+    CHECK(bytes[0] == 0);
+    bytes[0] = TEST_GUARD;
+
+    /* More bytes become usable. The first byte keeps its value. */
+    CHECK(platform_memory_commit(block, MEGABYTES(4) + 1));
+    CHECK(bytes[0] == TEST_GUARD);
+    for (usize offset = 4096; offset <= MEGABYTES(4); offset += 4096) {
+        CHECK((bytes[offset] == 0) && (bytes[offset - 1] == 0));
+        bytes[offset] = (u8)(offset >> 12);
+    }
+
+    /* A call for bytes that are usable changes no value. */
+    CHECK(platform_memory_commit(block, MEGABYTES(1)));
+    CHECK(bytes[0] == TEST_GUARD);
+    for (usize offset = 4096; offset <= MEGABYTES(4); offset += 4096) {
+        CHECK(bytes[offset] == (u8)(offset >> 12));
+    }
+
+    CHECK(platform_memory_release(block));
+
+    /* All bytes of a block that is not a multiple of a page. */
+    block = platform_memory_reserve(KILOBYTES(64) + 1);
+    bytes = (u8*)block.data;
+    CHECK(block.data != NULL);
+    CHECK(platform_memory_commit(block, KILOBYTES(64) + 1));
+    CHECK((bytes[0] == 0) && (bytes[KILOBYTES(64)] == 0));
+    bytes[KILOBYTES(64)] = TEST_GUARD;
+    CHECK(platform_memory_release(block));
+    return TRUE;
+}
+
+static bool32 test_memory_arena(void) {
+    Span block = platform_memory_reserve(MEGABYTES(256));
+    Arena arena = arena_make_reserved(block, platform_memory_commit);
+    usize sum = 0;
+
+    CHECK(block.data != NULL);
+    for (usize index = 1; index <= 64; index += 1) {
+        usize size = (index * KILOBYTES(16)) + index;
+        u8* part = (u8*)arena_allocate(&arena, size, 8);
+
+        CHECK((part != NULL) && (((uptr)part % 8) == 0));
+        CHECK((part[0] == 0) && (part[size / 2] == 0) && (part[size - 1] == 0));
+        memory_fill(part, TEST_GUARD, size);
+        sum += size;
+    }
+
+    /* The arena made only a part of the block usable. */
+    CHECK((arena.used >= sum) && (arena.committed >= arena.used));
+    CHECK(arena.committed <= MEGABYTES(64));
+    CHECK(platform_memory_release(block));
     return TRUE;
 }
 
@@ -367,6 +445,21 @@ static bool32 test_memory_failures(void) {
     CHECK(test_failure_is(platform_memory_allocate((USIZE_MAX / 2) + 1).data == NULL, ERROR_CODE_MEMORY_UNAVAILABLE));
     CHECK(test_failure_is(platform_memory_allocate(USIZE_MAX).data == NULL, ERROR_CODE_MEMORY_UNAVAILABLE));
     CHECK(test_failure_is(!platform_memory_release(memory_span_make(NULL, 16)), ERROR_CODE_ARGUMENT_INVALID));
+    return TRUE;
+}
+
+static bool32 test_memory_reserved_failures(void) {
+    Span block;
+
+    CHECK(test_failure_is(platform_memory_reserve(0).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(platform_memory_reserve(USIZE_MAX).data == NULL, ERROR_CODE_MEMORY_UNAVAILABLE));
+    CHECK(test_failure_is(!platform_memory_commit(memory_span_make(NULL, 16), 1), ERROR_CODE_ARGUMENT_INVALID));
+
+    block = platform_memory_reserve(KILOBYTES(64));
+    CHECK(block.data != NULL);
+    CHECK(test_failure_is(!platform_memory_commit(block, 0), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(!platform_memory_commit(block, KILOBYTES(64) + 1), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(platform_memory_release(block));
     return TRUE;
 }
 
@@ -565,10 +658,25 @@ static bool32 test_environment(void) {
 }
 
 static TestFunction* const TESTS[] = {
-    test_files_sizes,     test_files_full,          test_files_parts,           test_files_rewrite,
-    test_files_fixture,   test_files_open_failures, test_files_handle_failures, test_streams,
-    test_memory_blocks,   test_memory_cycles,       test_memory_failures,       test_path_kinds,
-    test_directory_names, test_directory_small,     test_directory_failures,    test_process_path,
+    test_files_sizes,
+    test_files_full,
+    test_files_parts,
+    test_files_rewrite,
+    test_files_fixture,
+    test_files_open_failures,
+    test_files_handle_failures,
+    test_streams,
+    test_memory_blocks,
+    test_memory_cycles,
+    test_memory_failures,
+    test_memory_reserved,
+    test_memory_arena,
+    test_memory_reserved_failures,
+    test_path_kinds,
+    test_directory_names,
+    test_directory_small,
+    test_directory_failures,
+    test_process_path,
     test_environment,
 };
 

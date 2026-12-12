@@ -13,20 +13,56 @@ Arena arena_make(Span block) {
     arena.data = (u8*)block.data;
     arena.size = (block.data != NULL) ? block.size : 0;
     arena.used = 0;
+    arena.committed = arena.size;
+    arena.commit = NULL;
     return arena;
+}
+
+Arena arena_make_reserved(Span block, ArenaCommitFunction commit) {
+    Arena arena = arena_make(block);
+
+    arena.committed = 0;
+    arena.commit = commit;
+    return arena;
+}
+
+/* Makes the usable bytes of an arena reach an end that is not after the block. */
+static bool32 arena_commit(Arena* arena, usize end) {
+    Span block = memory_span_make(arena->data, arena->size);
+    usize rest = end % ARENA_COMMIT_UNIT;
+    usize needed = end;
+    usize doubled;
+
+    if (arena->commit == NULL) {
+        return FALSE;
+    }
+    if (rest != 0) {
+        needed = ((arena->size - end) > (ARENA_COMMIT_UNIT - rest)) ? (end + (ARENA_COMMIT_UNIT - rest)) : arena->size;
+    }
+    doubled = (arena->committed > (arena->size / 2)) ? arena->size : (arena->committed * 2);
+    if ((doubled > needed) && arena->commit(block, doubled)) {
+        arena->committed = doubled;
+        return TRUE;
+    }
+    if (!arena->commit(block, needed)) {
+        return FALSE;
+    }
+    arena->committed = needed;
+    return TRUE;
 }
 
 void* arena_allocate(Arena* arena, usize size, usize alignment) {
     uptr address;
     usize padding;
     usize remaining;
+    usize end;
     u8* part;
 
     if ((arena == NULL) || (arena->data == NULL) || !IS_POWER_OF_TWO(alignment)) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return NULL;
     }
-    ASSERT(arena->used <= arena->size);
+    ASSERT((arena->used <= arena->committed) && (arena->committed <= arena->size));
 
     /* The padding comes from the address, so that the block itself can have each alignment. */
     address = (uptr)(arena->data + arena->used);
@@ -37,8 +73,13 @@ void* arena_allocate(Arena* arena, usize size, usize alignment) {
         return NULL;
     }
 
+    end = arena->used + padding + size;
+    if ((end > arena->committed) && !arena_commit(arena, end)) {
+        error_code_set(ERROR_CODE_ARENA_FULL);
+        return NULL;
+    }
     part = arena->data + arena->used + padding;
-    arena->used += padding + size;
+    arena->used = end;
     memory_zero(part, size);
     return part;
 }

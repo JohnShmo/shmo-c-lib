@@ -256,17 +256,20 @@ A `Span` is a block of bytes that a function can write. It has the members `data
 
 ## Arena
 
-An arena is a block of memory that gives its bytes in parts, from the start to the end. The caller owns the block, and gives it to `arena_make` as a `Span`. A function that cannot know the size of its result gets an `Arena*`. Refer to [Interface rules](interface-rules.md).
+An arena is a block of memory that gives its bytes in parts, from the start to the end. The caller owns the block, and gives it to `arena_make` or `arena_make_reserved` as a `Span`. A function that cannot know the size of its result gets an `Arena*`. Refer to [Interface rules](interface-rules.md).
 
 | Member | Contents |
 | --- | --- |
 | `data` | The first byte of the block |
 | `size` | The number of bytes in the block |
 | `used` | The number of bytes from the start of the block to the first free byte |
+| `committed` | The number of usable bytes at the start of the block |
+| `commit` | The function that makes more bytes of the block usable, or `NULL` |
 
 | Function or macro | Operation |
 | --- | --- |
-| `arena_make(block)` | Makes an arena from a block. All bytes are free. |
+| `arena_make(block)` | Makes an arena from a block. All bytes are free and usable. |
+| `arena_make_reserved(block, commit)` | Makes an arena from a reserved block. All bytes are free, and no byte is usable. |
 | `arena_allocate(arena, size, alignment)` | Takes a part of `size` bytes from the free bytes |
 | `arena_allocate_array(arena, count, size, alignment)` | Takes a part for `count` objects of `size` bytes |
 | `ARENA_ALLOCATE(arena, type)` | Takes a part for one object of a type |
@@ -278,11 +281,37 @@ These rules apply:
 
 - Each byte of a part is zero. The arena sets the bytes when it gives the part. Thus a part after `arena_reset` is also zero.
 - A part starts at the first free address that its alignment permits. The alignment must be a power of two. The padding comes from the address, so that the block itself can start at each address.
-- Two parts that have the alignment 1 and that follow each other are adjacent. Thus a function can write a text in parts, and the parts make one `String`.
+- Two parts that have the alignment 1 and that follow each other are adjacent. Thus a function can write a text in parts, and the parts make one `String`. This rule also applies to a reserved arena, because its block is one range of addresses.
 - A part of zero bytes gives an address, and takes no bytes.
-- An arena does not get memory from the system. A full arena is a failure with the code `ERROR_CODE_ARENA_FULL`. On failure, the arena does not change.
+- An arena does not call the system. A full arena is a failure with the code `ERROR_CODE_ARENA_FULL`. On failure, the arena does not change.
 - `arena_allocate_array` fails with `ERROR_CODE_SIZE_OVERFLOW` if the size of the part is too large for a `usize`.
 - A block that has `NULL` data gives an arena that has no bytes. Each part from that arena fails with `ERROR_CODE_ARGUMENT_INVALID`.
+
+An arena from `arena_make` can use each byte of its block. Its member `committed` is equal to `size`, and its member `commit` is `NULL`.
+
+### Reserved arena
+
+A reserved block has addresses, but the system gives memory only to its usable bytes. `platform_memory_reserve` gives such a block, and `platform_memory_commit` makes its first bytes usable. Refer to [Platform layer](platform-layer.md#memory). Thus a reserved block can be much larger than the memory that its arena uses.
+
+`arena_make_reserved` gets the block and a commit function. The function has the type `ArenaCommitFunction`. It makes the first `size` bytes of the block usable, and it gives `FALSE` on failure. `platform_memory_commit` has this type. A test can give its own function.
+
+```c
+typedef bool32 (*ArenaCommitFunction)(Span block, usize size);
+```
+
+When a part needs bytes after the usable bytes, the arena calls the function:
+
+1. The arena asks for two times the usable bytes.
+2. If the part needs more bytes, or if the function fails, the arena asks for the bytes of the part. It rounds that number up to a multiple of `ARENA_COMMIT_UNIT`, which is 64 KiB.
+3. If the function fails again, the part fails with `ERROR_CODE_ARENA_FULL`.
+
+The arena does not ask for more bytes than the block has. Because the arena asks for two times the usable bytes, the number of calls increases slowly. An arena that uses 64 MiB in small parts makes 11 calls.
+
+`arena_reset` does not make bytes unusable. The bytes stay usable for the next parts.
+
+`arena_make_reserved` with a `NULL` function gives an arena that cannot make bytes usable. Each part that needs a byte fails with `ERROR_CODE_ARENA_FULL`.
+
+The caller gives the block back to the system after the last use of the arena. A block from `platform_memory_reserve` goes back with `platform_memory_release`.
 
 ## Collections
 
@@ -444,6 +473,8 @@ The program `shmo_arena_test` examines the arena. The CMake test `arena_function
 - Adjacent parts
 - Each failure, and the size overflow of an array
 - The reset to a mark
+- A reserved arena with a commit function of the test. The tests examine the size of each call: two times the usable bytes, a part that needs more, and the end of the block. A function that refuses a size, and an arena that has no function, are also in the tests.
+- Adjacent parts on the two sides of the end of the usable bytes, and a reset that keeps the usable bytes
 
 The program `shmo_c_runtime_test` uses the C runtime library and its start code. The CMake test `c_runtime_program_passes` runs it. `tests/c_runtime_test.c` includes `<string.h>` together with the headers of the library. The program links only `shmo`. It uses the memory functions of the C runtime library, an arena, a number as text, an environment variable, and the standard output stream. A build for a different system does not make this program, because that build has no C runtime library for the other system.
 

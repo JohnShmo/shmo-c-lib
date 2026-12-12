@@ -5,11 +5,12 @@
  * @file
  * Interface between the program and the operating system.
  *
- * The platform layer runs the program: it collects the arguments of the command line, and
+ * The platform layer runs the program. It collects the arguments of the command line, and it
  * calls the function of the program. start.h declares the entry point that calls it.
  *
  * The platform layer also gives access to memory, to directories, and to facts about the
- * process. file_io.h declares the functions for files and for the standard streams.
+ * process. It can reserve addresses, and make them usable later. file_io.h declares the
+ * functions for files and for the standard streams.
  *
  * A path is UTF-8 text with no terminator. The character `/` divides its parts on each system.
  * A relative path starts at the work directory of the process. An empty path, a path that
@@ -58,9 +59,43 @@
 SHMO_API Span platform_memory_allocate(usize size);
 
 /**
+ * Reserves a block of addresses. This function is an allocator.
+ *
+ * No byte of the block is usable until `platform_memory_commit` makes it usable. The system
+ * gives memory only to the usable bytes. The block starts at the start of a page.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the size is zero.
+ * The code `ERROR_CODE_MEMORY_UNAVAILABLE` shows that the system has no free addresses for a
+ * block of that size.
+ *
+ * @param size The number of bytes.
+ * @return The block, or a `Span` that has `NULL` data on failure.
+ */
+SHMO_API Span platform_memory_reserve(usize size);
+
+/**
+ * Makes the first bytes of a reserved block usable. The type of this function is
+ * `ArenaCommitFunction`. Thus an arena from `arena_make_reserved` can use it.
+ *
+ * Each byte that becomes usable is zero. A byte that was usable before keeps its value.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the block has `NULL` data, that the size
+ * is zero, or that the size is larger than the block.
+ * The code `ERROR_CODE_MEMORY_UNAVAILABLE` shows that the system does not make the bytes usable.
+ *
+ * @param block The block, with the data and the size that `platform_memory_reserve` gave.
+ * @param size The number of bytes from the start of the block that become usable.
+ * @return `TRUE` on success. `FALSE` on failure. On failure, the usable bytes stay usable.
+ */
+SHMO_API bool32 platform_memory_commit(Span block, usize size);
+
+/**
  * Gives a block back to the system.
  *
- * @param block The block, with the data and the size that `platform_memory_allocate` gave.
+ * @param block The block, with the data and the size that `platform_memory_allocate` or
+ *        `platform_memory_reserve` gave.
  * @return `TRUE` on success. `FALSE` on failure, with `ERROR_CODE_ARGUMENT_INVALID` for a
  *         block that has `NULL` data or that the system does not know.
  */

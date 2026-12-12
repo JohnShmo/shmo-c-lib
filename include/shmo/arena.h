@@ -9,12 +9,31 @@
  * size of its result before it does the work gets an `Arena*` as its first parameter. It takes
  * the memory for its result from the arena. Refer to docs/interface-rules.md.
  *
+ * A reserved block can also make an arena. `arena_make_reserved` gets the block and a function
+ * that makes bytes of the block usable. The arena calls that function when it needs more bytes.
+ *
  * Each byte of a part is zero. A part stays correct until the caller resets the arena to a mark
  * before the part. Two parts that have the alignment 1 and that follow each other are adjacent.
  */
 
 #include "shmo/base.h"
 #include "shmo/memory_utilities.h"
+
+/**
+ * An arena from `arena_make_reserved` asks for a multiple of this number of bytes, or for all
+ * bytes of its block.
+ */
+#define ARENA_COMMIT_UNIT KILOBYTES(64)
+
+/**
+ * A function that makes the first bytes of a block usable. `platform_memory_commit` has this
+ * type.
+ *
+ * @param block The block of the arena.
+ * @param size The number of bytes from the start of the block that must be usable.
+ * @return `TRUE` on success. `FALSE` on failure.
+ */
+typedef bool32 (*ArenaCommitFunction)(Span block, usize size);
 
 /** A block of memory that gives its bytes in parts. */
 typedef struct Arena {
@@ -24,6 +43,10 @@ typedef struct Arena {
     usize size;
     /** The number of bytes from the start of the block to the first free byte. */
     usize used;
+    /** The number of usable bytes at the start of the block. */
+    usize committed;
+    /** The function that makes more bytes of the block usable, or `NULL`. */
+    ArenaCommitFunction commit;
 } Arena;
 
 /** Gives a part for one object of a type, or `NULL` on failure. */
@@ -34,12 +57,27 @@ typedef struct Arena {
     ((type*)arena_allocate_array((arena), (count), sizeof(type), COMPILER_ALIGN_OF(type)))
 
 /**
- * Makes an arena from a block. All bytes of the block are free.
+ * Makes an arena from a block. All bytes of the block are free and usable.
  *
  * @param block The block. The caller keeps it until it stops the use of the arena.
  * @return The arena.
  */
 SHMO_API Arena arena_make(Span block);
+
+/**
+ * Makes an arena from a reserved block. All bytes of the block are free, and no byte is usable.
+ *
+ * When a part needs bytes after the usable bytes, the arena calls the commit function. It asks
+ * for two times the usable bytes. If the part needs more bytes, or if the function fails, the
+ * arena asks for the bytes of the part. It rounds that number up to a multiple of
+ * `ARENA_COMMIT_UNIT`. The arena does not ask for more bytes than the block has.
+ *
+ * @param block The block. The caller keeps it until it stops the use of the arena.
+ * @param commit The function that makes bytes of the block usable. `NULL` gives an arena that
+ *        cannot make bytes usable.
+ * @return The arena.
+ */
+SHMO_API Arena arena_make_reserved(Span block, ArenaCommitFunction commit);
 
 /**
  * Takes a part from the free bytes of an arena. Each byte of the part is zero.
@@ -51,6 +89,7 @@ SHMO_API Arena arena_make(Span block);
  * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`, that its data is
  * `NULL`, or that the alignment is not a power of two.
  * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes for the part.
+ * The code also shows that the commit function cannot make the bytes of the part usable.
  *
  * @param arena The arena.
  * @param size The number of bytes of the part. Zero gives an address and takes no bytes.

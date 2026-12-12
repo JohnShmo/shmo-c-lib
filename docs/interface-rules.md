@@ -68,7 +68,7 @@ These rules apply to a function that gets an arena:
 - The function takes the memory for its result from the arena. It can also take memory for its work.
 - The result stays correct until the caller resets the arena to a mark before the result.
 - On each failure, the function sets the error code and gives a `NULL` result. It also resets the arena to the mark at the start of the call. The free bytes of the arena can then have different values.
-- An arena that has too few free bytes is a failure with the code `ERROR_CODE_ARENA_FULL`.
+- An arena that has too few free bytes is a failure with the code `ERROR_CODE_ARENA_FULL`. A reserved arena that cannot make more bytes usable gives the same code.
 
 In this example, `document_format` is a function of a program. It gets an arena. The example makes a text, writes it, and then gives its memory back to the arena.
 
@@ -138,7 +138,7 @@ if (part.data == NULL) {
 | `ERROR_CODE_VARIABLE_NOT_FOUND` | The environment of the process has no variable with that name. |
 | `ERROR_CODE_SYSTEM_FAILED` | The system gave an error that has no code of its own. |
 | `ERROR_CODE_INPUT_TOO_LARGE` | The input has more bytes or more parts than the numbers of the result can count. |
-| `ERROR_CODE_ARENA_FULL` | The arena has too few free bytes for the part. |
+| `ERROR_CODE_ARENA_FULL` | The arena has too few free bytes for the part, or it cannot make the bytes usable. |
 
 No function of the library sets `ERROR_CODE_INPUT_TOO_LARGE`. A program can set it in its own functions.
 
