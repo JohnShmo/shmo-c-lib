@@ -61,6 +61,10 @@ typedef struct Arena {
 #define ARENA_ALLOCATE_ARRAY(arena, type, count) \
     ((type*)arena_allocate_array((arena), (count), sizeof(type), COMPILER_ALIGN_OF(type)))
 
+/** Gives a part for `count` objects of a type whose bytes the caller writes, or `NULL` on failure. */
+#define ARENA_ALLOCATE_ARRAY_UNINITIALIZED(arena, type, count) \
+    ((type*)arena_allocate_array_uninitialized((arena), (count), sizeof(type), COMPILER_ALIGN_OF(type)))
+
 /**
  * Makes an arena from a block. All bytes of the block are free and usable. The arena has no
  * commit function.
@@ -119,6 +123,34 @@ SHMO_API void* arena_allocate(Arena* arena, usize size, usize alignment);
  * @return The first byte of the part, or `NULL` on failure. On failure, the arena does not change.
  */
 SHMO_API void* arena_allocate_array(Arena* arena, usize count, usize size, usize alignment);
+
+/**
+ * Takes a part from the free bytes of an arena, as `arena_allocate` does, but does not set its bytes. A byte of the
+ * part can hold a value from an earlier part. Use it only for a part whose bytes the caller writes before it reads
+ * them.
+ *
+ * The function can fail with the error codes of `arena_allocate`.
+ *
+ * @param arena The arena.
+ * @param size The number of bytes of the part. Zero gives an address and takes no bytes.
+ * @param alignment The alignment of the part in bytes. It must be a power of two.
+ * @return The first byte of the part, or `NULL` on failure. On failure, the arena does not change.
+ */
+SHMO_API void* arena_allocate_uninitialized(Arena* arena, usize size, usize alignment);
+
+/**
+ * Takes a part for a number of objects from the free bytes of an arena, as `arena_allocate_array` does, but does not
+ * set its bytes. Use it only for a part whose bytes the caller writes before it reads them.
+ *
+ * The function can fail with the error codes of `arena_allocate_array`.
+ *
+ * @param arena The arena.
+ * @param count The number of objects.
+ * @param size The number of bytes of one object.
+ * @param alignment The alignment of one object in bytes. It must be a power of two.
+ * @return The first byte of the part, or `NULL` on failure. On failure, the arena does not change.
+ */
+SHMO_API void* arena_allocate_array_uninitialized(Arena* arena, usize count, usize size, usize alignment);
 
 /**
  * Gives the mark of the free bytes of an arena. `arena_reset` with the mark makes free each

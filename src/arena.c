@@ -51,7 +51,7 @@ static bool32 arena_commit(Arena* arena, usize end) {
     return TRUE;
 }
 
-void* arena_allocate(Arena* arena, usize size, usize alignment) {
+void* arena_allocate_uninitialized(Arena* arena, usize size, usize alignment) {
     uptr address;
     usize limit;
     usize padding;
@@ -82,7 +82,15 @@ void* arena_allocate(Arena* arena, usize size, usize alignment) {
     }
     part = arena->data + arena->used + padding;
     arena->used = end;
-    memory_zero(part, size);
+    return part;
+}
+
+void* arena_allocate(Arena* arena, usize size, usize alignment) {
+    void* part = arena_allocate_uninitialized(arena, size, alignment);
+
+    if (part != NULL) {
+        memory_zero(part, size);
+    }
     return part;
 }
 
@@ -92,6 +100,14 @@ void* arena_allocate_array(Arena* arena, usize count, usize size, usize alignmen
         return NULL;
     }
     return arena_allocate(arena, count * size, alignment);
+}
+
+void* arena_allocate_array_uninitialized(Arena* arena, usize count, usize size, usize alignment) {
+    if ((size != 0) && (count > (USIZE_MAX / size))) {
+        error_code_set(ERROR_CODE_SIZE_OVERFLOW);
+        return NULL;
+    }
+    return arena_allocate_uninitialized(arena, count * size, alignment);
 }
 
 usize arena_mark_get(const Arena* arena) {
