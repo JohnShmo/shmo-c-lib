@@ -273,6 +273,8 @@ An arena is a block of memory that gives its bytes in parts, from the start to t
 | `arena_make_reserved(block, commit)` | Makes an arena from a reserved block. All bytes are free, and no byte is usable. |
 | `arena_allocate(arena, size, alignment)` | Takes a part of `size` bytes from the free bytes |
 | `arena_allocate_array(arena, count, size, alignment)` | Takes a part for `count` objects of `size` bytes |
+| `arena_allocate_uninitialized(arena, size, alignment)`, `arena_allocate_array_uninitialized(arena, count, size, alignment)` | Take a part as the two functions above do, but do not set its bytes |
+| `ARENA_ALLOCATE_ARRAY_UNINITIALIZED(arena, type, count)` | Takes a part for `count` objects of a type, and does not set its bytes |
 | `ARENA_ALLOCATE(arena, type)` | Takes a part for one object of a type |
 | `ARENA_ALLOCATE_ARRAY(arena, type, count)` | Takes a part for `count` objects of a type |
 | `arena_mark_get(arena)` | Gives the mark of the free bytes |
@@ -281,6 +283,7 @@ An arena is a block of memory that gives its bytes in parts, from the start to t
 These rules apply:
 
 - Each byte of a part is zero. The arena sets the bytes when it gives the part. Thus a part after `arena_reset` is also zero.
+- A part from `arena_allocate_uninitialized` or `arena_allocate_array_uninitialized` does not get zero bytes. A byte can hold a value from an earlier part after `arena_reset`. Use these functions only for a part whose bytes the caller writes before it reads them. They do the same work as the other two functions, but they do not write the part.
 - A part starts at the first free address that its alignment permits. The alignment must be a power of two. The padding comes from the address, so that the block itself can start at each address.
 - Two parts that have the alignment 1 and that follow each other are adjacent. Thus a function can write a text in parts, and the parts make one `String`. This rule also applies to a reserved arena, because its block is one range of addresses.
 - A part of zero bytes gives an address, and takes no bytes.

@@ -283,6 +283,35 @@ static bool32 test_arrays(void) {
     return TRUE;
 }
 
+/* A part with no initial bytes keeps the bytes of an earlier part. Its failures are those of a usual part. */
+static bool32 test_uninitialized(void) {
+    Arena arena = test_arena_prepare(0, 64);
+    usize mark = arena_mark_get(&arena);
+    u8* first = (u8*)arena_allocate(&arena, 8, 1);
+    u8* again;
+    u32* numbers;
+
+    memory_fill(first, 0x5A, 8);
+    arena_reset(&arena, mark);
+    again = (u8*)arena_allocate_uninitialized(&arena, 8, 1);
+    CHECK((again == first) && (again[0] == 0x5A) && (again[7] == 0x5A));
+    numbers = ARENA_ALLOCATE_ARRAY_UNINITIALIZED(&arena, u32, 2);
+    CHECK((numbers != NULL) && (((uptr)numbers % COMPILER_ALIGN_OF(u32)) == 0));
+    CHECK(arena.used == (usize)((u8*)(numbers + 2) - test_start()));
+
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(arena_allocate_uninitialized(&arena, 64, 1) == NULL);
+    CHECK(error_code_get() == ERROR_CODE_ARENA_FULL);
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(arena_allocate_uninitialized(&arena, 1, 3) == NULL);
+    CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(arena_allocate_array_uninitialized(&arena, (USIZE_MAX / 4) + 1, 4, 4) == NULL);
+    CHECK(error_code_get() == ERROR_CODE_SIZE_OVERFLOW);
+    CHECK(arena.used == (usize)((u8*)(numbers + 2) - test_start()));
+    return TRUE;
+}
+
 static bool32 test_reset(void) {
     Arena arena = test_arena_prepare(0, 64);
     u8* first = (u8*)arena_allocate(&arena, 4, 1);
@@ -464,6 +493,7 @@ static TestFunction* const TESTS[] = {
     test_full,
     test_arguments,
     test_arrays,
+    test_uninitialized,
     test_reset,
     test_reserved_make,
     test_reserved_growth,
