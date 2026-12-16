@@ -901,3 +901,315 @@ String platform_environment_get(Span destination, String name) {
     }
     return result;
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * Arguments of a program with the C runtime library
+ * ------------------------------------------------------------------------------------------ */
+
+/* The C runtime library gives the arguments in the code page of the system, not in UTF-8. Thus
+ * the function divides the command line of the process as `platform_process_run` does. */
+StringList platform_process_arguments_make(i32 count, const char* const* texts) {
+    UNUSED(texts);
+    if (count < 0) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_list_make(NULL, 0);
+    }
+    return windows_arguments_collect();
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Other programs
+ * ------------------------------------------------------------------------------------------ */
+
+/* The extension that a program name with no `.` gets. */
+static const WCHAR WINDOWS_PROGRAM_EXTENSION[] = L".exe";
+#define WINDOWS_PROGRAM_EXTENSION_UNITS 4
+
+static bool32 windows_unit_is_separator(WCHAR unit) { return (unit == L'/') || (unit == L'\\'); }
+
+/* Tells if the last part of a path in UTF-16 has a `.`. */
+static bool32 windows_name_has_extension(const WCHAR* units, usize count) {
+    for (usize index = count; index > 0; index -= 1) {
+        if (windows_unit_is_separator(units[index - 1])) {
+            return FALSE;
+        }
+        if (units[index - 1] == L'.') {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* Tells if a path in UTF-16 names a thing that is not a directory. */
+static bool32 windows_path_is_file(const WCHAR* units) {
+    DWORD attributes = windows_attributes_get(units);
+
+    return (attributes != INVALID_FILE_ATTRIBUTES) && ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0);
+}
+
+/* Writes a directory, a separator, and a name into `units`, which has `WINDOWS_PATH_UNITS` units.
+ * Gives FALSE if the path is too long. */
+static bool32 windows_path_join(WCHAR* units, const WCHAR* directory, usize directoryCount, const WCHAR* name,
+                                usize nameCount) {
+    usize count = directoryCount;
+    bool32 separator = (directoryCount > 0) && !windows_unit_is_separator(directory[directoryCount - 1]);
+
+    if ((directoryCount + (separator ? 1u : 0u) + nameCount) >= WINDOWS_PATH_UNITS) {
+        return FALSE;
+    }
+    memory_copy(units, directory, directoryCount * sizeof(WCHAR));
+    if (separator) {
+        units[count] = L'\\';
+        count += 1;
+    }
+    memory_copy(units + count, name, nameCount * sizeof(WCHAR));
+    units[count + nameCount] = 0;
+    return TRUE;
+}
+
+/* Finds the executable file of a program in UTF-16. `result` has `WINDOWS_PATH_UNITS` units.
+ * The character `/` divides the parts of the result. Gives the number of units, or 0 on failure. */
+static usize windows_program_units(WCHAR* result, String name) {
+    WCHAR nameUnits[WINDOWS_PATH_UNITS];
+    WCHAR directories[WINDOWS_VARIABLE_UNITS];
+    usize nameCount = windows_path_convert(nameUnits, name);
+    bool32 isPath = FALSE;
+    usize count = 0;
+    DWORD size;
+
+    if (nameCount == 0) {
+        return 0;
+    }
+    if (!windows_name_has_extension(nameUnits, nameCount)) {
+        if ((nameCount + WINDOWS_PROGRAM_EXTENSION_UNITS) >= WINDOWS_PATH_UNITS) {
+            error_code_set(ERROR_CODE_PATH_TOO_LONG);
+            return 0;
+        }
+        memory_copy(nameUnits + nameCount, WINDOWS_PROGRAM_EXTENSION, sizeof(WINDOWS_PROGRAM_EXTENSION));
+        nameCount += WINDOWS_PROGRAM_EXTENSION_UNITS;
+    }
+    for (usize index = 0; index < nameCount; index += 1) {
+        isPath = isPath || windows_unit_is_separator(nameUnits[index]);
+    }
+
+    if (isPath) {
+        if (!windows_path_is_file(nameUnits)) {
+            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+            return 0;
+        }
+        memory_copy(result, nameUnits, (nameCount + 1) * sizeof(WCHAR));
+        count = nameCount;
+    } else {
+        usize start = 0;
+
+        size = GetEnvironmentVariableW(L"PATH", directories, WINDOWS_VARIABLE_UNITS);
+        if ((size == 0) || (size >= WINDOWS_VARIABLE_UNITS)) {
+            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+            return 0;
+        }
+        while ((count == 0) && (start < size)) {
+            usize end = start;
+            usize first = start;
+            usize last;
+
+            while ((end < size) && (directories[end] != L';')) {
+                end += 1;
+            }
+            last = end;
+            /* A directory of PATH can have quotation marks around it. */
+            if (((last - first) >= 2) && (directories[first] == L'"') && (directories[last - 1] == L'"')) {
+                first += 1;
+                last -= 1;
+            }
+            if ((last > first) && windows_path_join(result, directories + first, last - first, nameUnits, nameCount) &&
+                windows_path_is_file(result)) {
+                while (result[count] != 0) {
+                    count += 1;
+                }
+            }
+            start = end + 1;
+        }
+        if (count == 0) {
+            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+            return 0;
+        }
+    }
+    for (usize index = 0; index < count; index += 1) {
+        if (result[index] == L'\\') {
+            result[index] = L'/';
+        }
+    }
+    return count;
+}
+
+usize platform_program_find_size(String name) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    usize count = windows_program_units(units, name);
+    usize size;
+
+    if (count == 0) {
+        return PLATFORM_SIZE_INVALID;
+    }
+    size = windows_text_size(units, count);
+    if ((size != PLATFORM_SIZE_INVALID) && (size > PLATFORM_PATH_SIZE_MAX)) {
+        error_code_set(ERROR_CODE_PATH_TOO_LONG);
+        return PLATFORM_SIZE_INVALID;
+    }
+    return size;
+}
+
+String platform_program_find(Span destination, String name) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    usize count;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_make(NULL, 0);
+    }
+    count = windows_program_units(units, name);
+    if (count == 0) {
+        return string_make(NULL, 0);
+    }
+    if (windows_text_size(units, count) > PLATFORM_PATH_SIZE_MAX) {
+        error_code_set(ERROR_CODE_PATH_TOO_LONG);
+        return string_make(NULL, 0);
+    }
+    return windows_text_write(destination, units, count);
+}
+
+/* Gives the number of bytes of the command line of a child, or `PLATFORM_SIZE_INVALID` on
+ * failure. The command line starts with the path. */
+static usize windows_child_line_size(String path, StringList arguments) {
+    usize size;
+
+    if (!windows_path_check(path)) {
+        return PLATFORM_SIZE_INVALID;
+    }
+    size = command_line_join_size(path, arguments);
+    if (size == COMMAND_LINE_SIZE_INVALID) {
+        if (error_code_get() == ERROR_CODE_SIZE_OVERFLOW) {
+            error_code_set(ERROR_CODE_INPUT_TOO_LARGE);
+        }
+        return PLATFORM_SIZE_INVALID;
+    }
+    if ((size / sizeof(WCHAR)) > WINDOWS_COMMAND_LINE_UNITS_MAX) {
+        error_code_set(ERROR_CODE_INPUT_TOO_LARGE);
+        return PLATFORM_SIZE_INVALID;
+    }
+    return size;
+}
+
+usize platform_child_start_size(String path, StringList arguments) { return windows_child_line_size(path, arguments); }
+
+/* Gives a copy of a standard handle that the child can inherit, or NULL. */
+static HANDLE windows_handle_inheritable(DWORD stream) {
+    HANDLE handle = GetStdHandle(stream);
+    HANDLE copy = NULL;
+
+    if ((handle == NULL) || (handle == INVALID_HANDLE_VALUE)) {
+        return NULL;
+    }
+    if (!DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(), &copy, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+        return NULL;
+    }
+    return copy;
+}
+
+static void windows_handle_close(HANDLE handle) {
+    if (handle != NULL) {
+        CloseHandle(handle);
+    }
+}
+
+static PlatformChild windows_child_make(HANDLE handle) {
+    PlatformChild child;
+
+    child.handle = handle;
+    return child;
+}
+
+PlatformChild platform_child_start(Span destination, String path, StringList arguments) {
+    WCHAR application[WINDOWS_PATH_UNITS];
+    STARTUPINFOW startup;
+    PROCESS_INFORMATION information;
+    const u16* line;
+    usize size;
+    usize count;
+    BOOL started;
+    DWORD error;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return windows_child_make(NULL);
+    }
+    size = windows_child_line_size(path, arguments);
+    if (size == PLATFORM_SIZE_INVALID) {
+        return windows_child_make(NULL);
+    }
+    if (destination.size < size) {
+        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
+        return windows_child_make(NULL);
+    }
+    if (((uptr)destination.data % COMPILER_ALIGN_OF(void*)) != 0) {
+        error_code_set(ERROR_CODE_SPAN_MISALIGNED);
+        return windows_child_make(NULL);
+    }
+    count = windows_path_convert(application, path);
+    if (count == 0) {
+        return windows_child_make(NULL);
+    }
+    for (usize index = 0; index < count; index += 1) {
+        if (application[index] == L'/') {
+            application[index] = L'\\';
+        }
+    }
+    line = command_line_join(destination, path, arguments);
+    if (line == NULL) {
+        return windows_child_make(NULL);
+    }
+
+    memory_zero(&startup, sizeof(startup));
+    memory_zero(&information, sizeof(information));
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = windows_handle_inheritable(STD_INPUT_HANDLE);
+    startup.hStdOutput = windows_handle_inheritable(STD_OUTPUT_HANDLE);
+    startup.hStdError = windows_handle_inheritable(STD_ERROR_HANDLE);
+
+    /* The child inherits the copies of the standard handles. The files of the library are not
+     * inheritable, thus the child gets no other handle of them. */
+    started =
+        CreateProcessW(application, (WCHAR*)destination.data, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &information);
+    error = GetLastError();
+    windows_handle_close(startup.hStdInput);
+    windows_handle_close(startup.hStdOutput);
+    windows_handle_close(startup.hStdError);
+    if (!started) {
+        windows_error_set(error);
+        return windows_child_make(NULL);
+    }
+    CloseHandle(information.hThread);
+    return windows_child_make(information.hProcess);
+}
+
+bool32 platform_child_wait(PlatformChild child, i32* exitStatus) {
+    DWORD status = 0;
+    bool32 success;
+
+    if ((child.handle == NULL) || (exitStatus == NULL)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        if (child.handle != NULL) {
+            CloseHandle(child.handle);
+        }
+        return FALSE;
+    }
+    success =
+        (WaitForSingleObject(child.handle, INFINITE) == WAIT_OBJECT_0) && GetExitCodeProcess(child.handle, &status);
+    CloseHandle(child.handle);
+    if (!success) {
+        error_code_set(ERROR_CODE_SYSTEM_FAILED);
+        return FALSE;
+    }
+    *exitStatus = (i32)status;
+    return TRUE;
+}

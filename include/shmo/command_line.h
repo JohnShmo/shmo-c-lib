@@ -64,4 +64,42 @@ SHMO_API usize command_line_split_size(const u16* text, usize size);
  */
 SHMO_API StringList command_line_split(Span destination, const u16* text, usize size);
 
+/**
+ * Gives the size of the destination that `command_line_join` needs.
+ *
+ * @param name The name of the program in UTF-8.
+ * @param arguments The arguments after the name, in UTF-8.
+ * @return The number of bytes, with the terminator, or `COMMAND_LINE_SIZE_INVALID` on failure.
+ */
+SHMO_API usize command_line_join_size(String name, StringList arguments);
+
+/**
+ * Makes a command line from the name of a program and its arguments. `command_line_split`
+ * gives the name and the same arguments from it.
+ *
+ * The function writes the command line in UTF-16 at the start of the destination, and a zero
+ * unit after it. An argument gets quotation marks only if it is empty, or if it contains white
+ * space or a quotation mark. In a quoted argument, a quotation mark gets a backslash before it,
+ * and the backslashes before a quotation mark double.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`, or
+ * that the list has `NULL` data and strings. It also shows a text that has `NULL` data and
+ * bytes, that is not correct UTF-8, or that contains a zero byte. A name that contains a
+ * quotation mark is also not correct.
+ * The code `ERROR_CODE_SIZE_OVERFLOW` shows that the arguments are too large. The size of the
+ * result can then be too large for a `usize`.
+ * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination has fewer bytes than the result.
+ * The code `ERROR_CODE_SPAN_MISALIGNED` shows that the destination does not start at an
+ * address that a `u16` permits.
+ * The code `ERROR_CODE_SPAN_OVERLAP` shows that the destination overlaps the name, the list, or
+ * an argument.
+ *
+ * @param destination The block that receives the command line.
+ * @param name The name of the program in UTF-8.
+ * @param arguments The arguments after the name, in UTF-8.
+ * @return The command line, with a zero unit after it, or `NULL` on failure.
+ */
+SHMO_API const u16* command_line_join(Span destination, String name, StringList arguments);
+
 #endif

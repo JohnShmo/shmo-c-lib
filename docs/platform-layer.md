@@ -31,6 +31,7 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `tests/platform_test.c` | The test program for files, streams, memory, directories, and the process |
 | `tests/platform_run.cmake` | The script that starts the test program of the platform layer in an empty work directory |
 | `tests/c_runtime_test.c` | A test program that uses the C runtime library together with the library |
+| `tests/child_test.c` | The test program for the functions that find and start other programs |
 
 ## Interface
 
@@ -52,6 +53,12 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `platform_process_path_get` | Gives the path of the executable file |
 | `platform_environment_get_size` | Gives the size of the value of an environment variable |
 | `platform_environment_get` | Gives the value of an environment variable |
+| `platform_process_arguments_make` | Gives the arguments of the command line to a program that uses the C runtime library |
+| `platform_program_find_size` | Gives the size of the path of the executable file of a program |
+| `platform_program_find` | Finds the executable file of a program, also in the directories of `PATH` |
+| `platform_child_start_size` | Gives the size of the work block of `platform_child_start` |
+| `platform_child_start` | Starts a program in a new process, the child |
+| `platform_child_wait` | Waits until a child stops, and gives its exit status |
 
 `start.h` declares two more functions. The start library defines `platform_process_start`, and the program defines `main`. Refer to [Start of a program](#start-of-a-program).
 
@@ -239,6 +246,85 @@ platform_directory_close(directory);
 
 On Windows, the case of a letter in the name has no effect. On Linux, the case has an effect.
 
+### Arguments of a program with the C runtime library
+
+In a program with the C runtime library, `platform_process_run` does not run. The C function `main` gets the arguments from the C runtime library. It gives its two parameters to `platform_process_arguments_make`. That function gives the arguments as a `StringList` in UTF-8, with the limit of `platform_process_run`.
+
+```c
+int main(int argc, char** argv) {
+    StringList args = platform_process_arguments_make(argc, (const char* const*)argv);
+
+    if (args.data == NULL) {
+        return PLATFORM_EXIT_ARGUMENTS_REFUSED;
+    }
+    ...
+}
+```
+
+| System | Source of the arguments |
+| --- | --- |
+| Windows | The command line from `GetCommandLineW`. The function divides it as `platform_process_run` does. It does not read `argv`, because the C runtime library gives `argv` in the code page of the system, and not in UTF-8. |
+| Linux | The bytes of `argv`. The function does not copy them. |
+
+The list uses the static object of the arguments. Call the function one time.
+
+## Other programs
+
+A program can start a different program in a new process, the child. These steps start a child and wait for it:
+
+1. `platform_program_find` gives the path of the executable file from a name, for example `clang`.
+2. `platform_child_start` starts the child with that path and the arguments. The function does not wait.
+3. `platform_child_wait` waits until the child stops, and gives its exit status.
+
+```c
+char path[PLATFORM_PATH_SIZE_MAX];
+void* block[512];
+String found = platform_program_find(SPAN_FROM_ARRAY(path), STRING_LITERAL("clang"));
+PlatformChild child;
+i32 status;
+
+if (found.data == NULL) {
+    return error_code_get();
+}
+child = platform_child_start(SPAN_FROM_ARRAY(block), found, arguments);
+if ((child.handle == NULL) || !platform_child_wait(child, &status)) {
+    return error_code_get();
+}
+```
+
+### The path of a program
+
+`platform_program_find` applies these rules:
+
+- A name that contains `/` is a path. On Windows, a `\` also makes a path. The result is that path if it names a file.
+- Each other name is the name of a file in a directory of `PATH`. The function examines the directories in their sequence, and the first file is the result.
+- On Windows, a name with no `.` in its last part gets the extension `.exe`. The function does not read `PATHEXT`, and it does not examine the work directory.
+- On Windows, a directory of `PATH` can have quotation marks around it. The character `;` divides the directories.
+- On Linux, the file in a directory of `PATH` must be executable. The character `:` divides the directories, and an empty directory is the work directory.
+- On Windows, the character `/` divides the parts of the result.
+
+The function gives `ERROR_CODE_FILE_NOT_FOUND` if no file agrees.
+
+### The child
+
+The child gets the path as its first argument, and then the arguments. The child also gets these parts of the process:
+
+- The environment variables
+- The work directory
+- The three standard streams
+
+`platform_child_start` uses its destination only during the call. The destination must start at an address that a pointer permits. `platform_child_start_size` gives its size.
+
+`platform_child_wait` waits until the child stops. After the call, the handle of the child is not correct, also on failure. Call `platform_child_wait` one time for each child.
+
+| Event | Result of the start | Result of the wait |
+| --- | --- | --- |
+| No file has the path. | `ERROR_CODE_FILE_NOT_FOUND` | None |
+| The system does not permit the start. | `ERROR_CODE_FILE_ACCESS_DENIED` | None |
+| The file is not a program for the system. | `ERROR_CODE_SYSTEM_FAILED` | None |
+| The child stops with an exit status. | A child | The exit status |
+| A signal stops the child on Linux. | A child | `PLATFORM_CHILD_EXIT_SIGNAL_BASE` (128) plus the number of the signal |
+
 On Linux, the list of variables comes from the first stack of the process, or from the C runtime library. Refer to [Environment on Linux](#environment-on-linux).
 
 ## Error codes
@@ -326,6 +412,7 @@ Windows uses UTF-16 for each path, name, and value. `MultiByteToWideChar` change
 | Operation | Functions of `kernel32` |
 | --- | --- |
 | The process | `GetCommandLineW`, `ExitProcess`, `GetModuleFileNameW`, `GetEnvironmentVariableW` |
+| Other programs | `CreateProcessW`, `GetStdHandle`, `DuplicateHandle`, `WaitForSingleObject`, `GetExitCodeProcess`, `CloseHandle` |
 | Memory | `VirtualAlloc`, `VirtualFree` |
 | Directories | `GetFileAttributesW`, `FindFirstFileW`, `FindNextFileW`, `FindClose` |
 
@@ -336,6 +423,10 @@ Windows uses UTF-16 for each path, name, and value. `MultiByteToWideChar` change
 `platform_process_path_get` changes each `\` in the path into `/`.
 
 The name of an environment variable that is not correct UTF-8 gives `ERROR_CODE_ARGUMENT_INVALID`. A value that UTF-8 cannot hold gives `ERROR_CODE_SYSTEM_FAILED`.
+
+`platform_child_start` makes the command line of the child with `command_line_join`. Refer to [Command line](command-line.md). The work block holds that command line. Windows accepts a command line of 32767 units or fewer, with the terminator. A longer command line gives `ERROR_CODE_INPUT_TOO_LARGE`.
+
+`CreateProcessW` gets the path of the file. Thus Windows does not search for the program. The child inherits copies of the three standard handles. The files that the library opens are not inheritable, thus the child gets no handle of them.
 
 ### Stack on Windows
 
@@ -380,6 +471,10 @@ The numbers come from the system call tables of the Linux kernel sources.
 | `unlinkat` | 263 | 301 | 328 | 35 |
 | `readlinkat` | 267 | 305 | 332 | 78 |
 | `faccessat` | 269 | 307 | 334 | 48 |
+| `clone` | 56 | 120 | 120 | 220 |
+| `execve` | 59 | 11 | 11 | 221 |
+| `waitid` | 247 | 284 | 280 | 95 |
+| `pipe2` | 293 | 331 | 359 | 59 |
 
 | Flag of `openat` | Value | Exception |
 | --- | --- | --- |
@@ -481,10 +576,25 @@ The kernel examines the directory flag before the access rights. Thus a director
 
 `platform_process_path_get` reads the link `/proc/self/exe` with `readlinkat`. The kernel cuts a path that does not fit into the block. Thus a full block shows a path that is too long.
 
+### Other programs on Linux
+
+`platform_child_start` writes the work block before it starts the child. The block holds one pointer for the path, one for each argument, and a null pointer. The texts follow, each with a zero byte. The child gets the environment that `platform_environment_get` reads.
+
+The function starts the child in these steps:
+
+1. `pipe2` makes a pipe that closes when a program starts.
+2. `clone` with the signal `SIGCHLD` makes the child. The child is a copy of the process.
+3. The child calls `execve`. If the call returns, the child writes the error to the pipe, and stops with the exit status 127.
+4. The parent reads the pipe. No bytes show that the program started. An error shows that the program did not start: the parent waits for the child and gives the error.
+
+`platform_child_wait` uses `waitid`, because 32-bit RISC-V has no `wait4`. The signal information gives the cause and the status. The union of that information starts after three 32-bit numbers, at the next 8 bytes on a 64-bit processor.
+
 ## Limits
 
 - The platform layer has no function for time or for threads.
-- It cannot make a directory, change the name of a file, or start a process.
+- It cannot make a directory or change the name of a file.
+- A child gets the standard streams of the process. The platform layer has no pipe to a child.
+- `platform_child_wait` cannot stop after a time. It waits until the child stops.
 - On Linux, the dynamic loader makes the thread-local block of the first thread only. A function that starts a thread without the C runtime library must make the block for that thread.
 - On Linux, the initial-exec model is for a library that the dynamic loader loads when the process starts. A program that loads the library later, for example with `dlopen`, can fail.
 - On Windows, the system can refuse a path of more than 259 characters.
@@ -567,7 +677,29 @@ The test `c_runtime_program_passes` starts the program `shmo_c_runtime_test`. Th
 - It gets the value of the variable `PATH`, and it gets a variable that does not exist. On Linux, the values come from `environ` of the C runtime library.
 - It writes a line with `io_print`.
 
+The test gives the program the arguments `a b` and the letter U+00E9. The program gets them through `platform_process_arguments_make`. On Windows, the letter examines the conversion of the command line to UTF-8.
+
 A build for a different system has no C runtime library for that system. Thus a Linux build on a Windows computer does not have this test.
+
+### Tests of other programs
+
+The program `shmo_child_test` starts itself as a child. The first argument of a child selects its work.
+
+| Test | What it examines |
+| --- | --- |
+| `child_functions_pass` | The functions of other programs, with the test functions in `child_test.c` |
+| `child_streams_inherited` | A child writes a line to its standard output stream. The test finds the line in the output of the parent. |
+
+The test `child_functions_pass` does these tests:
+
+| Subject | Test |
+| --- | --- |
+| The path of a program | The path of the test program, a path that does not exist, and each failure of a destination |
+| The search in `PATH` | `cmd` on Windows and `sh` on Linux. A name that no directory has. |
+| Arguments | A child gets ten arguments with spaces, quotation marks, backslashes, an empty argument, a tab, and characters that are not ASCII. |
+| Exit status | A child gives the exit status 42. |
+| Failures | Each failure of a destination. An argument with a zero byte. A path that does not exist, and a directory. A wait with no child. |
+| Arguments with the C runtime library | Each failure of `platform_process_arguments_make`. On Linux, a list of texts. On Windows, the arguments of `main`. |
 
 ## How to add a processor for Linux
 

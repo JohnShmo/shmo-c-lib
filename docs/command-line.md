@@ -21,6 +21,8 @@ The functions call no function of an operating system. Thus the build compiles t
 | `command_line_split` | Divides a command line into its arguments, and writes them into a destination |
 | `command_line_split_size` | Gives the size of the destination that `command_line_split` needs |
 | `command_line_split_count` | Gives the number of arguments in a command line |
+| `command_line_join` | Makes a command line from the name of a program and its arguments |
+| `command_line_join_size` | Gives the size of the destination that `command_line_join` needs |
 
 Each function gets the command line as a pointer to 16-bit units and a number of units. The number does not include a terminator. A zero unit in the text is a usual character.
 
@@ -104,6 +106,39 @@ The rules apply to the text in UTF-16. Each argument changes into UTF-8 after th
 
 Two surrogates make one character if they are adjacent in the argument. They are not always adjacent in the command line. For example, a quotation mark can be between them.
 
+## Join
+
+`command_line_join` does the work of `command_line_split` in the opposite direction. It gets the name of a program and its arguments in UTF-8. It writes a command line in UTF-16, and one zero unit after it. `command_line_split` gives the name and the same arguments from that command line. The platform layer uses the join to start a child on Windows. Refer to [Platform layer](platform-layer.md#other-programs).
+
+These rules apply:
+
+- One space divides two arguments.
+- The name gets quotation marks only if it is empty or contains white space. The name cannot contain a quotation mark.
+- An argument gets quotation marks only if it is empty, or if it contains white space or a quotation mark.
+- In a quoted argument, a quotation mark gets a backslash before it. The backslashes before a quotation mark double.
+- In a quoted argument, the backslashes at the end double, because the closing quotation mark follows them.
+- A backslash that is not before a quotation mark does not change.
+
+| Arguments after the name `tool` | Command line |
+| --- | --- |
+| `abc`, `d` | `tool abc d` |
+| `a b`, an empty argument | `tool "a b" ""` |
+| `a"b` | `tool "a\"b"` |
+| `a\\b` | `tool a\\b` |
+| `a\ b\` | `tool "a\ b\\"` |
+
+The destination must start at an address that a `u16` permits. The size includes the zero unit.
+
+| Code | Cause |
+| --- | --- |
+| `ERROR_CODE_ARGUMENT_INVALID` | The data of the destination is `NULL`. The list has `NULL` data and strings. A text has `NULL` data and bytes, is not correct UTF-8, or contains a zero byte. The name contains a quotation mark. |
+| `ERROR_CODE_SIZE_OVERFLOW` | The arguments are too large. The size of the result can be too large for a `usize`. |
+| `ERROR_CODE_SPAN_TOO_SMALL` | The destination has fewer bytes than the result. |
+| `ERROR_CODE_SPAN_MISALIGNED` | The destination does not start at an address that a `u16` permits. |
+| `ERROR_CODE_SPAN_OVERLAP` | The destination overlaps the name, the list, or an argument. |
+
+Correct UTF-8 has no overlong form, no surrogate, and no value above U+10FFFF.
+
 ## Limits
 
 - The functions give no error for a command line that has incorrect quotation marks. Each text has a result.
@@ -128,6 +163,10 @@ Each test examines the three functions together. It gives `command_line_split` a
 The first fuzzer test makes command lines from random units. Quotation marks, backslashes, and white space occur frequently. The test compares each result with the result of a reference function in the test file. The reference function reads the text in a different way, and it writes UTF-16.
 
 The second fuzzer test makes random arguments. It writes them into a command line with the quotation rules that programs usually apply. Then it makes sure that the functions give the same arguments again.
+
+The third fuzzer test makes a random name and random arguments in UTF-8. It joins them with `command_line_join`. Then it makes sure that `command_line_split` gives the same name and arguments.
+
+The tests of the join also examine known command lines, characters of 2 and 4 bytes, and each failure. Incorrect UTF-8 includes an overlong form, a surrogate, a value above U+10FFFF, and a byte sequence that has no end.
 
 The exit status of the program is zero if all tests pass. If a test fails, the exit status is the position of that test in the table `TESTS`.
 

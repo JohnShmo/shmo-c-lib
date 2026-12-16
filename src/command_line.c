@@ -236,3 +236,272 @@ StringList command_line_split(Span destination, const u16* text, usize size) {
     command_line_examine(&output, text, size);
     return string_list_make(output.strings, output.count);
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * Join
+ * ------------------------------------------------------------------------------------------ */
+
+/* The units of a command line that the join writes. If `units` is NULL, it only counts. */
+typedef struct CommandLineJoin {
+    u16* units;
+    usize count;
+} CommandLineJoin;
+
+static void command_line_join_unit(CommandLineJoin* join, u32 unit) {
+    if (join->units != NULL) {
+        join->units[join->count] = (u16)unit;
+    }
+    join->count += 1;
+}
+
+static void command_line_join_repeat(CommandLineJoin* join, u32 unit, usize count) {
+    for (usize index = 0; index < count; index += 1) {
+        command_line_join_unit(join, unit);
+    }
+}
+
+static bool32 command_line_byte_is_continuation(u8 byte) { return (byte & 0xC0u) == 0x80u; }
+
+/* Reads the code point of UTF-8 at the position, and moves the position after it. Gives FALSE
+ * for bytes that are not correct UTF-8: an overlong form, a surrogate, or a value above U+10FFFF. */
+static bool32 command_line_code_point_read(String text, usize* position, u32* codePoint) {
+    const u8* bytes = (const u8*)text.data + *position;
+    usize left = text.size - *position;
+    u8 first = bytes[0];
+    u8 low = 0x80u;
+    u8 high = 0xBFu;
+    usize count;
+    u32 value;
+
+    if (first < 0x80u) {
+        *codePoint = first;
+        *position += 1;
+        return TRUE;
+    }
+    if ((first >= 0xC2u) && (first <= 0xDFu)) {
+        count = 2;
+        value = first & 0x1Fu;
+    } else if ((first >= 0xE0u) && (first <= 0xEFu)) {
+        count = 3;
+        value = first & 0x0Fu;
+        low = (first == 0xE0u) ? 0xA0u : 0x80u;
+        high = (first == 0xEDu) ? 0x9Fu : 0xBFu;
+    } else if ((first >= 0xF0u) && (first <= 0xF4u)) {
+        count = 4;
+        value = first & 0x07u;
+        low = (first == 0xF0u) ? 0x90u : 0x80u;
+        high = (first == 0xF4u) ? 0x8Fu : 0xBFu;
+    } else {
+        return FALSE;
+    }
+    if (left < count) {
+        return FALSE;
+    }
+    if ((bytes[1] < low) || (bytes[1] > high)) {
+        return FALSE;
+    }
+    for (usize index = 1; index < count; index += 1) {
+        if (!command_line_byte_is_continuation(bytes[index])) {
+            return FALSE;
+        }
+        value = (value << 6) | (bytes[index] & 0x3Fu);
+    }
+    *codePoint = value;
+    *position += count;
+    return TRUE;
+}
+
+/* Writes one code point in UTF-16. */
+static void command_line_join_code_point(CommandLineJoin* join, u32 codePoint) {
+    if (codePoint >= 0x10000u) {
+        command_line_join_unit(join, 0xD800u + ((codePoint - 0x10000u) >> 10));
+        command_line_join_unit(join, 0xDC00u + ((codePoint - 0x10000u) & 0x3FFu));
+    } else {
+        command_line_join_unit(join, codePoint);
+    }
+}
+
+/* Tells if an argument needs quotation marks. The name of the program cannot contain a
+ * quotation mark, thus the same test applies to it. */
+static bool32 command_line_argument_needs_quotes(String argument) {
+    if (argument.size == 0) {
+        return TRUE;
+    }
+    for (usize index = 0; index < argument.size; index += 1) {
+        char byte = argument.data[index];
+
+        if ((byte == ' ') || (byte == '\t') || (byte == '"')) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* Writes the name of the program. A backslash is a usual character in the name, and the name
+ * cannot hold a quotation mark. Gives FALSE if the name is not permitted. */
+static bool32 command_line_join_name(CommandLineJoin* join, String name) {
+    bool32 quoted = command_line_argument_needs_quotes(name);
+    usize position = 0;
+
+    if (quoted) {
+        command_line_join_unit(join, '"');
+    }
+    while (position < name.size) {
+        u32 codePoint;
+
+        if (!command_line_code_point_read(name, &position, &codePoint) || (codePoint == 0) || (codePoint == '"')) {
+            return FALSE;
+        }
+        command_line_join_code_point(join, codePoint);
+    }
+    if (quoted) {
+        command_line_join_unit(join, '"');
+    }
+    return TRUE;
+}
+
+/* Writes one argument after the name. In a quoted argument, each backslash before a quotation
+ * mark or before the closing quotation mark doubles, and a quotation mark gets a backslash.
+ * Gives FALSE if the argument is not permitted. */
+static bool32 command_line_join_argument(CommandLineJoin* join, String argument) {
+    bool32 quoted = command_line_argument_needs_quotes(argument);
+    usize position = 0;
+    usize backslashes = 0;
+
+    if (quoted) {
+        command_line_join_unit(join, '"');
+    }
+    while (position < argument.size) {
+        u32 codePoint;
+
+        if (!command_line_code_point_read(argument, &position, &codePoint) || (codePoint == 0)) {
+            return FALSE;
+        }
+        if (codePoint == '\\') {
+            backslashes += 1;
+            continue;
+        }
+        if (quoted && (codePoint == '"')) {
+            command_line_join_repeat(join, '\\', (backslashes * 2) + 1);
+        } else {
+            command_line_join_repeat(join, '\\', backslashes);
+        }
+        backslashes = 0;
+        command_line_join_code_point(join, codePoint);
+    }
+    command_line_join_repeat(join, '\\', quoted ? (backslashes * 2) : backslashes);
+    if (quoted) {
+        command_line_join_unit(join, '"');
+    }
+    return TRUE;
+}
+
+/* Adds the bound of one argument to the bound. Gives FALSE with the error code if the argument
+ * is not permitted or if the bound is too large. */
+static bool32 command_line_join_bound_add(usize* bound, String argument) {
+    if ((argument.data == NULL) && (argument.size > 0)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    if ((argument.size > ((USIZE_MAX / 4) - 3)) || (*bound > ((USIZE_MAX / 4) - 3 - (argument.size * 2)))) {
+        error_code_set(ERROR_CODE_SIZE_OVERFLOW);
+        return FALSE;
+    }
+    *bound += (argument.size * 2) + 3;
+    return TRUE;
+}
+
+/* Examines the arguments, and makes sure that the number of units fits in a `usize`. One byte of
+ * UTF-8 gives no more than one unit. A backslash can double, and each argument gets a space and
+ * two quotation marks. Gives FALSE with the error code if the arguments are not permitted. */
+static bool32 command_line_join_examine(String name, StringList arguments) {
+    usize bound = 1;
+
+    if ((arguments.data == NULL) && (arguments.size > 0)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    if (!command_line_join_bound_add(&bound, name)) {
+        return FALSE;
+    }
+    for (usize index = 0; index < arguments.size; index += 1) {
+        if (!command_line_join_bound_add(&bound, arguments.data[index])) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* Writes or counts the command line. Gives FALSE with the error code if an argument is not
+ * permitted. */
+static bool32 command_line_join_write(CommandLineJoin* join, String name, StringList arguments) {
+    if (!command_line_join_name(join, name)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    for (usize index = 0; index < arguments.size; index += 1) {
+        command_line_join_unit(join, ' ');
+        if (!command_line_join_argument(join, arguments.data[index])) {
+            error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+            return FALSE;
+        }
+    }
+    command_line_join_unit(join, 0);
+    return TRUE;
+}
+
+usize command_line_join_size(String name, StringList arguments) {
+    CommandLineJoin join;
+
+    if (!command_line_join_examine(name, arguments)) {
+        return COMMAND_LINE_SIZE_INVALID;
+    }
+    join.units = NULL;
+    join.count = 0;
+    if (!command_line_join_write(&join, name, arguments)) {
+        return COMMAND_LINE_SIZE_INVALID;
+    }
+    return join.count * sizeof(u16);
+}
+
+static bool32 command_line_join_overlaps(Span destination, usize size, String text) {
+    return (text.size > 0) && memory_overlap(text.data, text.size, destination.data, size);
+}
+
+const u16* command_line_join(Span destination, String name, StringList arguments) {
+    CommandLineJoin join;
+    usize size;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return NULL;
+    }
+    size = command_line_join_size(name, arguments);
+    if (size == COMMAND_LINE_SIZE_INVALID) {
+        return NULL;
+    }
+    if (destination.size < size) {
+        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
+        return NULL;
+    }
+    if (((uptr)destination.data % COMPILER_ALIGN_OF(u16)) != 0) {
+        error_code_set(ERROR_CODE_SPAN_MISALIGNED);
+        return NULL;
+    }
+    if (command_line_join_overlaps(destination, size, name) ||
+        ((arguments.size > 0) &&
+         memory_overlap(arguments.data, arguments.size * sizeof(String), destination.data, size))) {
+        error_code_set(ERROR_CODE_SPAN_OVERLAP);
+        return NULL;
+    }
+    for (usize index = 0; index < arguments.size; index += 1) {
+        if (command_line_join_overlaps(destination, size, arguments.data[index])) {
+            error_code_set(ERROR_CODE_SPAN_OVERLAP);
+            return NULL;
+        }
+    }
+    join.units = (u16*)destination.data;
+    join.count = 0;
+    command_line_join_write(&join, name, arguments);
+    return join.units;
+}
