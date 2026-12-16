@@ -48,7 +48,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     elseif(CMAKE_C_COMPILER_ID MATCHES "Clang" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
         list(APPEND SHMO_IMAGE_THREAD_SOURCES src/image_windows_x86.S)
     endif()
-    set(SHMO_PLATFORM_SOURCES src/platform_windows.c ${SHMO_IMAGE_THREAD_SOURCES})
+    set(SHMO_PLATFORM_STATIC_SOURCES src/platform_windows.c)
+    set(SHMO_PLATFORM_SOURCES ${SHMO_PLATFORM_STATIC_SOURCES} ${SHMO_IMAGE_THREAD_SOURCES})
     set(SHMO_START_SOURCES src/start_windows.c src/image_windows_float.c ${SHMO_IMAGE_THREAD_SOURCES})
 else()
     # Each assembly file is for one processor family. For all other processors, it is empty.
@@ -59,6 +60,7 @@ else()
         src/platform_linux_riscv.S
         src/platform_linux_x64.S
         src/platform_linux_x86.S)
+    set(SHMO_PLATFORM_STATIC_SOURCES ${SHMO_PLATFORM_SOURCES})
     set(SHMO_START_SOURCES
         src/start_linux_arm32.S
         src/start_linux_arm64.S
@@ -73,7 +75,6 @@ endif()
 # remainder of a floating-point division, which C has no operator for.
 set(SHMO_RUNTIME_SOURCES src/runtime.c src/runtime_float.c)
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-    list(APPEND SHMO_RUNTIME_SOURCES src/image_windows_float.c)
     if(CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "X86")
         list(APPEND SHMO_RUNTIME_SOURCES src/runtime_msvc_x86.asm)
     elseif(CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
@@ -89,6 +90,18 @@ else()
     # The file is empty for all processors that are not 32-bit ARM.
     list(APPEND SHMO_RUNTIME_SOURCES src/runtime_arm32.S)
 endif()
+set(SHMO_RUNTIME_STATIC_SOURCES ${SHMO_RUNTIME_SOURCES})
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    list(APPEND SHMO_RUNTIME_SOURCES src/image_windows_float.c)
+endif()
+set(SHMO_SOURCES
+    src/arena.c
+    src/base.c
+    src/command_line.c
+    src/error_code.c
+    src/file_io.c
+    src/json.c
+    src/string_utilities.c)
 
 # Adds a shared library of shmo. The library exports only the functions of its interface.
 function(shmo_add_library name symbol)
@@ -108,15 +121,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
 endif()
 
 # The library: the base layer, the arena, the strings, JSON, the files, and the platform layer.
-shmo_add_library(shmo SHMO_BUILD
-    src/arena.c
-    src/base.c
-    src/command_line.c
-    src/error_code.c
-    src/file_io.c
-    src/json.c
-    src/string_utilities.c
-    ${SHMO_PLATFORM_SOURCES})
+shmo_add_library(shmo SHMO_BUILD ${SHMO_SOURCES} ${SHMO_PLATFORM_SOURCES})
 target_link_libraries(shmo PRIVATE shmo_runtime)
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_link_libraries(shmo PRIVATE kernel32)
@@ -132,6 +137,29 @@ add_library(shmo_start STATIC ${SHMO_START_SOURCES})
 shmo_target_rules(shmo_start)
 target_link_libraries(shmo_start PUBLIC shmo)
 target_compile_options(shmo_start PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+
+# The static libraries. A program that links them is one file that needs no library of shmo when it
+# runs. They define SHMO_STATIC for themselves and for each program that links them: no function
+# has a mark for import or export. The start library gives the objects that each Windows image
+# needs, thus the other two static libraries do not have them. The code of an executable has fixed
+# addresses, thus a program on Linux that links them must not be position-independent.
+function(shmo_add_static_library name)
+    add_library(${name} STATIC ${ARGN})
+    shmo_target_rules(${name})
+    target_compile_definitions(${name} PUBLIC SHMO_STATIC)
+    target_include_directories(${name} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+endfunction()
+
+shmo_add_static_library(shmo_runtime_static ${SHMO_RUNTIME_STATIC_SOURCES})
+target_compile_definitions(shmo_runtime_static PRIVATE SHMO_RUNTIME_BUILD)
+shmo_add_static_library(shmo_static ${SHMO_SOURCES} ${SHMO_PLATFORM_STATIC_SOURCES})
+target_compile_definitions(shmo_static PRIVATE SHMO_BUILD)
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    target_link_libraries(shmo_static PUBLIC kernel32)
+endif()
+shmo_add_static_library(shmo_start_static ${SHMO_START_SOURCES})
+target_link_libraries(shmo_start_static PUBLIC shmo_static)
 
 if(SHMO_TESTS)
     add_subdirectory(tests)

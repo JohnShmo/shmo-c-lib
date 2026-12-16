@@ -35,6 +35,19 @@ linux_system_call:
         ret
         .size   linux_system_call, . - linux_system_call
 
+/*
+ * Loads a segment selector into gs. The thread pointer of 32-bit x86 is the base of the segment
+ * in gs. The selector is the first argument, on the stack.
+ */
+        .globl  linux_thread_selector_set
+        .hidden linux_thread_selector_set
+        .type   linux_thread_selector_set, %function
+linux_thread_selector_set:
+        movl    4(%esp), %eax
+        movw    %ax, %gs
+        ret
+        .size   linux_thread_selector_set, . - linux_thread_selector_set
+
 #endif
 
 /* The linker makes the stack executable if an object file does not have this section. */

@@ -541,6 +541,24 @@ The C runtime library changes `environ` when the program sets a variable. `platf
 
 The dynamic loader makes the thread-local block of the first thread before the entry point of the executable runs. The block holds the objects of the executable and of each library that the loader loads at the start.
 
+A program that links the static libraries without the C runtime library has no interpreter. The kernel starts it, and no dynamic loader runs. Thus `platform_process_run` makes the block first, before it reads a thread-local object. Refer to [Build](build.md#static-libraries).
+
+1. It finds the auxiliary vector after the environment on the first stack. The vector gives the address, the size, and the number of the program headers.
+2. If a program header is the interpreter, the dynamic loader made the block, and the function does nothing.
+3. Else it finds the segment of the thread-local objects. A program with no such segment needs no block.
+4. It gets the memory of the block with the memory map call. The memory has zero bytes. It copies the initial values from the segment.
+5. It sets the thread pointer of the processor.
+
+| Processor | Place of the block | Thread pointer |
+| --- | --- | --- |
+| x64 | Below the thread pointer. The thread pointer points to a word that holds its own address. | `arch_prctl` (158) with `ARCH_SET_FS` |
+| 32-bit x86 | The same as x64 | `set_thread_area` (243), and then the selector in `gs` |
+| ARM64 | After a control block of 16 bytes above the thread pointer | The register `tpidr_el0` |
+| 32-bit ARM | After a control block of 8 bytes above the thread pointer | The private call `set_tls` (0x0F0005) |
+| RISC-V | At the thread pointer | The register `tp` |
+
+The size of each part is a multiple of the alignment of the segment. The function reads no thread-local object, thus it does not set the error code. If it cannot make the block, the process stops with the exit status 127.
+
 The library uses the initial-exec model of thread-local storage. The build gives the option `-ftls-model=initial-exec` to the C compiler. The code reads a thread-local object at an offset from the thread pointer. The dynamic loader writes that offset into the library when it loads the library. Thus the code makes no call to the dynamic loader.
 
 For some 32-bit ARM processors, the C compiler calls the function `__aeabi_read_tp` to read the thread pointer. The C runtime library usually supplies that function. `platform_linux_arm32.S` defines it as a hidden symbol. The function continues in a function that the kernel supplies at a constant address.
@@ -595,7 +613,8 @@ The function starts the child in these steps:
 - It cannot make a directory or change the name of a file.
 - A child gets the standard streams of the process. The platform layer has no pipe to a child.
 - `platform_child_wait` cannot stop after a time. It waits until the child stops.
-- On Linux, the dynamic loader makes the thread-local block of the first thread only. A function that starts a thread without the C runtime library must make the block for that thread.
+- On Linux, the dynamic loader or `platform_process_run` makes the thread-local block of the first thread only. A function that starts a thread without the C runtime library must make the block for that thread.
+- On a Windows computer, only x64 runs the code that makes the thread-local block of a static program. The other processors compile it.
 - On Linux, the initial-exec model is for a library that the dynamic loader loads when the process starts. A program that loads the library later, for example with `dlopen`, can fail.
 - On Windows, the system can refuse a path of more than 259 characters.
 - On a Windows computer, the presets build and test the Linux code for x64 only. The builds for the other processors compile, but no test examines their system call numbers at run time. Refer to [Build](build.md).

@@ -18,23 +18,28 @@
  * ------------------------------------------------------------------------------------------ */
 
 #if PLATFORM_OS_MACOS
-COMPILER_EXPORT void bzero(void* destination, COMPILER_SIZE_TYPE size);
-COMPILER_EXPORT void COMPILER_HELPER_GNU(bzero)(void* destination, COMPILER_SIZE_TYPE size);
+COMPILER_HELPER_EXPORT void bzero(void* destination, COMPILER_SIZE_TYPE size);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_GNU(bzero)(void* destination, COMPILER_SIZE_TYPE size);
 #endif
 
 #if COMPILER_HELPERS_ARM
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memcpy)(void* destination, const void* source, COMPILER_SIZE_TYPE size);
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memcpy4)(void* destination, const void* source, COMPILER_SIZE_TYPE size);
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memcpy8)(void* destination, const void* source, COMPILER_SIZE_TYPE size);
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memmove)(void* destination, const void* source, COMPILER_SIZE_TYPE size);
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memmove4)(void* destination, const void* source, COMPILER_SIZE_TYPE size);
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memmove8)(void* destination, const void* source, COMPILER_SIZE_TYPE size);
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memset)(void* destination, COMPILER_SIZE_TYPE size, int value);
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memset4)(void* destination, COMPILER_SIZE_TYPE size, int value);
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memset8)(void* destination, COMPILER_SIZE_TYPE size, int value);
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memclr)(void* destination, COMPILER_SIZE_TYPE size);
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memclr4)(void* destination, COMPILER_SIZE_TYPE size);
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memclr8)(void* destination, COMPILER_SIZE_TYPE size);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memcpy)(void* destination, const void* source, COMPILER_SIZE_TYPE size);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memcpy4)(void* destination, const void* source,
+                                                         COMPILER_SIZE_TYPE size);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memcpy8)(void* destination, const void* source,
+                                                         COMPILER_SIZE_TYPE size);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memmove)(void* destination, const void* source,
+                                                         COMPILER_SIZE_TYPE size);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memmove4)(void* destination, const void* source,
+                                                          COMPILER_SIZE_TYPE size);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memmove8)(void* destination, const void* source,
+                                                          COMPILER_SIZE_TYPE size);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memset)(void* destination, COMPILER_SIZE_TYPE size, int value);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memset4)(void* destination, COMPILER_SIZE_TYPE size, int value);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memset8)(void* destination, COMPILER_SIZE_TYPE size, int value);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memclr)(void* destination, COMPILER_SIZE_TYPE size);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memclr4)(void* destination, COMPILER_SIZE_TYPE size);
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memclr8)(void* destination, COMPILER_SIZE_TYPE size);
 #endif
 
 COMPILER_RUNTIME_BEGIN
@@ -88,9 +93,9 @@ int memcmp(const void* left, const void* right, COMPILER_SIZE_TYPE size) {
 
 #if PLATFORM_OS_MACOS
 
-COMPILER_EXPORT void bzero(void* destination, COMPILER_SIZE_TYPE size) { memset(destination, 0, size); }
+COMPILER_HELPER_EXPORT void bzero(void* destination, COMPILER_SIZE_TYPE size) { memset(destination, 0, size); }
 
-COMPILER_EXPORT void COMPILER_HELPER_GNU(bzero)(void* destination, COMPILER_SIZE_TYPE size) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_GNU(bzero)(void* destination, COMPILER_SIZE_TYPE size) {
     memset(destination, 0, size);
 }
 
@@ -98,51 +103,57 @@ COMPILER_EXPORT void COMPILER_HELPER_GNU(bzero)(void* destination, COMPILER_SIZE
 
 #if COMPILER_HELPERS_ARM
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memcpy)(void* destination, const void* source, COMPILER_SIZE_TYPE size) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memcpy)(void* destination, const void* source,
+                                                        COMPILER_SIZE_TYPE size) {
     memcpy(destination, source, size);
 }
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memcpy4)(void* destination, const void* source, COMPILER_SIZE_TYPE size) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memcpy4)(void* destination, const void* source,
+                                                         COMPILER_SIZE_TYPE size) {
     memcpy(destination, source, size);
 }
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memcpy8)(void* destination, const void* source, COMPILER_SIZE_TYPE size) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memcpy8)(void* destination, const void* source,
+                                                         COMPILER_SIZE_TYPE size) {
     memcpy(destination, source, size);
 }
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memmove)(void* destination, const void* source, COMPILER_SIZE_TYPE size) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memmove)(void* destination, const void* source,
+                                                         COMPILER_SIZE_TYPE size) {
     memmove(destination, source, size);
 }
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memmove4)(void* destination, const void* source, COMPILER_SIZE_TYPE size) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memmove4)(void* destination, const void* source,
+                                                          COMPILER_SIZE_TYPE size) {
     memmove(destination, source, size);
 }
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memmove8)(void* destination, const void* source, COMPILER_SIZE_TYPE size) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memmove8)(void* destination, const void* source,
+                                                          COMPILER_SIZE_TYPE size) {
     memmove(destination, source, size);
 }
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memset)(void* destination, COMPILER_SIZE_TYPE size, int value) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memset)(void* destination, COMPILER_SIZE_TYPE size, int value) {
     memset(destination, value, size);
 }
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memset4)(void* destination, COMPILER_SIZE_TYPE size, int value) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memset4)(void* destination, COMPILER_SIZE_TYPE size, int value) {
     memset(destination, value, size);
 }
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memset8)(void* destination, COMPILER_SIZE_TYPE size, int value) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memset8)(void* destination, COMPILER_SIZE_TYPE size, int value) {
     memset(destination, value, size);
 }
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memclr)(void* destination, COMPILER_SIZE_TYPE size) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memclr)(void* destination, COMPILER_SIZE_TYPE size) {
     memset(destination, 0, size);
 }
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memclr4)(void* destination, COMPILER_SIZE_TYPE size) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memclr4)(void* destination, COMPILER_SIZE_TYPE size) {
     memset(destination, 0, size);
 }
 
-COMPILER_EXPORT void COMPILER_HELPER_ARM(memclr8)(void* destination, COMPILER_SIZE_TYPE size) {
+COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memclr8)(void* destination, COMPILER_SIZE_TYPE size) {
     memset(destination, 0, size);
 }
 
@@ -452,86 +463,86 @@ i64 runtime_f64_to_i64(f64 value) {
 
 #if COMPILER_HELPERS_GNU
 
-COMPILER_EXPORT u64 COMPILER_HELPER_GNU(udivdi3)(u64 dividend, u64 divisor);
-COMPILER_EXPORT u64 COMPILER_HELPER_GNU(umoddi3)(u64 dividend, u64 divisor);
-COMPILER_EXPORT u64 COMPILER_HELPER_GNU(udivmoddi4)(u64 dividend, u64 divisor, u64* remainder);
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(divdi3)(i64 dividend, i64 divisor);
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(moddi3)(i64 dividend, i64 divisor);
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(divmoddi4)(i64 dividend, i64 divisor, i64* remainder);
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(muldi3)(i64 left, i64 right);
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(ashldi3)(i64 value, int count);
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(lshrdi3)(i64 value, int count);
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(ashrdi3)(i64 value, int count);
-COMPILER_EXPORT f64 COMPILER_HELPER_GNU(floatdidf)(i64 value);
-COMPILER_EXPORT f32 COMPILER_HELPER_GNU(floatdisf)(i64 value);
-COMPILER_EXPORT f64 COMPILER_HELPER_GNU(floatundidf)(u64 value);
-COMPILER_EXPORT f32 COMPILER_HELPER_GNU(floatundisf)(u64 value);
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(fixdfdi)(f64 value);
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(fixsfdi)(f32 value);
-COMPILER_EXPORT u64 COMPILER_HELPER_GNU(fixunsdfdi)(f64 value);
-COMPILER_EXPORT u64 COMPILER_HELPER_GNU(fixunssfdi)(f32 value);
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_GNU(udivdi3)(u64 dividend, u64 divisor);
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_GNU(umoddi3)(u64 dividend, u64 divisor);
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_GNU(udivmoddi4)(u64 dividend, u64 divisor, u64* remainder);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(divdi3)(i64 dividend, i64 divisor);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(moddi3)(i64 dividend, i64 divisor);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(divmoddi4)(i64 dividend, i64 divisor, i64* remainder);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(muldi3)(i64 left, i64 right);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(ashldi3)(i64 value, int count);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(lshrdi3)(i64 value, int count);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(ashrdi3)(i64 value, int count);
+COMPILER_HELPER_EXPORT f64 COMPILER_HELPER_GNU(floatdidf)(i64 value);
+COMPILER_HELPER_EXPORT f32 COMPILER_HELPER_GNU(floatdisf)(i64 value);
+COMPILER_HELPER_EXPORT f64 COMPILER_HELPER_GNU(floatundidf)(u64 value);
+COMPILER_HELPER_EXPORT f32 COMPILER_HELPER_GNU(floatundisf)(u64 value);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(fixdfdi)(f64 value);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(fixsfdi)(f32 value);
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_GNU(fixunsdfdi)(f64 value);
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_GNU(fixunssfdi)(f32 value);
 
-COMPILER_EXPORT u64 COMPILER_HELPER_GNU(udivdi3)(u64 dividend, u64 divisor) {
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_GNU(udivdi3)(u64 dividend, u64 divisor) {
     return runtime_u64_divide(dividend, divisor, NULL);
 }
 
-COMPILER_EXPORT u64 COMPILER_HELPER_GNU(umoddi3)(u64 dividend, u64 divisor) {
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_GNU(umoddi3)(u64 dividend, u64 divisor) {
     u64 remainder;
 
     runtime_u64_divide(dividend, divisor, &remainder);
     return remainder;
 }
 
-COMPILER_EXPORT u64 COMPILER_HELPER_GNU(udivmoddi4)(u64 dividend, u64 divisor, u64* remainder) {
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_GNU(udivmoddi4)(u64 dividend, u64 divisor, u64* remainder) {
     return runtime_u64_divide(dividend, divisor, remainder);
 }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(divdi3)(i64 dividend, i64 divisor) {
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(divdi3)(i64 dividend, i64 divisor) {
     return runtime_i64_divide(dividend, divisor, NULL);
 }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(moddi3)(i64 dividend, i64 divisor) {
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(moddi3)(i64 dividend, i64 divisor) {
     i64 remainder;
 
     runtime_i64_divide(dividend, divisor, &remainder);
     return remainder;
 }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(divmoddi4)(i64 dividend, i64 divisor, i64* remainder) {
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(divmoddi4)(i64 dividend, i64 divisor, i64* remainder) {
     return runtime_i64_divide(dividend, divisor, remainder);
 }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(muldi3)(i64 left, i64 right) {
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(muldi3)(i64 left, i64 right) {
     return (i64)runtime_u64_multiply((u64)left, (u64)right);
 }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(ashldi3)(i64 value, int count) {
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(ashldi3)(i64 value, int count) {
     return (i64)runtime_u64_shift_left((u64)value, (u32)count);
 }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(lshrdi3)(i64 value, int count) {
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(lshrdi3)(i64 value, int count) {
     return (i64)runtime_u64_shift_right((u64)value, (u32)count);
 }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(ashrdi3)(i64 value, int count) {
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(ashrdi3)(i64 value, int count) {
     return runtime_i64_shift_right(value, (u32)count);
 }
 
-COMPILER_EXPORT f64 COMPILER_HELPER_GNU(floatdidf)(i64 value) { return runtime_i64_to_f64(value); }
+COMPILER_HELPER_EXPORT f64 COMPILER_HELPER_GNU(floatdidf)(i64 value) { return runtime_i64_to_f64(value); }
 
-COMPILER_EXPORT f32 COMPILER_HELPER_GNU(floatdisf)(i64 value) { return runtime_i64_to_f32(value); }
+COMPILER_HELPER_EXPORT f32 COMPILER_HELPER_GNU(floatdisf)(i64 value) { return runtime_i64_to_f32(value); }
 
-COMPILER_EXPORT f64 COMPILER_HELPER_GNU(floatundidf)(u64 value) { return runtime_u64_to_f64(value); }
+COMPILER_HELPER_EXPORT f64 COMPILER_HELPER_GNU(floatundidf)(u64 value) { return runtime_u64_to_f64(value); }
 
-COMPILER_EXPORT f32 COMPILER_HELPER_GNU(floatundisf)(u64 value) { return runtime_u64_to_f32(value); }
+COMPILER_HELPER_EXPORT f32 COMPILER_HELPER_GNU(floatundisf)(u64 value) { return runtime_u64_to_f32(value); }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(fixdfdi)(f64 value) { return runtime_f64_to_i64(value); }
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(fixdfdi)(f64 value) { return runtime_f64_to_i64(value); }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_GNU(fixsfdi)(f32 value) { return runtime_f64_to_i64((f64)value); }
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_GNU(fixsfdi)(f32 value) { return runtime_f64_to_i64((f64)value); }
 
-COMPILER_EXPORT u64 COMPILER_HELPER_GNU(fixunsdfdi)(f64 value) { return runtime_f64_to_u64(value); }
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_GNU(fixunsdfdi)(f64 value) { return runtime_f64_to_u64(value); }
 
-COMPILER_EXPORT u64 COMPILER_HELPER_GNU(fixunssfdi)(f32 value) { return runtime_f64_to_u64((f64)value); }
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_GNU(fixunssfdi)(f32 value) { return runtime_f64_to_u64((f64)value); }
 
 #endif
 
@@ -541,41 +552,41 @@ COMPILER_EXPORT u64 COMPILER_HELPER_GNU(fixunssfdi)(f32 value) { return runtime_
 
 #if COMPILER_HELPERS_ARM
 
-COMPILER_EXPORT u32 COMPILER_HELPER_ARM(uidiv)(u32 dividend, u32 divisor);
-COMPILER_EXPORT i32 COMPILER_HELPER_ARM(idiv)(i32 dividend, i32 divisor);
-COMPILER_EXPORT u64 COMPILER_HELPER_ARM(uidivmod)(u32 dividend, u32 divisor);
-COMPILER_EXPORT u64 COMPILER_HELPER_ARM(idivmod)(i32 dividend, i32 divisor);
-COMPILER_EXPORT i64 COMPILER_HELPER_ARM(lmul)(i64 left, i64 right);
-COMPILER_EXPORT i64 COMPILER_HELPER_ARM(llsl)(i64 value, int count);
-COMPILER_EXPORT i64 COMPILER_HELPER_ARM(llsr)(i64 value, int count);
-COMPILER_EXPORT i64 COMPILER_HELPER_ARM(lasr)(i64 value, int count);
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL f64 COMPILER_HELPER_ARM(l2d)(i64 value);
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL f32 COMPILER_HELPER_ARM(l2f)(i64 value);
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL f64 COMPILER_HELPER_ARM(ul2d)(u64 value);
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL f32 COMPILER_HELPER_ARM(ul2f)(u64 value);
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL i64 COMPILER_HELPER_ARM(d2lz)(f64 value);
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL i64 COMPILER_HELPER_ARM(f2lz)(f32 value);
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL u64 COMPILER_HELPER_ARM(d2ulz)(f64 value);
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL u64 COMPILER_HELPER_ARM(f2ulz)(f32 value);
+COMPILER_HELPER_EXPORT u32 COMPILER_HELPER_ARM(uidiv)(u32 dividend, u32 divisor);
+COMPILER_HELPER_EXPORT i32 COMPILER_HELPER_ARM(idiv)(i32 dividend, i32 divisor);
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_ARM(uidivmod)(u32 dividend, u32 divisor);
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_ARM(idivmod)(i32 dividend, i32 divisor);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_ARM(lmul)(i64 left, i64 right);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_ARM(llsl)(i64 value, int count);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_ARM(llsr)(i64 value, int count);
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_ARM(lasr)(i64 value, int count);
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL f64 COMPILER_HELPER_ARM(l2d)(i64 value);
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL f32 COMPILER_HELPER_ARM(l2f)(i64 value);
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL f64 COMPILER_HELPER_ARM(ul2d)(u64 value);
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL f32 COMPILER_HELPER_ARM(ul2f)(u64 value);
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL i64 COMPILER_HELPER_ARM(d2lz)(f64 value);
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL i64 COMPILER_HELPER_ARM(f2lz)(f32 value);
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL u64 COMPILER_HELPER_ARM(d2ulz)(f64 value);
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL u64 COMPILER_HELPER_ARM(f2ulz)(f32 value);
 
-COMPILER_EXPORT u32 COMPILER_HELPER_ARM(uidiv)(u32 dividend, u32 divisor) {
+COMPILER_HELPER_EXPORT u32 COMPILER_HELPER_ARM(uidiv)(u32 dividend, u32 divisor) {
     return runtime_u32_divide(dividend, divisor, NULL);
 }
 
-COMPILER_EXPORT i32 COMPILER_HELPER_ARM(idiv)(i32 dividend, i32 divisor) {
+COMPILER_HELPER_EXPORT i32 COMPILER_HELPER_ARM(idiv)(i32 dividend, i32 divisor) {
     return runtime_i32_divide(dividend, divisor, NULL);
 }
 
 /* The quotient goes into the first register of the result, and the remainder into the second.
  * The first word of a 64-bit result in memory is the first register on all ARM byte orders. */
-COMPILER_EXPORT u64 COMPILER_HELPER_ARM(uidivmod)(u32 dividend, u32 divisor) {
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_ARM(uidivmod)(u32 dividend, u32 divisor) {
     RuntimeWords result;
 
     result.words[RUNTIME_WORD_FIRST] = runtime_u32_divide(dividend, divisor, &result.words[RUNTIME_WORD_SECOND]);
     return result.value;
 }
 
-COMPILER_EXPORT u64 COMPILER_HELPER_ARM(idivmod)(i32 dividend, i32 divisor) {
+COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_ARM(idivmod)(i32 dividend, i32 divisor) {
     RuntimeWords result;
     i32 remainder;
 
@@ -584,39 +595,51 @@ COMPILER_EXPORT u64 COMPILER_HELPER_ARM(idivmod)(i32 dividend, i32 divisor) {
     return result.value;
 }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_ARM(lmul)(i64 left, i64 right) {
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_ARM(lmul)(i64 left, i64 right) {
     return (i64)runtime_u64_multiply((u64)left, (u64)right);
 }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_ARM(llsl)(i64 value, int count) {
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_ARM(llsl)(i64 value, int count) {
     return (i64)runtime_u64_shift_left((u64)value, (u32)count);
 }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_ARM(llsr)(i64 value, int count) {
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_ARM(llsr)(i64 value, int count) {
     return (i64)runtime_u64_shift_right((u64)value, (u32)count);
 }
 
-COMPILER_EXPORT i64 COMPILER_HELPER_ARM(lasr)(i64 value, int count) {
+COMPILER_HELPER_EXPORT i64 COMPILER_HELPER_ARM(lasr)(i64 value, int count) {
     return runtime_i64_shift_right(value, (u32)count);
 }
 
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL f64 COMPILER_HELPER_ARM(l2d)(i64 value) { return runtime_i64_to_f64(value); }
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL f64 COMPILER_HELPER_ARM(l2d)(i64 value) {
+    return runtime_i64_to_f64(value);
+}
 
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL f32 COMPILER_HELPER_ARM(l2f)(i64 value) { return runtime_i64_to_f32(value); }
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL f32 COMPILER_HELPER_ARM(l2f)(i64 value) {
+    return runtime_i64_to_f32(value);
+}
 
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL f64 COMPILER_HELPER_ARM(ul2d)(u64 value) { return runtime_u64_to_f64(value); }
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL f64 COMPILER_HELPER_ARM(ul2d)(u64 value) {
+    return runtime_u64_to_f64(value);
+}
 
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL f32 COMPILER_HELPER_ARM(ul2f)(u64 value) { return runtime_u64_to_f32(value); }
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL f32 COMPILER_HELPER_ARM(ul2f)(u64 value) {
+    return runtime_u64_to_f32(value);
+}
 
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL i64 COMPILER_HELPER_ARM(d2lz)(f64 value) { return runtime_f64_to_i64(value); }
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL i64 COMPILER_HELPER_ARM(d2lz)(f64 value) {
+    return runtime_f64_to_i64(value);
+}
 
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL i64 COMPILER_HELPER_ARM(f2lz)(f32 value) {
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL i64 COMPILER_HELPER_ARM(f2lz)(f32 value) {
     return runtime_f64_to_i64((f64)value);
 }
 
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL u64 COMPILER_HELPER_ARM(d2ulz)(f64 value) { return runtime_f64_to_u64(value); }
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL u64 COMPILER_HELPER_ARM(d2ulz)(f64 value) {
+    return runtime_f64_to_u64(value);
+}
 
-COMPILER_EXPORT COMPILER_HELPER_ARM_CALL u64 COMPILER_HELPER_ARM(f2ulz)(f32 value) {
+COMPILER_HELPER_EXPORT COMPILER_HELPER_ARM_CALL u64 COMPILER_HELPER_ARM(f2ulz)(f32 value) {
     return runtime_f64_to_u64((f64)value);
 }
 

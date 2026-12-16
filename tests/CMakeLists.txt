@@ -113,3 +113,21 @@ math(EXPR argument_excess "${argument_limit} + 1")
 
 shmo_add_argument_count_test(arguments_at_limit_pass shmo_argument_test ${argument_limit} 0)
 shmo_add_argument_count_test(arguments_over_limit_stop shmo_argument_test ${argument_excess} 2 EMPTY)
+
+# The same programs with the static libraries. Such a program needs no library of shmo when it runs.
+function(shmo_add_static_test name test)
+    add_executable(${name} ${ARGN})
+    shmo_target_link(${name} STATIC)
+    target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+    add_test(NAME ${test} COMMAND ${name})
+endfunction()
+
+shmo_add_static_test(shmo_base_static_test base_layer_static_passes base_test.c)
+shmo_add_static_test(shmo_string_static_test string_functions_static_pass string_test.c)
+shmo_add_static_test(shmo_child_static_test child_functions_static_pass child_test.c)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(shmo_c_runtime_static_test c_runtime_test.c)
+    shmo_target_link(shmo_c_runtime_static_test STATIC C_RUNTIME)
+    target_compile_options(shmo_c_runtime_static_test PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+    add_test(NAME c_runtime_static_program_passes COMMAND shmo_c_runtime_static_test "a b" "é")
+endif()
