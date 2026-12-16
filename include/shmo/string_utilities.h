@@ -121,7 +121,8 @@ SHMO_API bool32 string_starts_with(String text, String prefix);
 SHMO_API bool32 string_ends_with(String text, String suffix);
 
 /**
- * Finds the first occurrence of a pattern in a string.
+ * Finds the first occurrence of a pattern in a string. The work does not grow faster than the sum
+ * of the two sizes.
  *
  * @param text The string to examine.
  * @param pattern The bytes to look for. An empty pattern occurs at the position zero.
@@ -130,7 +131,8 @@ SHMO_API bool32 string_ends_with(String text, String suffix);
 SHMO_API usize string_find(String text, String pattern);
 
 /**
- * Finds the last occurrence of a pattern in a string.
+ * Finds the last occurrence of a pattern in a string. The work does not grow faster than the sum
+ * of the two sizes.
  *
  * @param text The string to examine.
  * @param pattern The bytes to look for. An empty pattern occurs at the position `text.size`.
@@ -146,6 +148,8 @@ SHMO_API usize string_find_last(String text, String pattern);
  * @param end The position after the last byte of the part.
  * @return The part. If `start` is larger than `end`, or `end` is larger than `text.size`,
  *         the function sets `ERROR_CODE_RANGE_INVALID` and gives a `String` that has `NULL` data.
+ *         The empty part of a string that has `NULL` data also has `NULL` data, and it is not a
+ *         failure. Thus `NULL` data shows a failure only for a string that has data.
  */
 SHMO_API String string_slice(String text, usize start, usize end);
 

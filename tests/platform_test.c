@@ -262,6 +262,8 @@ static bool32 test_files_open_failures(void) {
     CHECK(test_open_fails(STRING_LITERAL("missing.txt"), IO_FILE_MODE_READ, ERROR_CODE_FILE_NOT_FOUND));
     CHECK(test_open_fails(STRING_LITERAL("missing/new.txt"), IO_FILE_MODE_WRITE, ERROR_CODE_FILE_NOT_FOUND));
     CHECK(test_open_fails(STRING_LITERAL("fixture/alpha.txt/x"), IO_FILE_MODE_READ, ERROR_CODE_FILE_NOT_FOUND));
+    /* A separator after the name of a file: the path names nothing, as a path below a file does. */
+    CHECK(test_open_fails(STRING_LITERAL("fixture/alpha.txt/"), IO_FILE_MODE_READ, ERROR_CODE_FILE_NOT_FOUND));
     CHECK(test_open_fails(STRING_LITERAL("fixture"), IO_FILE_MODE_READ, ERROR_CODE_FILE_IS_DIRECTORY));
     CHECK(test_open_fails(STRING_LITERAL("fixture"), IO_FILE_MODE_WRITE, ERROR_CODE_FILE_IS_DIRECTORY));
     CHECK(test_open_fails(STRING_LITERAL(""), IO_FILE_MODE_READ, ERROR_CODE_PATH_INVALID));
@@ -279,6 +281,8 @@ static bool32 test_files_open_failures(void) {
 
     CHECK(test_failure_is(!io_remove(STRING_LITERAL("fixture")), ERROR_CODE_FILE_IS_DIRECTORY));
     CHECK(test_failure_is(!io_remove(STRING_LITERAL("")), ERROR_CODE_PATH_INVALID));
+    CHECK(test_failure_is(!io_remove(STRING_LITERAL("fixture/alpha.txt/")), ERROR_CODE_FILE_NOT_FOUND));
+    CHECK(platform_path_kind_get(STRING_LITERAL("fixture/alpha.txt")) == PLATFORM_PATH_KIND_FILE);
     return TRUE;
 }
 
@@ -304,6 +308,10 @@ static bool32 test_files_handle_failures(void) {
     CHECK(test_destination_is_guard());
     CHECK(io_write(writer, STRING_LITERAL("text")));
     CHECK(io_close(writer));
+    /* A file that is not open any more. */
+    CHECK(test_failure_is(!io_write(writer, STRING_LITERAL("x")), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(io_read(test_destination(16), writer).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_destination_is_guard());
 
     reader = io_open(path, IO_FILE_MODE_READ);
     CHECK(reader.handle != NULL);
@@ -494,6 +502,9 @@ static bool32 test_path_kinds(void) {
     CHECK(platform_path_kind_get(STRING_LITERAL("missing")) == PLATFORM_PATH_KIND_NONE);
     CHECK(platform_path_kind_get(STRING_LITERAL("missing/below")) == PLATFORM_PATH_KIND_NONE);
     CHECK(platform_path_kind_get(STRING_LITERAL("fixture/alpha.txt/below")) == PLATFORM_PATH_KIND_NONE);
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(platform_path_kind_get(STRING_LITERAL("fixture/alpha.txt/")) == PLATFORM_PATH_KIND_NONE);
+    CHECK(error_code_get() == ERROR_CODE_NONE);
     CHECK(test_failure_is(platform_path_kind_get(STRING_LITERAL("")) == PLATFORM_PATH_KIND_UNKNOWN,
                           ERROR_CODE_PATH_INVALID));
     return TRUE;
@@ -573,6 +584,8 @@ static bool32 test_directory_failures(void) {
                           ERROR_CODE_PATH_NOT_DIRECTORY));
     CHECK(test_failure_is(platform_directory_open(block, STRING_LITERAL("fixture/alpha.txt/below")).handle == NULL,
                           ERROR_CODE_FILE_NOT_FOUND));
+    CHECK(test_failure_is(platform_directory_open(block, STRING_LITERAL("fixture/alpha.txt/")).handle == NULL,
+                          ERROR_CODE_FILE_NOT_FOUND));
     CHECK(test_failure_is(platform_directory_open(block, STRING_LITERAL("")).handle == NULL, ERROR_CODE_PATH_INVALID));
     CHECK(test_failure_is(platform_directory_open_size(STRING_LITERAL("")) == PLATFORM_SIZE_INVALID,
                           ERROR_CODE_PATH_INVALID));
@@ -598,6 +611,59 @@ static bool32 test_directory_failures(void) {
     CHECK(test_failure_is(!platform_directory_close(none), ERROR_CODE_ARGUMENT_INVALID));
     return TRUE;
 }
+
+#if PLATFORM_OS_WINDOWS
+/* Tells if a directory has an entry with a name. */
+static bool32 test_directory_has(String path, String wanted) {
+    PlatformDirectory directory = platform_directory_open(SPAN_FROM_ARRAY(testDirectoryBlock.bytes), path);
+    bool32 found = FALSE;
+
+    if (directory.handle == NULL) {
+        return FALSE;
+    }
+    for (;;) {
+        String name = platform_directory_read(test_destination(PLATFORM_NAME_SIZE_MAX), directory);
+
+        if ((name.data == NULL) || (name.size == 0)) {
+            break;
+        }
+        found = found || string_match(name, wanted);
+    }
+    return platform_directory_close(directory) && found;
+}
+
+/*
+ * Windows has two more forms of the path of a directory. A drive with no separator after it is the work directory
+ * of that drive. A path with the prefix `\\?\` goes to the system with no change, thus it has only `\` as its
+ * separator. The work directory of the tests is on the drive of the program.
+ */
+static bool32 test_directory_forms(void) {
+    static char program[PLATFORM_PATH_SIZE_MAX];
+    static char text[PLATFORM_PATH_SIZE_MAX + 8];
+    usize size = platform_process_path_get_size();
+    String path;
+    usize last;
+
+    CHECK((size != PLATFORM_SIZE_INVALID) && (size <= sizeof(program)));
+    path = platform_process_path_get(SPAN_FROM_ARRAY(program));
+    CHECK(path.data != NULL);
+    if ((path.size < 3) || (path.data[1] != ':')) {
+        return TRUE;
+    }
+    text[0] = path.data[0];
+    text[1] = ':';
+    CHECK(test_directory_has(string_make(text, 2), STRING_LITERAL("fixture")));
+
+    last = string_find_last(path, STRING_LITERAL("/"));
+    CHECK(last != STRING_INDEX_NONE);
+    memory_copy(text, "\\\\?\\", 4);
+    for (usize index = 0; index < last; index += 1) {
+        text[4 + index] = (path.data[index] == '/') ? '\\' : path.data[index];
+    }
+    CHECK(test_directory_has(string_make(text, 4 + last), string_make(path.data + last + 1, path.size - last - 1)));
+    return TRUE;
+}
+#endif
 
 /* ---------------------------------------------------------------------------------------------
  * The process
@@ -676,6 +742,9 @@ static TestFunction* const TESTS[] = {
     test_directory_names,
     test_directory_small,
     test_directory_failures,
+#if PLATFORM_OS_WINDOWS
+    test_directory_forms,
+#endif
     test_process_path,
     test_environment,
 };

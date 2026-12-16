@@ -164,6 +164,34 @@ static bool32 test_child_failures_check(void) {
     return TRUE;
 }
 
+#if PLATFORM_OS_WINDOWS
+/*
+ * Windows starts a batch file with its command interpreter, which reads the arguments with different rules. Thus a
+ * batch file is not a program for the layer. Windows ignores spaces and periods at the end of a file name.
+ */
+static bool32 test_child_batch_check(void) {
+    static const char* const BATCH[] = {"tool.bat", "TOOL.CMD", "dir/tool.Bat", "tool.cmd.", "tool.bat .. "};
+    static const char* const OTHER[] = {"tool.bat.exe", "bat", "tool.bats", "cmd"};
+    StringList none = string_list_make(NULL, 0);
+
+    for (usize index = 0; index < ARRAY_COUNT(BATCH); index += 1) {
+        String path = string_from_terminated(BATCH[index]);
+        PlatformChild child;
+
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(platform_child_start_size(path, none) == PLATFORM_SIZE_INVALID);
+        CHECK(error_code_get() == ERROR_CODE_SYSTEM_FAILED);
+        error_code_set(ERROR_CODE_NONE);
+        child = platform_child_start(SPAN_FROM_ARRAY(testBlock.bytes), path, none);
+        CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SYSTEM_FAILED));
+    }
+    for (usize index = 0; index < ARRAY_COUNT(OTHER); index += 1) {
+        CHECK(platform_child_start_size(string_from_terminated(OTHER[index]), none) != PLATFORM_SIZE_INVALID);
+    }
+    return TRUE;
+}
+#endif
+
 static StringList testArguments;
 
 static bool32 test_arguments_make_check(void) {
@@ -203,6 +231,9 @@ static bool32 test_arguments_make_check(void) {
 static TestFunction* const TESTS[] = {
     test_find_path_check,    test_find_search_check,    test_child_arguments_check,
     test_child_status_check, test_child_failures_check, test_arguments_make_check,
+#if PLATFORM_OS_WINDOWS
+    test_child_batch_check,
+#endif
 };
 
 /* ---------------------------------------------------------------------------------------------

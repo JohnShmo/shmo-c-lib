@@ -214,7 +214,7 @@ These rules apply to the sequence of the writes:
 
 `json_write_string` and `json_write_name` write an escape sequence for a quotation mark and for a backslash. A control character from U+0000 to U+001F also gets an escape sequence: `\b`, `\f`, `\n`, `\r`, `\t`, or `\u00` and two hexadecimal digits. Each byte that does not start a correct UTF-8 character gives the character U+FFFD. Thus the text is always correct JSON.
 
-`json_write_raw` writes a value that is already JSON text, with no change. It parses the value first. A text that is not exactly one correct value fails.
+`json_write_raw` writes a value that is already JSON text, with no change. It parses the value first. A text that is not exactly one correct value fails. The levels of the value come after the open levels of the writer. A value that goes deeper than `JSON_NESTING_MAX` in the text fails.
 
 ### Failures of the writer
 

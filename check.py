@@ -458,6 +458,15 @@ def work_tree_is_clean() -> bool:
     return git("status", "--porcelain") == ""
 
 
+def submodules_are_clean() -> bool:
+    """Tell if no submodule has a change that is not in a commit of that submodule.
+
+    The index of the project holds only the commit of a submodule. Thus the hash of the work tree and the commit of
+    the project cannot contain such a change, but the build compiles it.
+    """
+    return git("submodule", "foreach", "--quiet", "--recursive", "git status --porcelain") == ""
+
+
 def open_pull_request(branch: str) -> str | None:
     """Return the address of the open pull request for the branch, or None."""
     result = subprocess.run(
@@ -483,6 +492,9 @@ def prepare_publication(arguments: argparse.Namespace, base: str) -> Publication
     if not (arguments.commit or arguments.pr):
         return None
     branch = git("symbolic-ref", "--short", "-q", "HEAD")
+    if not submodules_are_clean():
+        raise StopError("A submodule has changes that are not in a commit of that submodule. "
+                        "The commit of this project cannot contain them. Make the commit in the submodule first.")
     require_text_file("--message-file", arguments.message_file)
     open_request = None
     if arguments.pr:
@@ -584,6 +596,11 @@ def parse_arguments() -> argparse.Namespace:
         parser.error("--title, --body-file and --base need --pr")
     if arguments.format_preview and (arguments.commit or arguments.pr):
         parser.error("--format-preview does not go with --commit or --pr")
+    # git and gh start in the root directory. A relative path names a file of the current directory.
+    if arguments.message_file is not None:
+        arguments.message_file = str(Path(arguments.message_file).resolve())
+    if arguments.body_file is not None:
+        arguments.body_file = str(Path(arguments.body_file).resolve())
     return arguments
 
 

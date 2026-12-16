@@ -107,9 +107,9 @@ Each thread has one error code. A library function that fails sets the error cod
 A function that succeeds does not change the error code. Thus read the error code only after a result shows a failure.
 
 ```c
-String part = string_slice(text, start, end);
+String copy = string_copy(destination, text);
 
-if (part.data == NULL) {
+if (copy.data == NULL) {
     return error_code_get();
 }
 ```
@@ -139,10 +139,10 @@ if (part.data == NULL) {
 | `ERROR_CODE_SYSTEM_FAILED` | The system gave an error that has no code of its own. |
 | `ERROR_CODE_INPUT_TOO_LARGE` | The input has more bytes or more parts than the numbers of the result can count. |
 | `ERROR_CODE_ARENA_FULL` | The arena has too few free bytes for the part, or it cannot make the bytes usable. |
-| `ERROR_CODE_ARGUMENTS_TOO_MANY` | The command line has more arguments than `PLATFORM_ARGUMENT_COUNT_MAX`. Only `platform_process_run` sets it, before it calls `main`. |
+| `ERROR_CODE_ARGUMENTS_TOO_MANY` | The command line has more arguments than `PLATFORM_ARGUMENT_COUNT_MAX`. `platform_process_run` sets it before it calls `main`, and `platform_process_arguments_make` sets it. |
 | `ERROR_CODE_NUMBER_OUT_OF_RANGE` | The type of the result has no value that is equal to the number. A number with a fraction is an example for an integer type. |
 
-Only the JSON functions of the library set `ERROR_CODE_INPUT_TOO_LARGE`. A program can set it in its own functions.
+The JSON functions set `ERROR_CODE_INPUT_TOO_LARGE` for a text that has too many bytes. `platform_child_start` and its size function set it for a command line that the system does not accept. A program can set it in its own functions.
 
 ### Names of the codes
 

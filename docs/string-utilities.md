@@ -82,7 +82,9 @@ These functions have no destination. A `String` result refers to the bytes of an
 | `string_trim_end` | Removes the white space at the end |
 | `string_cut` | Divides a string at the first occurrence of a separator |
 
-Only `string_slice` can fail. It sets `ERROR_CODE_RANGE_INVALID` for a range that is not in the string.
+`string_find` and `string_find_last` do not compare the pattern at each position of the string. A pattern of more than 4 bytes gets the Two-Way search, which needs no memory. Thus the work of a search does not grow faster than the sum of the two sizes. `string_cut` and `string_replace` find their patterns with `string_find`.
+
+Only `string_slice` can fail. It sets `ERROR_CODE_RANGE_INVALID` for a range that is not in the string. The empty part of a string that has `NULL` data has `NULL` data also. That result is not a failure, thus `NULL` data shows a failure only for a string that has data.
 
 White space is a space, a tab, a line feed, a vertical tab, a form feed, or a carriage return.
 
@@ -248,6 +250,6 @@ The tests have four groups:
 
 Each overlap test calculates the correct result from a copy of the area. It also calculates if the function must fail. Then it compares these values with the result of the function.
 
-`shmo_string_test` does not examine `string_from_u64` and `string_from_i64`. `shmo_c_runtime_test` uses `string_from_i64`, and `shmo_platform_test` uses `string_from_u64`.
+One test examines `string_from_u64` and `string_from_i64`: the limits of each type, the size functions, and the failures. A second test compares `string_find` and `string_find_last` with a search that examines each position. It uses each pattern and each text of two letters up to a size, and random texts that hold parts of their pattern.
 
 The exit status of the program is zero if all tests pass. If a test fails, the exit status is the position of that test in the table `TESTS`.

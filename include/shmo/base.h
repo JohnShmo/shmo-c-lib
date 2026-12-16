@@ -206,7 +206,7 @@ typedef double f64;
 /** Gives the larger of two values. The macro can evaluate an argument two times. */
 #define MAX(left, right) (((left) > (right)) ? (left) : (right))
 
-/** Keeps a value between `low` and `high`. The macro can evaluate an argument two times. */
+/** Keeps a value between `low` and `high`. The macro can evaluate an argument three times. */
 #define CLAMP(value, low, high) (((value) < (low)) ? (low) : (((value) > (high)) ? (high) : (value)))
 
 /** Gives the number of bytes in `count` kilobytes, megabytes, or gigabytes as a `usize`. */
@@ -214,13 +214,19 @@ typedef double f64;
 #define MEGABYTES(count) ((usize)(count) << 20)
 #define GIGABYTES(count) ((usize)(count) << 30)
 
-/** Gives 1 if the value is a power of two, and 0 if not. Zero is not a power of two. */
+/**
+ * Gives 1 if the value is a power of two, and 0 if not. Zero is not a power of two. The macro can evaluate its
+ * argument three times.
+ */
 #define IS_POWER_OF_TWO(value) (((value) != 0) && (((value) & ((value) - 1)) == 0))
 
 /** Decreases a value to a multiple of `alignment`, which must be a power of two. Gives a `usize`. */
 #define ALIGN_DOWN(value, alignment) ((usize)(value) & ~((usize)(alignment) - 1))
 
-/** Increases a value to a multiple of `alignment`, which must be a power of two. Gives a `usize`. */
+/**
+ * Increases a value to a multiple of `alignment`, which must be a power of two. Gives a `usize`. The macro
+ * evaluates the alignment two times.
+ */
 #define ALIGN_UP(value, alignment) (((usize)(value) + ((usize)(alignment) - 1)) & ~((usize)(alignment) - 1))
 
 /** Shows that the code does not read a parameter or a variable on purpose. */

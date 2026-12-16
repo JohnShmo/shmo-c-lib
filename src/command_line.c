@@ -397,13 +397,16 @@ static bool32 command_line_join_argument(CommandLineJoin* join, String argument)
 }
 
 /* Adds the bound of one argument to the bound. Gives FALSE with the error code if the argument
- * is not permitted or if the bound is too large. */
+ * is not permitted or if the bound is too large. The bound stays at `USIZE_MAX / 4` or below, thus
+ * the size of the units in bytes fits in a `usize`. */
 static bool32 command_line_join_bound_add(usize* bound, String argument) {
+    usize limit = (USIZE_MAX / 4) - 3;
+
     if ((argument.data == NULL) && (argument.size > 0)) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return FALSE;
     }
-    if ((argument.size > ((USIZE_MAX / 4) - 3)) || (*bound > ((USIZE_MAX / 4) - 3 - (argument.size * 2)))) {
+    if ((argument.size > (limit / 2)) || (*bound > (limit - (argument.size * 2)))) {
         error_code_set(ERROR_CODE_SIZE_OVERFLOW);
         return FALSE;
     }

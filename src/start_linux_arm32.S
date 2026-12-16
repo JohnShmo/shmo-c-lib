@@ -31,6 +31,20 @@ platform_process_start:
         .size   platform_process_start, . - platform_process_start
         .ltorg
 
+/*
+ * For a processor that has no register that a program can read for the thread pointer, the C compiler calls
+ * this function for each thread-local object. The kernel gives the thread pointer at a fixed address. The
+ * library `shmo` has a hidden copy for its own code, thus the code of the executable needs this one. The
+ * symbol is weak: in a program that links the static libraries, the copy of the library replaces it.
+ */
+        .weak   __aeabi_read_tp
+        .hidden __aeabi_read_tp
+        .type   __aeabi_read_tp, %function
+__aeabi_read_tp:
+        mvn     r0, #0xf000
+        sub     pc, r0, #31
+        .size   __aeabi_read_tp, . - __aeabi_read_tp
+
 #endif
 
 /* The linker makes the stack executable if an object file does not have this section. */

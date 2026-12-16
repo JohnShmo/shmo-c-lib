@@ -331,6 +331,7 @@ static bool32 linux_thread_storage_start(const char* const* environment) {
     uptr headerSize = 0;
     uptr headerCount = 0;
     uptr bias = 0;
+    uptr segmentAlignment;
     uptr alignment;
     uptr size;
     uptr base;
@@ -369,10 +370,12 @@ static bool32 linux_thread_storage_start(const char* const* environment) {
         return TRUE;
     }
 
-    alignment = (storage->alignment > sizeof(void*)) ? (uptr)storage->alignment : sizeof(void*);
-    if ((alignment & (alignment - 1u)) != 0) {
+    segmentAlignment = (storage->alignment > 1u) ? (uptr)storage->alignment : 1u;
+    if ((segmentAlignment & (segmentAlignment - 1u)) != 0) {
         return FALSE;
     }
+    /* The thread pointer has the alignment of the segment, and that of a pointer at least. */
+    alignment = (segmentAlignment > sizeof(void*)) ? segmentAlignment : sizeof(void*);
     /* The block, the control block, and room to align the two. */
     size = linux_align_up((uptr)storage->memorySize, alignment) + linux_align_up(LINUX_THREAD_CONTROL_SIZE, alignment) +
            alignment;
@@ -383,8 +386,9 @@ static bool32 linux_thread_storage_start(const char* const* environment) {
     }
     base = linux_align_up((uptr)result, alignment);
 #if LINUX_THREAD_BLOCK_BELOW
-    start = base;
-    pointer = start + linux_align_up((uptr)storage->memorySize, alignment);
+    /* The linker puts the block below the thread pointer, at a multiple of the alignment of the segment itself. */
+    pointer = base + linux_align_up((uptr)storage->memorySize, alignment);
+    start = pointer - linux_align_up((uptr)storage->memorySize, segmentAlignment);
     *(uptr*)pointer = pointer;
 #else
     pointer = base;

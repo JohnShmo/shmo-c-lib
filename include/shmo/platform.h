@@ -100,7 +100,8 @@ SHMO_API bool32 platform_memory_commit(Span block, usize size);
  * @param block The block, with the data and the size that `platform_memory_allocate` or
  *        `platform_memory_reserve` gave.
  * @return `TRUE` on success. `FALSE` on failure, with `ERROR_CODE_ARGUMENT_INVALID` for a
- *         block that has `NULL` data or that the system does not know.
+ *         block that has `NULL` data or that the system refuses. Windows refuses each block that
+ *         it does not know. Linux refuses only a block that does not start at a page.
  */
 SHMO_API bool32 platform_memory_release(Span block);
 
@@ -184,7 +185,8 @@ SHMO_API usize platform_directory_read_size(PlatformDirectory directory);
  * is `NULL`.
  * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination is smaller than the name.
  * The entry then stays the next entry.
- * The code `ERROR_CODE_PATH_INVALID` shows that the name is not text that UTF-8 can hold.
+ * The code `ERROR_CODE_PATH_INVALID` shows that the name is not text that UTF-8 can hold. The
+ * function then goes to the entry after it, thus the next call gives the next name.
  * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
  *
  * @param destination The block that receives the name.
@@ -377,7 +379,8 @@ SHMO_API usize platform_child_start_size(String path, StringList arguments);
  * The code `ERROR_CODE_FILE_NOT_FOUND` shows that no file has the path.
  * The code `ERROR_CODE_FILE_ACCESS_DENIED` shows that the system does not permit the start.
  * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system, for example a file that
- * is not an executable.
+ * is not an executable. On Windows, a batch file is not a program for the function. A path that
+ * ends with `.bat` or `.cmd` gives this code, also from the size function.
  *
  * @param destination The block for the work of the function.
  * @param path The path of the executable file. `platform_program_find` gives it from a name.

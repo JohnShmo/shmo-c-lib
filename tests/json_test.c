@@ -29,6 +29,8 @@
 #define TEST_TREE_DEPTH 4
 #define TEST_TREE_ITEMS 3
 #define TEST_STRING_CHARACTERS 6
+/* The number of digits of the longest number text: the magnitude of the smallest exponent of eight digits. */
+#define TEST_LONG_DIGITS 10000000
 
 /* A destination that starts at an address that a `JsonValue` permits. */
 typedef union TestBlock {
@@ -371,6 +373,50 @@ static bool32 test_numbers_check(void) {
     return TRUE;
 }
 
+/* Writes a number text: `head`, then the digit 0 `zeros` times, then `tail`. Gives the text. */
+static String test_long_number_make(char* bytes, const char* head, usize zeros, const char* tail) {
+    String first = string_from_terminated(head);
+    String last = string_from_terminated(tail);
+
+    memory_copy(bytes, first.data, first.size);
+    memory_fill(bytes + first.size, '0', zeros);
+    memory_copy(bytes + first.size + zeros, last.data, last.size);
+    return string_make(bytes, first.size + zeros + last.size);
+}
+
+/* Makes sure that a number text gives the value 1 as an `i64` and as a `u64`, or the failure for each. */
+static bool32 test_long_number_is(String text, bool32 passes) {
+    static TestBlock block;
+    JsonDocument document = test_parse(&block, text);
+    i64 signedResult = 77;
+    u64 unsignedResult = 77;
+
+    CHECK((document.values.data != NULL) && (document.values.size == 1));
+    error_code_set(ERROR_CODE_NONE);
+    if (passes) {
+        CHECK(json_number_to_i64(document, 0, &signedResult) && (signedResult == 1));
+        CHECK(json_number_to_u64(document, 0, &unsignedResult) && (unsignedResult == 1));
+        CHECK(error_code_get() == ERROR_CODE_NONE);
+    } else {
+        CHECK(!json_number_to_i64(document, 0, &signedResult) && (signedResult == 77));
+        CHECK(error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE);
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(!json_number_to_u64(document, 0, &unsignedResult) && (unsignedResult == 77));
+        CHECK(error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE);
+    }
+    return TRUE;
+}
+
+/* An exponent of eight digits decides the value of a number text that has that many digits. */
+static bool32 test_long_numbers_check(void) {
+    static char bytes[TEST_LONG_DIGITS + 32];
+
+    CHECK(test_long_number_is(test_long_number_make(bytes, "1", TEST_LONG_DIGITS, "e-10000000"), TRUE));
+    CHECK(test_long_number_is(test_long_number_make(bytes, "0.", TEST_LONG_DIGITS - 1, "1e10000000"), TRUE));
+    CHECK(test_long_number_is(test_long_number_make(bytes, "1", TEST_LONG_DIGITS / 10, "e-10000000"), FALSE));
+    return TRUE;
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Defects and failures
  * ------------------------------------------------------------------------------------------ */
@@ -691,6 +737,28 @@ static bool32 test_writer_failures_check(void) {
     }
     CHECK(writer.failure == ERROR_CODE_NONE);
     json_write_object_start(&writer);
+    CHECK(writer.failure == ERROR_CODE_ARGUMENT_INVALID);
+    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
+
+    /* The levels of a raw value count from the level of the writer. */
+    writer = json_writer_start(&arena);
+    for (usize level = 0; level < (JSON_NESTING_MAX - 1); level += 1) {
+        json_write_array_start(&writer);
+    }
+    json_write_raw(&writer, STRING_LITERAL("[1]"));
+    json_write_raw(&writer, STRING_LITERAL(" {\"a\": 2} "));
+    CHECK(writer.failure == ERROR_CODE_NONE);
+    json_write_raw(&writer, STRING_LITERAL("[[]]"));
+    CHECK(writer.failure == ERROR_CODE_ARGUMENT_INVALID);
+    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&arena);
+    for (usize level = 0; level < JSON_NESTING_MAX; level += 1) {
+        json_write_array_start(&writer);
+    }
+    json_write_raw(&writer, STRING_LITERAL("3"));
+    CHECK(writer.failure == ERROR_CODE_NONE);
+    json_write_raw(&writer, STRING_LITERAL("{}"));
+    CHECK(writer.failure == ERROR_CODE_ARGUMENT_INVALID);
     CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
 
     /* A different part of the arena between two writes. */
@@ -1264,9 +1332,10 @@ static bool32 test_fuzz_round_trip_check(void) {
 }
 
 static TestFunction* const TESTS[] = {
-    test_values_check,  test_access_check,          test_strings_check,        test_string_failures_check,
-    test_numbers_check, test_defects_check,         test_failures_check,       test_overlap_check,
-    test_writer_check,  test_writer_failures_check, test_fuzz_reference_check, test_fuzz_round_trip_check,
+    test_values_check,          test_access_check,       test_strings_check,         test_string_failures_check,
+    test_numbers_check,         test_long_numbers_check, test_defects_check,         test_failures_check,
+    test_overlap_check,         test_writer_check,       test_writer_failures_check, test_fuzz_reference_check,
+    test_fuzz_round_trip_check,
 };
 
 i32 main(StringList args) {

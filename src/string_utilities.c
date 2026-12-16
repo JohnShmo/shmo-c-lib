@@ -110,6 +110,133 @@ bool32 string_ends_with(String text, String suffix) {
     return (suffix.size == 0) || memory_match(text.data + (text.size - suffix.size), suffix.data, suffix.size);
 }
 
+/* A pattern of this size or smaller gets a comparison at each position: a position costs this size at most. */
+#define STRING_SEARCH_PLAIN_SIZE 4
+
+/* Gives a byte of a text for a search: a position from its start, or from its end for a search that goes back. */
+static inline u8 string_search_byte(String text, usize position, bool32 back) {
+    return (u8)(back ? text.data[text.size - 1u - position] : text.data[position]);
+}
+
+/*
+ * Gives the start of the largest suffix of a pattern, and the period of that suffix. The order of the bytes is
+ * their usual order, or the opposite order.
+ */
+static usize string_search_suffix_find(String pattern, bool32 back, bool32 opposite, usize* period) {
+    usize suffix = 0;
+    usize position = 0;
+    usize size = 1;
+    usize step = 1;
+
+    while ((position + size) < pattern.size) {
+        u8 next = string_search_byte(pattern, position + size, back);
+        u8 base = string_search_byte(pattern, suffix + size - 1u, back);
+
+        if (opposite ? (next > base) : (next < base)) {
+            position += size;
+            size = 1;
+            step = position + 1u - suffix;
+        } else if (next == base) {
+            if (size != step) {
+                size += 1;
+            } else {
+                position += step;
+                size = 1;
+            }
+        } else {
+            suffix = position + 1u;
+            position = suffix;
+            size = 1;
+            step = 1;
+        }
+    }
+    *period = step;
+    return suffix;
+}
+
+/*
+ * Finds the first occurrence of a pattern in a text that is not smaller than the pattern. This is the Two-Way
+ * algorithm of Crochemore and Perrin. The pattern has two parts, at a position where each local period is a period
+ * of the pattern. At each position of the text, the search compares the right part to the right, then the left
+ * part to the left. A byte that is different moves the search past each position that cannot hold an occurrence.
+ * Thus the work does not grow faster than the sum of the two sizes, and the search needs no memory.
+ *
+ * With `back`, the search reads the text and the pattern from their ends, and finds the last occurrence.
+ * Gives the number of bytes of the text before the occurrence in the direction of the search, or
+ * `STRING_INDEX_NONE`.
+ */
+static usize string_search(String text, String pattern, bool32 back) {
+    usize last = text.size - pattern.size;
+    usize position = 0;
+    usize period;
+    usize otherPeriod;
+    usize left = string_search_suffix_find(pattern, back, FALSE, &period);
+    usize other = string_search_suffix_find(pattern, back, TRUE, &otherPeriod);
+    bool32 periodic = TRUE;
+    usize index;
+
+    /* The later start of the two suffixes is the position between the parts. */
+    if (other >= left) {
+        left = other;
+        period = otherPeriod;
+    }
+    for (index = 0; (index < left) && periodic; index += 1) {
+        periodic = string_search_byte(pattern, index, back) == string_search_byte(pattern, index + period, back);
+    }
+    if (periodic) {
+        /* The pattern has the period of its right part. After an occurrence of the right part, the search knows the
+         * first bytes of the pattern at the next position. */
+        usize known = 0;
+
+        while (position <= last) {
+            index = MAX(left, known);
+            while ((index < pattern.size) &&
+                   (string_search_byte(pattern, index, back) == string_search_byte(text, position + index, back))) {
+                index += 1;
+            }
+            if (index < pattern.size) {
+                position += (index - left) + 1u;
+                known = 0;
+                continue;
+            }
+            index = left;
+            while ((index > known) && (string_search_byte(pattern, index - 1u, back) ==
+                                       string_search_byte(text, position + index - 1u, back))) {
+                index -= 1;
+            }
+            if (index <= known) {
+                return position;
+            }
+            position += period;
+            known = pattern.size - period;
+        }
+        return STRING_INDEX_NONE;
+    }
+    /* The two parts have no period together: a right part that occurs moves the search by more than the larger part. */
+    period = MAX(left, pattern.size - left) + 1u;
+    while (position <= last) {
+        index = left;
+        while ((index < pattern.size) &&
+               (string_search_byte(pattern, index, back) == string_search_byte(text, position + index, back))) {
+            index += 1;
+        }
+        if (index < pattern.size) {
+            position += (index - left) + 1u;
+            continue;
+        }
+        index = left;
+        while ((index > 0) && (string_search_byte(pattern, index - 1u, back) ==
+                               string_search_byte(text, position + index - 1u, back))) {
+            index -= 1;
+        }
+        if (index == 0) {
+            return position;
+        }
+        position += period;
+    }
+    return STRING_INDEX_NONE;
+}
+
 usize string_find(String text, String pattern) {
     ASSERT(string_is_valid(text) && string_is_valid(pattern));
     if (pattern.size > text.size) {
@@ -117,6 +244,9 @@ usize string_find(String text, String pattern) {
     }
     if (pattern.size == 0) {
         return 0;
+    }
+    if (pattern.size > STRING_SEARCH_PLAIN_SIZE) {
+        return string_search(text, pattern, FALSE);
     }
     for (usize index = 0; index <= (text.size - pattern.size); index += 1) {
         if ((text.data[index] == pattern.data[0]) && memory_match(text.data + index, pattern.data, pattern.size)) {
@@ -133,6 +263,11 @@ usize string_find_last(String text, String pattern) {
     }
     if (pattern.size == 0) {
         return text.size;
+    }
+    if (pattern.size > STRING_SEARCH_PLAIN_SIZE) {
+        usize found = string_search(text, pattern, TRUE);
+
+        return (found == STRING_INDEX_NONE) ? STRING_INDEX_NONE : (text.size - pattern.size - found);
     }
     for (usize index = text.size - pattern.size + 1; index > 0; index -= 1) {
         if ((text.data[index - 1] == pattern.data[0]) &&

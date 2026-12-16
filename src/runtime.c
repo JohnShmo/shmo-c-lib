@@ -44,13 +44,22 @@ COMPILER_HELPER_EXPORT void COMPILER_HELPER_ARM(memclr8)(void* destination, COMP
 
 COMPILER_RUNTIME_BEGIN
 
+/*
+ * Some compilers cannot optimize the loops of this region. Such a compiler has processor instructions for the
+ * fill, and for the copy from the first byte to the last byte. Refer to `COMPILER_HAS_BYTE_INSTRUCTIONS`.
+ */
+
 void* memcpy(void* destination, const void* source, COMPILER_SIZE_TYPE size) {
+#if COMPILER_HAS_BYTE_INSTRUCTIONS
+    COMPILER_BYTES_COPY(destination, source, size);
+#else
     u8* to = (u8*)destination;
     const u8* from = (const u8*)source;
 
     for (usize index = 0; index < size; index += 1) {
         to[index] = from[index];
     }
+#endif
     return destination;
 }
 
@@ -59,9 +68,13 @@ void* memmove(void* destination, const void* source, COMPILER_SIZE_TYPE size) {
     const u8* from = (const u8*)source;
 
     if ((uptr)to <= (uptr)from) {
+#if COMPILER_HAS_BYTE_INSTRUCTIONS
+        COMPILER_BYTES_COPY(to, from, size);
+#else
         for (usize index = 0; index < size; index += 1) {
             to[index] = from[index];
         }
+#endif
     } else {
         for (usize index = size; index > 0; index -= 1) {
             to[index - 1] = from[index - 1];
@@ -71,11 +84,15 @@ void* memmove(void* destination, const void* source, COMPILER_SIZE_TYPE size) {
 }
 
 void* memset(void* destination, int value, COMPILER_SIZE_TYPE size) {
+#if COMPILER_HAS_BYTE_INSTRUCTIONS
+    COMPILER_BYTES_FILL(destination, value, size);
+#else
     u8* to = (u8*)destination;
 
     for (usize index = 0; index < size; index += 1) {
         to[index] = (u8)value;
     }
+#endif
     return destination;
 }
 

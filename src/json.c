@@ -19,8 +19,11 @@ static const u8 JSON_REPLACEMENT[] = {0xEFu, 0xBFu, 0xBDu};
 /* The largest number of decimal digits of a `u64`. */
 #define JSON_U64_DIGITS_MAX 20
 
-/* The exponent of a number stops its count at this magnitude. A larger exponent gives the same result. */
-#define JSON_EXPONENT_LIMIT 1000000
+/*
+ * The exponent of a number stops its count at this magnitude. A larger exponent gives the same result. A text has
+ * fewer digits than this number. Thus the value is then zero, or it is not an integer of 64 bits.
+ */
+#define JSON_EXPONENT_LIMIT ((i64)10000000000)
 
 /* The part of the grammar that comes next. */
 typedef enum JsonState {
@@ -55,6 +58,8 @@ typedef struct JsonParse {
     usize size;
     JsonValue* values;
     usize count;
+    /* The deepest level of an array or an object of the text. */
+    usize depth;
     JsonDefect defect;
     usize defectPosition;
 } JsonParse;
@@ -432,6 +437,7 @@ static void json_examine(JsonParse* parse) {
             levels[depth].last = JSON_VALUE_NONE;
             levels[depth].object = (byte == '{');
             depth += 1;
+            parse->depth = MAX(parse->depth, depth);
             position += 1;
             state = (byte == '[') ? JSON_STATE_ITEM_FIRST : JSON_STATE_NAME_FIRST;
             continue;
@@ -478,6 +484,7 @@ static bool32 json_measure(JsonParse* parse, String text) {
     parse->size = text.size;
     parse->values = NULL;
     parse->count = 0;
+    parse->depth = 0;
     parse->defect = JSON_DEFECT_NONE;
     parse->defectPosition = 0;
     json_examine(parse);
@@ -1211,17 +1218,17 @@ void json_write_null(JsonWriter* writer) {
 }
 
 void json_write_raw(JsonWriter* writer, String value) {
-    usize size;
+    JsonParse parse;
 
     if (writer->failure != ERROR_CODE_NONE) {
         return;
     }
-    size = json_parse_size(value);
-    if (size == JSON_SIZE_INVALID) {
+    if (!json_measure(&parse, value)) {
         json_writer_fail(writer, error_code_get());
         return;
     }
-    if (size == 0) {
+    /* A text with a defect has no value. The levels of the value come after the levels of the writer. */
+    if ((parse.count == 0) || (parse.depth > (JSON_NESTING_MAX - writer->depth))) {
         json_writer_fail(writer, ERROR_CODE_ARGUMENT_INVALID);
         return;
     }

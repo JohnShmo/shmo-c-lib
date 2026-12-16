@@ -177,7 +177,7 @@ The build removes the debug checks if the macro `NDEBUG` has a definition. The R
 | `CONCAT(left, right)` | One token that contains the two arguments. A macro in an argument expands first. |
 | `CONCAT_DIRECT(left, right)` | One token that contains the two arguments. A macro in an argument does not expand. |
 
-`MIN`, `MAX`, and `CLAMP` can evaluate an argument two times. Do not give them an argument that changes a value. For `ALIGN_DOWN` and `ALIGN_UP`, the alignment must be a power of two.
+`MIN`, `MAX`, `CLAMP`, and `IS_POWER_OF_TWO` can evaluate an argument more than one time, and `ALIGN_UP` evaluates its alignment two times. Do not give them an argument that changes a value. For `ALIGN_DOWN` and `ALIGN_UP`, the alignment must be a power of two.
 
 Put `THREAD_LOCAL` after `static` or `extern` in the declaration of an object. The loader of the operating system prepares the thread-local objects of the first thread before `main` starts. Refer to [Platform layer](platform-layer.md).
 
@@ -373,7 +373,7 @@ Some platforms have more functions of this type, and `runtime.c` defines them al
 - On macOS, the compiler can call `bzero` and `__bzero`.
 - On 32-bit ARM, the compiler can call the memory functions of the ARM run-time ABI. `__aeabi_memcpy` is an example.
 
-With MSVC, the compiler does not optimize the four runtime functions.
+With MSVC, the region has no optimization, because MSVC has no control for the replacement alone. For x86 and x64, MSVC has functions for the processor instructions that copy bytes and fill bytes: `COMPILER_BYTES_COPY` and `COMPILER_BYTES_FILL`. `memcpy`, `memset`, and the copy of `memmove` from the first byte to the last byte use them. The fact macro `COMPILER_HAS_BYTE_INSTRUCTIONS` has the value 1 for such a compiler. The copy of `memmove` from the last byte to the first byte, and `memcmp`, are loops over the bytes with each compiler.
 
 An image that uses the C runtime library gets the runtime functions from the C runtime library.
 

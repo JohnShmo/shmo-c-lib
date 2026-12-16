@@ -790,6 +790,10 @@ static bool32 test_join_failures_check(void) {
     huge[0] = string_make(block.bytes, USIZE_MAX / 2);
     CHECK(test_join_failure_is(huge[0], none, ERROR_CODE_SIZE_OVERFLOW));
     CHECK(test_join_failure_is(name, string_list_make(huge, 1), ERROR_CODE_SIZE_OVERFLOW));
+    /* Two units for each byte of this size are more units than the limit. */
+    huge[0] = string_make(block.bytes, (USIZE_MAX / 8) + 1);
+    CHECK(test_join_failure_is(huge[0], none, ERROR_CODE_SIZE_OVERFLOW));
+    CHECK(test_join_failure_is(name, string_list_make(huge, 1), ERROR_CODE_SIZE_OVERFLOW));
 
     error_code_set(ERROR_CODE_NONE);
     CHECK(command_line_join(memory_span_make(NULL, size), name, none) == NULL);

@@ -82,8 +82,10 @@ ___chkstk_ms:
 
 #else
 
+#if !defined(SHMO_STATIC)
         .section .drectve, "yn"
         .ascii  " -export:__chkstk"
+#endif
 
 #endif
 

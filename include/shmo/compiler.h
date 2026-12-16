@@ -573,6 +573,9 @@ COMPILER_RUNTIME_EXPORT int memcmp(const void* left, const void* right, COMPILER
 /** Ends the region that defines the runtime functions. */
 #define COMPILER_RUNTIME_END _Pragma("clang attribute pop")
 
+/** The value 1 if the compiler has `COMPILER_BYTES_COPY` and `COMPILER_BYTES_FILL`, and 0 if not. */
+#define COMPILER_HAS_BYTE_INSTRUCTIONS 0
+
 #elif COMPILER_GCC
 
 /**
@@ -583,6 +586,9 @@ COMPILER_RUNTIME_EXPORT int memcmp(const void* left, const void* right, COMPILER
 
 /** Ends the region that defines the runtime functions. */
 #define COMPILER_RUNTIME_END _Pragma("GCC pop_options")
+
+/** The value 1 if the compiler has `COMPILER_BYTES_COPY` and `COMPILER_BYTES_FILL`, and 0 if not. */
+#define COMPILER_HAS_BYTE_INSTRUCTIONS 0
 
 #elif COMPILER_MSVC
 
@@ -597,6 +603,36 @@ COMPILER_RUNTIME_EXPORT int memcmp(const void* left, const void* right, COMPILER
 /** Ends the region that defines the runtime functions. */
 #define COMPILER_RUNTIME_END __pragma(optimize("", on))
 
+#if PLATFORM_ARCH_X64 || PLATFORM_ARCH_X86
+
+/**
+ * The function of MSVC for the processor instruction that copies bytes. The compiler puts the instruction in
+ * place of the call, also in a region with no optimization.
+ */
+void __movsb(unsigned char* destination, const unsigned char* source, COMPILER_SIZE_TYPE count);
+
+/** The function of MSVC for the processor instruction that fills bytes. Refer to `__movsb`. */
+void __stosb(unsigned char* destination, unsigned char value, COMPILER_SIZE_TYPE count);
+#pragma intrinsic(__movsb, __stosb)
+
+/** The value 1 if the compiler has `COMPILER_BYTES_COPY` and `COMPILER_BYTES_FILL`, and 0 if not. */
+#define COMPILER_HAS_BYTE_INSTRUCTIONS 1
+
+/** Copies `size` bytes with one processor instruction, from the first byte to the last byte. */
+#define COMPILER_BYTES_COPY(destination, source, size) \
+    __movsb((unsigned char*)(destination), (const unsigned char*)(source), (size))
+
+/** Sets `size` bytes to a value with one processor instruction. */
+#define COMPILER_BYTES_FILL(destination, value, size) \
+    __stosb((unsigned char*)(destination), (unsigned char)(value), (size))
+
+#else
+
+/** The value 1 if the compiler has `COMPILER_BYTES_COPY` and `COMPILER_BYTES_FILL`, and 0 if not. */
+#define COMPILER_HAS_BYTE_INSTRUCTIONS 0
+
+#endif
+
 #else
 
 /** Starts the region that defines the runtime functions. Standard C99 has no control for it. */
@@ -604,6 +640,9 @@ COMPILER_RUNTIME_EXPORT int memcmp(const void* left, const void* right, COMPILER
 
 /** Ends the region that defines the runtime functions. */
 #define COMPILER_RUNTIME_END
+
+/** The value 1 if the compiler has `COMPILER_BYTES_COPY` and `COMPILER_BYTES_FILL`, and 0 if not. */
+#define COMPILER_HAS_BYTE_INSTRUCTIONS 0
 
 #endif
 

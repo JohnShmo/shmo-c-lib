@@ -43,6 +43,10 @@ elseif(MODE STREQUAL "input")
     # The text has no line end, because CMake writes a line end as CR LF on Windows.
     file(WRITE "${directory}/input.txt" "input text ${characters}")
     set(input_option INPUT_FILE "${directory}/input.txt")
+    # The script for WSL gives its standard input stream to the program only with this option.
+    if(EMULATOR MATCHES "wsl_run\\.py")
+        list(APPEND EMULATOR --input)
+    endif()
 elseif(MODE STREQUAL "names")
     set(arguments --names)
     # The text has no line end, because CMake writes a line end as CR LF on Windows.

@@ -112,9 +112,12 @@ Each preset puts its build files in `build/<preset>/`. The libraries and the exe
 | `shmo_arena_test` | The tests of the arena |
 | `shmo_string_test` | The tests of the string utilities |
 | `shmo_command_line_test` | The tests of the command line functions |
+| `shmo_json_test` | The tests of the JSON parser and of the JSON writer |
 | `shmo_argument_test` | The program that examines the arguments that it receives |
 | `shmo_platform_test` | The tests of the files, streams, memory, directories, and process functions |
+| `shmo_child_test` | The tests of the functions that find and start other programs |
 | `shmo_c_runtime_test` | A program that uses the C runtime library and shmo |
+| `shmo_thread_storage_test` | The tests of the thread-local objects of a program whose own objects need an alignment of 4 bytes only |
 
 On Windows, each file name of an executable has the suffix `.exe`.
 
@@ -157,6 +160,7 @@ The check script does these three steps for each available preset with one comma
 | `json_functions_pass` | Runs the tests of the JSON functions |
 | `c_runtime_program_passes` | Runs `shmo_c_runtime_test` |
 | `base_layer_static_passes`, `string_functions_static_pass`, `child_functions_static_pass` | Run the same tests in programs that link the static libraries |
+| `thread_storage_passes`, `thread_storage_static_passes`, `thread_storage_odd_static_passes` | Run `shmo_thread_storage_test` and its two static programs. The thread-local objects of these programs need an alignment of 4 bytes only. One static program has a thread-local block whose size is not a multiple of 8 bytes. |
 | `c_runtime_static_program_passes` | Runs `shmo_c_runtime_test` with `shmo_static` |
 | `child_functions_pass`, `child_streams_inherited` | Run `shmo_child_test`. Refer to [Platform layer](platform-layer.md#tests-of-other-programs). |
 | `arguments_<name>_pass` | Starts `shmo_argument_test` with arguments, and tells it which arguments to expect |
@@ -250,7 +254,9 @@ The tests have these requirements:
 - WSL with one Linux distribution that has the dynamic loader of the GNU C library
 - Python 3 on the `PATH`
 
-Windows cannot start a Linux executable. Thus each test starts its executable with the script `tests/wsl_run.py`. The script starts the executable in the default distribution of WSL. It gives each argument to the executable with no change, and it gives the exit status of the executable. If the standard input stream of the script is a file or a pipe, the executable gets the same bytes from a pipe.
+Windows cannot start a Linux executable. Thus each test starts its executable with the script `tests/wsl_run.py`. The script starts the executable in the default distribution of WSL. It gives each argument to the executable with no change, and it gives the exit status of the executable.
+
+A test that needs input gives the script the option `--input` before the executable. The script then reads its standard input stream to the end. The executable gets the same bytes from a pipe. Without the option, the script does not read the stream, and the executable gets no input. CTest can give each test a stream that stays open, thus only a test that needs input gives the option.
 
 When CMake makes the build files, it finds Python and sets `CMAKE_CROSSCOMPILING_EMULATOR` to the script. To use a different command, give a value for that variable.
 
