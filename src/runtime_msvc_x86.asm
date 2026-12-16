@@ -12,6 +12,13 @@
         .xmm
         .model  flat
 
+; A static library and its program define SHMO_STATIC. The library then exports no function.
+IFDEF SHMO_STATIC
+HELPER_EXPORT TEXTEQU <>
+ELSE
+HELPER_EXPORT TEXTEQU <export>
+ENDIF
+
         .code
 
 ; ----------------------------------------------------------------------------------------------
@@ -125,7 +132,7 @@ endm
 ; Entry: the dividend and the divisor are on the stack.
 ; Exit:  EDX:EAX is the quotient. The function removes the arguments from the stack.
 ; Uses:  ECX.
-__aulldiv proc export
+__aulldiv proc HELPER_EXPORT
         DIVIDE_BEGIN
         call    divide_unsigned
         DIVIDE_END
@@ -134,7 +141,7 @@ __aulldiv endp
 ; Entry: the dividend and the divisor are on the stack.
 ; Exit:  EDX:EAX is the remainder. The function removes the arguments from the stack.
 ; Uses:  ECX.
-__aullrem proc export
+__aullrem proc HELPER_EXPORT
         DIVIDE_BEGIN
         call    divide_unsigned
         mov     eax, esi
@@ -145,7 +152,7 @@ __aullrem endp
 ; Entry: the dividend and the divisor are on the stack.
 ; Exit:  EDX:EAX is the quotient. EBX:ECX is the remainder. The function removes the
 ;        arguments from the stack.
-__aulldvrm proc export
+__aulldvrm proc HELPER_EXPORT
         DIVIDE_BEGIN
         call    divide_unsigned
         mov     ecx, esi
@@ -156,7 +163,7 @@ __aulldvrm endp
 ; Entry: the dividend and the divisor are on the stack.
 ; Exit:  EDX:EAX is the quotient. The function removes the arguments from the stack.
 ; Uses:  ECX.
-__alldiv proc export
+__alldiv proc HELPER_EXPORT
         DIVIDE_BEGIN
         call    divide_signed
         DIVIDE_END
@@ -165,7 +172,7 @@ __alldiv endp
 ; Entry: the dividend and the divisor are on the stack.
 ; Exit:  EDX:EAX is the remainder. The function removes the arguments from the stack.
 ; Uses:  ECX.
-__allrem proc export
+__allrem proc HELPER_EXPORT
         DIVIDE_BEGIN
         call    divide_signed
         mov     eax, esi
@@ -176,7 +183,7 @@ __allrem endp
 ; Entry: the dividend and the divisor are on the stack.
 ; Exit:  EDX:EAX is the quotient. EBX:ECX is the remainder. The function removes the
 ;        arguments from the stack.
-__alldvrm proc export
+__alldvrm proc HELPER_EXPORT
         DIVIDE_BEGIN
         call    divide_signed
         mov     ecx, esi
@@ -192,7 +199,7 @@ __alldvrm endp
 ; Exit:  EDX:EAX is the lowest 64 bits of the product. The function removes the arguments
 ;        from the stack.
 ; Uses:  ECX.
-__allmul proc export
+__allmul proc HELPER_EXPORT
         mov     eax, dword ptr [esp + 4]
         mul     dword ptr [esp + 12]
         mov     ecx, dword ptr [esp + 4]
@@ -210,7 +217,7 @@ __allmul endp
 
 ; Entry: EDX:EAX is the integer. CL is the number of bit positions.
 ; Exit:  EDX:EAX is the integer with its bits moved to the left.
-__allshl proc export
+__allshl proc HELPER_EXPORT
         cmp     cl, 64
         jae     allshl_all
         cmp     cl, 32
@@ -231,7 +238,7 @@ __allshl endp
 
 ; Entry: EDX:EAX is the unsigned integer. CL is the number of bit positions.
 ; Exit:  EDX:EAX is the integer with its bits moved to the right. Zeros fill the highest bits.
-__aullshr proc export
+__aullshr proc HELPER_EXPORT
         cmp     cl, 64
         jae     aullshr_all
         cmp     cl, 32
@@ -252,7 +259,7 @@ __aullshr endp
 
 ; Entry: EDX:EAX is the signed integer. CL is the number of bit positions.
 ; Exit:  EDX:EAX is the integer with its bits moved to the right. The sign fills the highest bits.
-__allshr proc export
+__allshr proc HELPER_EXPORT
         cmp     cl, 64
         jae     allshr_all
         cmp     cl, 32
@@ -316,7 +323,7 @@ f64_to_u64 endp
 
 ; Entry: XMM0 is an f64.
 ; Exit:  EDX:EAX is the signed integer.
-__dtol3 proc export
+__dtol3 proc HELPER_EXPORT
         sub     esp, 8
         movsd   qword ptr [esp], xmm0
         fld     qword ptr [esp]
@@ -326,7 +333,7 @@ __dtol3 endp
 
 ; Entry: XMM0 is an f32.
 ; Exit:  EDX:EAX is the signed integer.
-__ftol3 proc export
+__ftol3 proc HELPER_EXPORT
         sub     esp, 4
         movss   dword ptr [esp], xmm0
         fld     dword ptr [esp]
@@ -336,7 +343,7 @@ __ftol3 endp
 
 ; Entry: XMM0 is an f64.
 ; Exit:  EDX:EAX is the unsigned integer.
-__dtoul3_legacy proc export
+__dtoul3_legacy proc HELPER_EXPORT
         sub     esp, 8
         movsd   qword ptr [esp], xmm0
         call    f64_to_u64
@@ -346,7 +353,7 @@ __dtoul3_legacy endp
 
 ; Entry: XMM0 is an f32.
 ; Exit:  EDX:EAX is the unsigned integer.
-__ftoul3_legacy proc export
+__ftoul3_legacy proc HELPER_EXPORT
         sub     esp, 8
         movss   dword ptr [esp], xmm0
         fld     dword ptr [esp]
@@ -366,7 +373,7 @@ __ftoul3_legacy endp
 
 ; Entry: EDX:ECX is the signed integer.
 ; Exit:  XMM0 is the f64 that is nearest to the integer.
-__ltod3 proc export
+__ltod3 proc HELPER_EXPORT
         push    edx
         push    ecx
         fild    qword ptr [esp]
@@ -378,7 +385,7 @@ __ltod3 endp
 
 ; Entry: EDX:ECX is the signed integer.
 ; Exit:  XMM0 is the f32 that is nearest to the integer.
-__ltof3 proc export
+__ltof3 proc HELPER_EXPORT
         push    edx
         push    ecx
         fild    qword ptr [esp]
@@ -390,7 +397,7 @@ __ltof3 endp
 
 ; Entry: EDX:ECX is the unsigned integer.
 ; Exit:  XMM0 is the f64 that is nearest to the integer.
-__ultod3 proc export
+__ultod3 proc HELPER_EXPORT
         push    edx
         push    ecx
         test    edx, edx
@@ -415,7 +422,7 @@ __ultod3 endp
 
 ; Entry: EDX:ECX is the unsigned integer.
 ; Exit:  XMM0 is the f32 that is nearest to the integer.
-__ultof3 proc export
+__ultof3 proc HELPER_EXPORT
         push    edx
         push    ecx
         test    edx, edx
@@ -450,7 +457,7 @@ __ultof3 endp
 ; Entry: EAX is the size of the frame.
 ; Exit:  ESP is lower by the size.
 ; Uses:  EAX.
-__chkstk proc export
+__chkstk proc HELPER_EXPORT
         push    ecx
         lea     ecx, [esp + 8]
 chkstk_page:

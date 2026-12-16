@@ -7,9 +7,16 @@
 ;
 ; The file runtime_windows_x64.S defines the same function for Clang and GCC.
 
+; A static library and its program define SHMO_STATIC. The library then exports no function.
+IFDEF SHMO_STATIC
+HELPER_EXPORT TEXTEQU <>
+ELSE
+HELPER_EXPORT TEXTEQU <export>
+ENDIF
+
         .code
 
-__chkstk proc export
+__chkstk proc HELPER_EXPORT
         push    rcx
         push    rax
         cmp     rax, 1000h
