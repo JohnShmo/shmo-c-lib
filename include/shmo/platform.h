@@ -287,4 +287,121 @@ SHMO_API COMPILER_NO_RETURN void platform_process_run(PlatformMainFunction funct
  */
 SHMO_API COMPILER_NO_RETURN void platform_process_exit(i32 exitCode);
 
+/**
+ * Gives the arguments of the command line in UTF-8 to a program that uses the C runtime library.
+ * The C function `main` of such a program calls it with its two parameters. The list and the
+ * bytes of its strings stay in memory until the process stops. Call the function one time.
+ *
+ * On Linux, the list refers to the bytes of `texts`. On Windows, the function does not read
+ * `texts`, because the C runtime library does not give them in UTF-8. It divides the command
+ * line of the process.
+ *
+ * @param count The number of arguments, from the first parameter of `main`.
+ * @param texts The arguments, from the second parameter of `main`.
+ * @return The arguments. A list that has `NULL` data shows a failure. The error code then gives
+ *         the cause: `ERROR_CODE_ARGUMENTS_TOO_MANY` for more than `PLATFORM_ARGUMENT_COUNT_MAX`
+ *         arguments, and `ERROR_CODE_ARGUMENT_INVALID` for a negative count, or for `NULL` texts
+ *         on Linux.
+ */
+SHMO_API StringList platform_process_arguments_make(i32 count, const char* const* texts);
+
+/* ---------------------------------------------------------------------------------------------
+ * Other programs
+ * ------------------------------------------------------------------------------------------ */
+
+/** A process that `platform_child_start` started. A `NULL` handle shows that no process started. */
+typedef struct PlatformChild {
+    /** The identity of the process for the system. */
+    void* handle;
+} PlatformChild;
+
+/** The exit status of a child that a signal stopped is this value plus the number of the signal. Only Linux gives it.
+ */
+#define PLATFORM_CHILD_EXIT_SIGNAL_BASE 128
+
+/**
+ * Gives the size of the destination that `platform_program_find` needs.
+ *
+ * @param name The name or the path of the program.
+ * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
+ */
+SHMO_API usize platform_program_find_size(String name);
+
+/**
+ * Finds the executable file of a program.
+ *
+ * A name that contains a `/` is a path. The result is that path if it names a file. On
+ * Windows, a `\` also makes a path. Each other name is the name of a file in a directory of
+ * the environment variable `PATH`. The function examines the directories in their sequence.
+ * On Windows, a name with no `.` gets the extension `.exe`. On Linux, the file must be
+ * executable. On Windows, the character `/` divides the parts of the result.
+ *
+ * The function can fail with these error codes, in addition to the codes of a path.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`.
+ * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination is smaller than the path.
+ * The code `ERROR_CODE_FILE_NOT_FOUND` shows that no file has the path, or that no directory
+ * of `PATH` has an executable file with the name.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
+ *
+ * @param destination The block that receives the path.
+ * @param name The name or the path of the program.
+ * @return The path of the executable file, or a `String` that has `NULL` data on failure.
+ */
+SHMO_API String platform_program_find(Span destination, String name);
+
+/**
+ * Gives the size of the destination that `platform_child_start` needs.
+ *
+ * @param path The path of the executable file.
+ * @param arguments The arguments after the name of the program.
+ * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
+ */
+SHMO_API usize platform_child_start_size(String path, StringList arguments);
+
+/**
+ * Starts a program in a new process, the child. The function does not wait for the child.
+ *
+ * The child gets the path as its first argument, and then the arguments. It gets the
+ * environment variables, the work directory, and the three standard streams of this process.
+ * The function uses the destination only during the call.
+ *
+ * The function can fail with these error codes, in addition to the codes of a path.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`. It
+ * also shows an argument that has `NULL` data and bytes, or that contains a zero byte. On
+ * Windows, it also shows an argument that is not correct UTF-8.
+ * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination is smaller than the size
+ * that `platform_child_start_size` gives.
+ * The code `ERROR_CODE_SPAN_MISALIGNED` shows that the destination does not start at an
+ * address that a pointer permits.
+ * The code `ERROR_CODE_INPUT_TOO_LARGE` shows a command line that the system does not accept.
+ * The code `ERROR_CODE_FILE_NOT_FOUND` shows that no file has the path.
+ * The code `ERROR_CODE_FILE_ACCESS_DENIED` shows that the system does not permit the start.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system, for example a file that
+ * is not an executable.
+ *
+ * @param destination The block for the work of the function.
+ * @param path The path of the executable file. `platform_program_find` gives it from a name.
+ * @param arguments The arguments after the name of the program, in UTF-8.
+ * @return The child, or a child that has a `NULL` handle on failure.
+ */
+SHMO_API PlatformChild platform_child_start(Span destination, String path, StringList arguments);
+
+/**
+ * Waits until a child stops, and gives its exit status. After the call, the handle of the
+ * child is not correct, also on failure.
+ *
+ * On Linux, a child that a signal stopped gives `PLATFORM_CHILD_EXIT_SIGNAL_BASE` plus the
+ * number of the signal.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the handle or the destination of the
+ * status is `NULL`.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
+ *
+ * @param child The child that `platform_child_start` gave.
+ * @param exitStatus The object that receives the exit status of the child.
+ * @return `TRUE` on success. `FALSE` on failure.
+ */
+SHMO_API bool32 platform_child_wait(PlatformChild child, i32* exitStatus);
+
 #endif

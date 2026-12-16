@@ -19,6 +19,12 @@ shmo_add_test(shmo_string_test string_functions_pass string_test.c)
 shmo_add_test(shmo_command_line_test command_line_functions_pass command_line_test.c)
 shmo_add_test(shmo_json_test json_functions_pass json_test.c)
 
+# The tests of other programs start the same test program as a child. The second test finds the
+# line of the child in the output, thus the child has the standard output stream of its parent.
+shmo_add_test(shmo_child_test child_functions_pass child_test.c)
+add_test(NAME child_streams_inherited COMMAND shmo_child_test --print-child)
+set_tests_properties(child_streams_inherited PROPERTIES PASS_REGULAR_EXPRESSION "the child writes this line")
+
 # A program that uses the C runtime library and its start code also uses the library. The
 # program includes the headers of the C standard library next to the headers of shmo. A build
 # for a different system has no C runtime library for that system.
@@ -26,7 +32,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(shmo_c_runtime_test c_runtime_test.c)
     shmo_target_link(shmo_c_runtime_test C_RUNTIME)
     target_compile_options(shmo_c_runtime_test PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
-    add_test(NAME c_runtime_program_passes COMMAND shmo_c_runtime_test)
+    add_test(NAME c_runtime_program_passes COMMAND shmo_c_runtime_test "a b" "é")
 endif()
 
 # The tests of the platform layer start the test program with a script. The script makes a new

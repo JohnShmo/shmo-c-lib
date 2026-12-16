@@ -40,6 +40,10 @@
 #define LINUX_CALL_UNLINK_AT 263
 #define LINUX_CALL_READ_LINK_AT 267
 #define LINUX_CALL_ACCESS_AT 269
+#define LINUX_CALL_CLONE 56
+#define LINUX_CALL_EXECUTE 59
+#define LINUX_CALL_WAIT_ID 247
+#define LINUX_CALL_PIPE 293
 #elif PLATFORM_ARCH_X86
 #define LINUX_CALL_READ 3
 #define LINUX_CALL_WRITE 4
@@ -54,6 +58,10 @@
 #define LINUX_CALL_UNLINK_AT 301
 #define LINUX_CALL_READ_LINK_AT 305
 #define LINUX_CALL_ACCESS_AT 307
+#define LINUX_CALL_CLONE 120
+#define LINUX_CALL_EXECUTE 11
+#define LINUX_CALL_WAIT_ID 284
+#define LINUX_CALL_PIPE 331
 #elif PLATFORM_ARCH_ARM32
 #define LINUX_CALL_READ 3
 #define LINUX_CALL_WRITE 4
@@ -68,6 +76,10 @@
 #define LINUX_CALL_UNLINK_AT 328
 #define LINUX_CALL_READ_LINK_AT 332
 #define LINUX_CALL_ACCESS_AT 334
+#define LINUX_CALL_CLONE 120
+#define LINUX_CALL_EXECUTE 11
+#define LINUX_CALL_WAIT_ID 280
+#define LINUX_CALL_PIPE 359
 #elif PLATFORM_ARCH_ARM64 || PLATFORM_ARCH_RISCV64 || PLATFORM_ARCH_RISCV32
 #define LINUX_CALL_UNLINK_AT 35
 #define LINUX_CALL_ACCESS_AT 48
@@ -82,6 +94,10 @@
 #define LINUX_CALL_MEMORY_UNMAP 215
 #define LINUX_CALL_MEMORY_MAP 222
 #define LINUX_CALL_MEMORY_PROTECT 226
+#define LINUX_CALL_CLONE 220
+#define LINUX_CALL_EXECUTE 221
+#define LINUX_CALL_WAIT_ID 95
+#define LINUX_CALL_PIPE 59
 #else
 #error "The Linux platform layer has no system call function for this processor."
 #endif
@@ -890,4 +906,313 @@ String platform_environment_get(Span destination, String name) {
     }
     memory_copy(destination.data, value.data, value.size);
     return string_make((const char*)destination.data, value.size);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Arguments of a program with the C runtime library
+ * ------------------------------------------------------------------------------------------ */
+
+StringList platform_process_arguments_make(i32 count, const char* const* texts) {
+    if ((count < 0) || ((texts == NULL) && (count > 0))) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_list_make(NULL, 0);
+    }
+    if ((usize)count > PLATFORM_ARGUMENT_COUNT_MAX) {
+        error_code_set(ERROR_CODE_ARGUMENTS_TOO_MANY);
+        return string_list_make(NULL, 0);
+    }
+    return string_list_from_terminated(SPAN_FROM_ARRAY(linuxArgumentStorage), texts, (usize)count);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Other programs
+ * ------------------------------------------------------------------------------------------ */
+
+/* The signal that the kernel sends to the parent when a child stops. Its number is the same on
+ * each processor of the layer. */
+#define LINUX_SIGNAL_CHILD 17
+
+/* The arguments of `waitid` for one process that stopped. */
+#define LINUX_WAIT_PROCESS 1
+#define LINUX_WAIT_EXITED 4
+
+/* The causes in the code of the signal information of a child that stopped. */
+#define LINUX_CHILD_EXITED 1
+
+/* The access right to execute a file. */
+#define LINUX_ACCESS_EXECUTE 1
+
+/* The size of the signal information that `waitid` writes, in 32-bit units. The union of the
+ * information starts after three 32-bit numbers. On a 64-bit processor, it starts at the next
+ * 8 bytes. The status of a child is the third number of the union. */
+#define LINUX_SIGNAL_INFORMATION_UNITS 32
+#define LINUX_SIGNAL_INFORMATION_CODE 2
+#if PLATFORM_POINTER_BITS == 64
+#define LINUX_SIGNAL_INFORMATION_STATUS 6
+#else
+#define LINUX_SIGNAL_INFORMATION_STATUS 5
+#endif
+
+/* The exit status of a child whose program did not start. The parent gives the error of the
+ * kernel instead. */
+#define LINUX_CHILD_EXECUTE_FAILED 127
+
+/* Tells if a path names a file that the process can execute. */
+static bool32 linux_path_is_program(const char* text) {
+    iptr result =
+        linux_system_call(LINUX_CALL_ACCESS_AT, LINUX_DIRECTORY_WORK, (iptr)text, LINUX_ACCESS_EXECUTE, 0, 0, 0);
+
+    return !linux_result_is_error(result) && (linux_path_kind(text) == PLATFORM_PATH_KIND_FILE);
+}
+
+/* Finds the executable file of a program. `text` has `PLATFORM_PATH_SIZE_MAX + 1` bytes and gets
+ * the path with a terminator. Gives the size of the path, or `PLATFORM_SIZE_INVALID` on failure. */
+static usize linux_program_find(char* text, String name) {
+    String directories;
+    usize start = 0;
+
+    if (!linux_path_convert(text, name)) {
+        return PLATFORM_SIZE_INVALID;
+    }
+    if (string_find(name, STRING_LITERAL("/")) != STRING_INDEX_NONE) {
+        if (linux_path_kind(text) != PLATFORM_PATH_KIND_FILE) {
+            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+            return PLATFORM_SIZE_INVALID;
+        }
+        return name.size;
+    }
+    directories = linux_variable_find(STRING_LITERAL("PATH"));
+    if (directories.data == NULL) {
+        error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+        return PLATFORM_SIZE_INVALID;
+    }
+    while (start <= directories.size) {
+        usize end = start;
+        String directory;
+
+        while ((end < directories.size) && (directories.data[end] != ':')) {
+            end += 1;
+        }
+        /* An empty directory of PATH is the work directory. */
+        directory = (end > start) ? string_make(directories.data + start, end - start) : STRING_LITERAL(".");
+        if ((directory.size + 1 + name.size) <= PLATFORM_PATH_SIZE_MAX) {
+            usize size = directory.size + 1 + name.size;
+
+            memory_copy(text, directory.data, directory.size);
+            text[directory.size] = '/';
+            memory_copy(text + directory.size + 1, name.data, name.size);
+            text[size] = '\0';
+            if (linux_path_is_program(text)) {
+                return size;
+            }
+        }
+        start = end + 1;
+    }
+    error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+    return PLATFORM_SIZE_INVALID;
+}
+
+usize platform_program_find_size(String name) {
+    char text[PLATFORM_PATH_SIZE_MAX + 1];
+
+    return linux_program_find(text, name);
+}
+
+String platform_program_find(Span destination, String name) {
+    char text[PLATFORM_PATH_SIZE_MAX + 1];
+    usize size;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_make(NULL, 0);
+    }
+    size = linux_program_find(text, name);
+    if (size == PLATFORM_SIZE_INVALID) {
+        return string_make(NULL, 0);
+    }
+    if (size > destination.size) {
+        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
+        return string_make(NULL, 0);
+    }
+    memory_copy(destination.data, text, size);
+    return string_make((const char*)destination.data, size);
+}
+
+/* Examines one text for the child, and adds its bytes and its terminator to the size. Gives
+ * FALSE with the error code if the text is not permitted. */
+static bool32 linux_child_text_add(usize* size, String text) {
+    if ((text.data == NULL) && (text.size > 0)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    for (usize index = 0; index < text.size; index += 1) {
+        if (text.data[index] == '\0') {
+            error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+            return FALSE;
+        }
+    }
+    if (text.size >= (USIZE_MAX - *size)) {
+        error_code_set(ERROR_CODE_INPUT_TOO_LARGE);
+        return FALSE;
+    }
+    *size += text.size + 1;
+    return TRUE;
+}
+
+/* Gives the size of the work block of a child. The block has one pointer for the path, one for
+ * each argument, and a null pointer. The texts with their terminators follow. */
+usize platform_child_start_size(String path, StringList arguments) {
+    char text[PLATFORM_PATH_SIZE_MAX + 1];
+    usize size;
+
+    if (!linux_path_convert(text, path)) {
+        return PLATFORM_SIZE_INVALID;
+    }
+    if ((arguments.data == NULL) && (arguments.size > 0)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return PLATFORM_SIZE_INVALID;
+    }
+    if (arguments.size > ((USIZE_MAX / sizeof(char*)) - 2)) {
+        error_code_set(ERROR_CODE_INPUT_TOO_LARGE);
+        return PLATFORM_SIZE_INVALID;
+    }
+    size = (arguments.size + 2) * sizeof(char*);
+    if (!linux_child_text_add(&size, path)) {
+        return PLATFORM_SIZE_INVALID;
+    }
+    for (usize index = 0; index < arguments.size; index += 1) {
+        if (!linux_child_text_add(&size, arguments.data[index])) {
+            return PLATFORM_SIZE_INVALID;
+        }
+    }
+    return size;
+}
+
+/* Writes a text and its terminator at the position, and gives the position after it. */
+static char* linux_child_text_write(char* position, String text) {
+    memory_copy(position, text.data, text.size);
+    position[text.size] = '\0';
+    return position + text.size + 1;
+}
+
+static PlatformChild linux_child_make(iptr identity) {
+    PlatformChild child;
+
+    child.handle = (void*)(uptr)identity;
+    return child;
+}
+
+/* Waits for a child, and gives its signal information. Gives FALSE on failure. */
+static bool32 linux_child_reap(iptr identity, u32* information) {
+    iptr result;
+
+    memory_zero(information, LINUX_SIGNAL_INFORMATION_UNITS * sizeof(u32));
+    do {
+        result = linux_system_call(LINUX_CALL_WAIT_ID, LINUX_WAIT_PROCESS, identity, (iptr)information,
+                                   LINUX_WAIT_EXITED, 0, 0);
+    } while (result == -LINUX_ERROR_INTERRUPTED);
+    return !linux_result_is_error(result);
+}
+
+/* The child continues here after the clone call. It starts the program. If the program does
+ * not start, it writes the error of the kernel to the pipe, and it stops. The pipe closes when
+ * the program starts. */
+static COMPILER_NO_RETURN void linux_child_run(const char* const* texts, const char* const* environment, i32 pipe) {
+    i32 error = (i32)linux_system_call(LINUX_CALL_EXECUTE, (iptr)texts[0], (iptr)texts, (iptr)environment, 0, 0, 0);
+
+    linux_system_call(LINUX_CALL_WRITE, pipe, (iptr)&error, sizeof(error), 0, 0, 0);
+    linux_system_call(LINUX_CALL_EXIT_GROUP, LINUX_CHILD_EXECUTE_FAILED, 0, 0, 0, 0, 0);
+    UNREACHABLE();
+}
+
+PlatformChild platform_child_start(Span destination, String path, StringList arguments) {
+    static const char* const LINUX_ENVIRONMENT_EMPTY[1] = {NULL};
+    const char** texts;
+    const char* const* environment;
+    char* position;
+    usize size;
+    i32 pipe[2];
+    i32 error = 0;
+    iptr identity;
+    iptr result;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return linux_child_make(0);
+    }
+    size = platform_child_start_size(path, arguments);
+    if (size == PLATFORM_SIZE_INVALID) {
+        return linux_child_make(0);
+    }
+    if (destination.size < size) {
+        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
+        return linux_child_make(0);
+    }
+    if (((uptr)destination.data % COMPILER_ALIGN_OF(char*)) != 0) {
+        error_code_set(ERROR_CODE_SPAN_MISALIGNED);
+        return linux_child_make(0);
+    }
+
+    texts = (const char**)destination.data;
+    position = (char*)destination.data + ((arguments.size + 2) * sizeof(char*));
+    texts[0] = position;
+    position = linux_child_text_write(position, path);
+    for (usize index = 0; index < arguments.size; index += 1) {
+        texts[index + 1] = position;
+        position = linux_child_text_write(position, arguments.data[index]);
+    }
+    texts[arguments.size + 1] = NULL;
+    environment = (&environ != NULL) ? (const char* const*)environ : linuxEnvironment;
+    if (environment == NULL) {
+        environment = LINUX_ENVIRONMENT_EMPTY;
+    }
+
+    result = linux_system_call(LINUX_CALL_PIPE, (iptr)pipe, LINUX_OPEN_CLOSE_ON_EXEC, 0, 0, 0, 0);
+    if (linux_result_is_error(result)) {
+        linux_error_set(result);
+        return linux_child_make(0);
+    }
+    identity = linux_system_call(LINUX_CALL_CLONE, LINUX_SIGNAL_CHILD, 0, 0, 0, 0, 0);
+    if (identity == 0) {
+        linux_child_run(texts, environment, pipe[1]);
+    }
+    linux_close(pipe[1]);
+    if (linux_result_is_error(identity)) {
+        linux_close(pipe[0]);
+        linux_error_set(identity);
+        return linux_child_make(0);
+    }
+
+    do {
+        result = linux_system_call(LINUX_CALL_READ, pipe[0], (iptr)&error, sizeof(error), 0, 0, 0);
+    } while (result == -LINUX_ERROR_INTERRUPTED);
+    linux_close(pipe[0]);
+    if (result == (iptr)sizeof(error)) {
+        u32 information[LINUX_SIGNAL_INFORMATION_UNITS];
+
+        linux_child_reap(identity, information);
+        linux_error_set(error);
+        return linux_child_make(0);
+    }
+    return linux_child_make(identity);
+}
+
+bool32 platform_child_wait(PlatformChild child, i32* exitStatus) {
+    u32 information[LINUX_SIGNAL_INFORMATION_UNITS];
+    u32 status;
+
+    if ((child.handle == NULL) || (exitStatus == NULL)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    if (!linux_child_reap((iptr)(uptr)child.handle, information)) {
+        error_code_set(ERROR_CODE_SYSTEM_FAILED);
+        return FALSE;
+    }
+    status = information[LINUX_SIGNAL_INFORMATION_STATUS];
+    if (information[LINUX_SIGNAL_INFORMATION_CODE] != LINUX_CHILD_EXITED) {
+        status += PLATFORM_CHILD_EXIT_SIGNAL_BASE;
+    }
+    *exitStatus = (i32)status;
+    return TRUE;
 }

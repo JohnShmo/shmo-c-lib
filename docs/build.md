@@ -132,6 +132,7 @@ The check script does these three steps for each available preset with one comma
 | `command_line_functions_pass` | Runs the tests of the command line functions |
 | `json_functions_pass` | Runs the tests of the JSON functions |
 | `c_runtime_program_passes` | Runs `shmo_c_runtime_test` |
+| `child_functions_pass`, `child_streams_inherited` | Run `shmo_child_test`. Refer to [Platform layer](platform-layer.md#tests-of-other-programs). |
 | `arguments_<name>_pass` | Starts `shmo_argument_test` with arguments, and tells it which arguments to expect |
 | `arguments_<name>_fail` | Makes sure that `shmo_argument_test` finds an argument that is not correct |
 | `arguments_at_limit_pass` | Starts `shmo_argument_test` with the largest number of arguments |

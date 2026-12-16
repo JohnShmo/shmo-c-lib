@@ -4,7 +4,8 @@
  *
  * The program includes headers of the C standard library next to the headers of the library.
  * Its function `main` is the function of the C runtime library. It does not link the start
- * library or the runtime library of shmo.
+ * library or the runtime library of shmo. The test starts it with the arguments `a b` and the
+ * letter U+00E9. It gets them in UTF-8 through `platform_process_arguments_make`.
  */
 
 #include <string.h>
@@ -16,7 +17,7 @@
 #include "shmo/platform.h"
 #include "shmo/string_utilities.h"
 
-int main(void) {
+int main(int argc, char** argv) {
     char digits[STRING_NUMBER_SIZE_MAX];
     char block[64];
     const char* text = "c runtime\n";
@@ -24,6 +25,7 @@ int main(void) {
     Arena arena = arena_make(SPAN_FROM_ARRAY(block));
     char* part = ARENA_ALLOCATE_ARRAY(&arena, char, 8);
     usize size;
+    StringList args = platform_process_arguments_make(argc, (const char* const*)argv);
 
     if (!string_match(number, STRING_LITERAL("-42")) || (strlen(text) != 10) || (part == NULL)) {
         return 1;
@@ -41,6 +43,10 @@ int main(void) {
     if ((platform_environment_get_size(STRING_LITERAL("SHMO_NO_SUCH_VARIABLE")) != PLATFORM_SIZE_INVALID) ||
         (error_code_get() != ERROR_CODE_VARIABLE_NOT_FOUND)) {
         return 4;
+    }
+    if ((args.size != 3) || ((int)args.size != argc) || !string_match(args.data[1], STRING_LITERAL("a b")) ||
+        !string_match(args.data[2], STRING_LITERAL("\xC3\xA9"))) {
+        return 6;
     }
     return io_print(string_make(text, strlen(text))) ? 0 : 5;
 }
