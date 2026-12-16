@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Start a Linux program in the Windows Subsystem for Linux, and give its exit status.
 
-Usage: python wsl_run.py <program> [argument ...]
+Usage: python wsl_run.py [--input] <program> [argument ...]
 
 The program is a file with a Windows path. The script gives each argument to
 the program with no change. It sends the command to a shell in the default
 distribution as text, because the command line of wsl.exe can change an
 argument that contains a space, a quotation mark or a backslash.
 
-The shell reads the command from its standard input stream. Thus, if the
-standard input stream of the script is a file or a pipe, the script puts its
-bytes in the command, and the program reads them from a pipe.
+The shell reads the command from its standard input stream. Thus the program
+does not get the standard input stream of the script. With the option --input,
+the script reads its standard input stream to the end, puts the bytes in the
+command, and the program reads them from a pipe. Without the option, the
+script does not read the stream: a test tool can give each test a stream that
+stays open, and the script must not wait for its end.
 
 Refer to docs/build.md.
 """
@@ -22,6 +25,7 @@ import subprocess
 import sys
 
 EXIT_STOPPED = 125
+INPUT_OPTION = "--input"
 
 
 def shell_word(text: str) -> str:
@@ -37,17 +41,21 @@ def standard_input() -> bytes:
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
+    words = sys.argv[1:]
+    with_input = bool(words) and words[0] == INPUT_OPTION
+    if with_input:
+        words = words[1:]
+    if not words:
         print("wsl_run.py stopped: give the file of a Linux program.", file=sys.stderr)
         return EXIT_STOPPED
     wsl = shutil.which("wsl")
     if wsl is None:
         print("wsl_run.py stopped: the program 'wsl' is not on the PATH.", file=sys.stderr)
         return EXIT_STOPPED
-    program = shell_word(sys.argv[1].replace("\\", "/"))
-    arguments = " ".join(shell_word(argument) for argument in sys.argv[2:])
+    program = shell_word(words[0].replace("\\", "/"))
+    arguments = " ".join(shell_word(argument) for argument in words[1:])
     command = f'"$program" {arguments}'
-    input_bytes = standard_input()
+    input_bytes = standard_input() if with_input else b""
     if input_bytes:
         command = f"printf '%s' {base64.b64encode(input_bytes).decode('ascii')} | base64 -d | {command}"
     script = f"program=$(wslpath -u {program}) || exit {EXIT_STOPPED}\n{command}\n"

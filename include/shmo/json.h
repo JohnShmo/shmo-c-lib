@@ -412,7 +412,8 @@ SHMO_API void json_write_null(JsonWriter* writer);
  *
  * The failures are the failures of `json_write_object_start`. A text that is not exactly one
  * correct JSON value also gives `ERROR_CODE_ARGUMENT_INVALID`. White space before and after the
- * value is correct.
+ * value is correct. The levels of the value come after the open levels of the writer: a value
+ * that goes deeper than `JSON_NESTING_MAX` gives `ERROR_CODE_ARGUMENT_INVALID`.
  *
  * @param writer The writer.
  * @param value The JSON text of one value.

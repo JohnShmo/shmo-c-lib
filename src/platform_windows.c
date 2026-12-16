@@ -81,8 +81,8 @@ void platform_process_exit(i32 exitCode) { ExitProcess((UINT)exitCode); }
 /* The largest number of bytes for one call of `ReadFile` or `WriteFile`. */
 #define WINDOWS_TRANSFER_SIZE_MAX 0x40000000u
 
-/* Sets the error code that agrees with an error of the system. */
-static void windows_error_set(DWORD error) {
+/* Gives the error code that agrees with an error of the system. */
+static ErrorCode windows_error_code_get(DWORD error) {
     ErrorCode code;
 
     switch (error) {
@@ -127,8 +127,11 @@ static void windows_error_set(DWORD error) {
             code = ERROR_CODE_SYSTEM_FAILED;
             break;
     }
-    error_code_set(code);
+    return code;
 }
+
+/* Sets the error code that agrees with an error of the system. */
+static void windows_error_set(DWORD error) { error_code_set(windows_error_code_get(error)); }
 
 /* Examines the text of a path. Sets the error code and gives FALSE if the path is not correct. */
 static bool32 windows_path_check(String path) {
@@ -213,6 +216,32 @@ static String windows_text_write(Span destination, const WCHAR* units, usize cou
 /* Gives the attributes of a path that `windows_path_convert` made, or `INVALID_FILE_ATTRIBUTES`. */
 static DWORD windows_attributes_get(const WCHAR* units) { return GetFileAttributesW(units); }
 
+/*
+ * Tells if a path names nothing because it has a separator after the name of a file. Windows gives the error
+ * of a name that is not correct for such a path. Each other system gives the result of a path below a file.
+ * `units` has the `count` units of a path that `windows_path_convert` made.
+ */
+static bool32 windows_path_is_after_file(WCHAR* units, usize count, DWORD error) {
+    usize end = count;
+    DWORD attributes;
+    WCHAR separator;
+
+    if (error != ERROR_INVALID_NAME) {
+        return FALSE;
+    }
+    while ((end > 0) && ((units[end - 1] == L'/') || (units[end - 1] == L'\\'))) {
+        end -= 1;
+    }
+    if ((end == 0) || (end == count)) {
+        return FALSE;
+    }
+    separator = units[end];
+    units[end] = 0;
+    attributes = windows_attributes_get(units);
+    units[end] = separator;
+    return (attributes != INVALID_FILE_ATTRIBUTES) && ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0);
+}
+
 /* Tells if a path that `windows_path_convert` made names a directory. */
 static bool32 windows_path_is_directory(const WCHAR* units) {
     DWORD attributes = windows_attributes_get(units);
@@ -233,12 +262,13 @@ static IoFile windows_file_make(HANDLE handle) {
 
 IoFile io_open(String path, IoFileMode mode) {
     WCHAR units[WINDOWS_PATH_UNITS];
+    usize count = windows_path_convert(units, path);
     DWORD access;
     DWORD share;
     DWORD creation;
     HANDLE handle;
 
-    if (!windows_path_convert(units, path)) {
+    if (count == 0) {
         return windows_file_make(NULL);
     }
     if (mode == IO_FILE_MODE_READ) {
@@ -261,6 +291,8 @@ IoFile io_open(String path, IoFileMode mode) {
         /* Windows gives the same error for a directory and for a file that it does not permit. */
         if ((error == ERROR_ACCESS_DENIED) && windows_path_is_directory(units)) {
             error_code_set(ERROR_CODE_FILE_IS_DIRECTORY);
+        } else if (windows_path_is_after_file(units, count, error)) {
+            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
         } else {
             windows_error_set(error);
         }
@@ -459,7 +491,7 @@ bool32 io_write(IoFile file, String bytes) {
         if (!WriteFile((HANDLE)file.handle, bytes.data + total, request, &count, NULL)) {
             DWORD error = GetLastError();
 
-            if (error == ERROR_ACCESS_DENIED) {
+            if ((error == ERROR_ACCESS_DENIED) || (error == ERROR_INVALID_HANDLE)) {
                 error_code_set(ERROR_CODE_ARGUMENT_INVALID);
             } else if ((error == ERROR_DISK_FULL) || (error == ERROR_HANDLE_DISK_FULL)) {
                 error_code_set(ERROR_CODE_STORAGE_FULL);
@@ -479,8 +511,9 @@ bool32 io_write(IoFile file, String bytes) {
 
 bool32 io_remove(String path) {
     WCHAR units[WINDOWS_PATH_UNITS];
+    usize count = windows_path_convert(units, path);
 
-    if (!windows_path_convert(units, path)) {
+    if (count == 0) {
         return FALSE;
     }
     if (!DeleteFileW(units)) {
@@ -488,6 +521,8 @@ bool32 io_remove(String path) {
 
         if ((error == ERROR_ACCESS_DENIED) && windows_path_is_directory(units)) {
             error_code_set(ERROR_CODE_FILE_IS_DIRECTORY);
+        } else if (windows_path_is_after_file(units, count, error)) {
+            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
         } else {
             windows_error_set(error);
         }
@@ -573,14 +608,17 @@ bool32 platform_memory_release(Span block) {
 typedef struct WindowsDirectory {
     HANDLE search;
     bool32 hasEntry;
+    /* The code of an error of the system that stopped the search, or `ERROR_CODE_NONE`. Each later read gives it. */
+    ErrorCode failure;
     WIN32_FIND_DATAW entry;
 } WindowsDirectory;
 
 PlatformPathKind platform_path_kind_get(String path) {
     WCHAR units[WINDOWS_PATH_UNITS];
+    usize count = windows_path_convert(units, path);
     DWORD attributes;
 
-    if (!windows_path_convert(units, path)) {
+    if (count == 0) {
         return PLATFORM_PATH_KIND_UNKNOWN;
     }
     attributes = windows_attributes_get(units);
@@ -588,7 +626,8 @@ PlatformPathKind platform_path_kind_get(String path) {
         DWORD error = GetLastError();
 
         if ((error == ERROR_FILE_NOT_FOUND) || (error == ERROR_PATH_NOT_FOUND) || (error == ERROR_DIRECTORY) ||
-            (error == ERROR_BAD_NETPATH) || (error == ERROR_BAD_NET_NAME)) {
+            (error == ERROR_BAD_NETPATH) || (error == ERROR_BAD_NET_NAME) ||
+            windows_path_is_after_file(units, count, error)) {
             return PLATFORM_PATH_KIND_NONE;
         }
         windows_error_set(error);
@@ -616,20 +655,27 @@ static bool32 windows_name_is_special(const WCHAR* name) {
     return (name[0] == L'.') && ((name[1] == 0) || ((name[1] == L'.') && (name[2] == 0)));
 }
 
-/* Moves to the next entry that is not `.` or `..`. Gives FALSE on an error of the system. */
-static bool32 windows_directory_skip(WindowsDirectory* state) {
-    while (state->hasEntry && windows_name_is_special(state->entry.cFileName)) {
-        if (!FindNextFileW(state->search, &state->entry)) {
-            DWORD error = GetLastError();
+/*
+ * Takes the next entry of the search. After the last entry, the state has no entry. An error of the system also
+ * ends the search, and the state keeps its code. The function does not set the error code of the thread: the call
+ * that gave the entry before has its result.
+ */
+static void windows_directory_advance(WindowsDirectory* state) {
+    if (!FindNextFileW(state->search, &state->entry)) {
+        DWORD error = GetLastError();
 
-            state->hasEntry = FALSE;
-            if (error != ERROR_NO_MORE_FILES) {
-                windows_error_set(error);
-                return FALSE;
-            }
+        state->hasEntry = FALSE;
+        if (error != ERROR_NO_MORE_FILES) {
+            state->failure = windows_error_code_get(error);
         }
     }
-    return TRUE;
+}
+
+/* Moves to the next entry that is not `.` or `..`. */
+static void windows_directory_skip(WindowsDirectory* state) {
+    while (state->hasEntry && windows_name_is_special(state->entry.cFileName)) {
+        windows_directory_advance(state);
+    }
 }
 
 PlatformDirectory platform_directory_open(Span destination, String path) {
@@ -657,7 +703,13 @@ PlatformDirectory platform_directory_open(Span destination, String path) {
 
     attributes = windows_attributes_get(units);
     if (attributes == INVALID_FILE_ATTRIBUTES) {
-        windows_error_set(GetLastError());
+        DWORD error = GetLastError();
+
+        if (windows_path_is_after_file(units, count, error)) {
+            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+        } else {
+            windows_error_set(error);
+        }
         return windows_directory_make(NULL);
     }
     if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
@@ -665,9 +717,12 @@ PlatformDirectory platform_directory_open(Span destination, String path) {
         return windows_directory_make(NULL);
     }
 
-    /* The pattern `*` after the path selects each entry. */
-    if ((units[count - 1] != L'/') && (units[count - 1] != L'\\')) {
-        units[count] = L'/';
+    /*
+     * The pattern `*` after the path selects each entry. A drive with no separator is the work directory of that
+     * drive, thus it gets no separator. Windows does not change `/` in a path with the prefix `\\?\`.
+     */
+    if ((units[count - 1] != L'/') && (units[count - 1] != L'\\') && (units[count - 1] != L':')) {
+        units[count] = L'\\';
         count += 1;
     }
     units[count] = L'*';
@@ -675,6 +730,7 @@ PlatformDirectory platform_directory_open(Span destination, String path) {
 
     state.search = FindFirstFileW(units, &state.entry);
     state.hasEntry = TRUE;
+    state.failure = ERROR_CODE_NONE;
     if (state.search == INVALID_HANDLE_VALUE) {
         DWORD error = GetLastError();
 
@@ -685,10 +741,12 @@ PlatformDirectory platform_directory_open(Span destination, String path) {
         }
         state.hasEntry = FALSE;
     }
-    if (!windows_directory_skip(&state)) {
+    windows_directory_skip(&state);
+    if (state.failure != ERROR_CODE_NONE) {
         if (state.search != INVALID_HANDLE_VALUE) {
             FindClose(state.search);
         }
+        error_code_set(state.failure);
         return windows_directory_make(NULL);
     }
     memory_copy(destination.data, &state, sizeof(state));
@@ -712,6 +770,10 @@ usize platform_directory_read_size(PlatformDirectory directory) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return PLATFORM_SIZE_INVALID;
     }
+    if (state->failure != ERROR_CODE_NONE) {
+        error_code_set(state->failure);
+        return PLATFORM_SIZE_INVALID;
+    }
     if (!state->hasEntry) {
         return 0;
     }
@@ -726,25 +788,21 @@ String platform_directory_read(Span destination, PlatformDirectory directory) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_make(NULL, 0);
     }
+    if (state->failure != ERROR_CODE_NONE) {
+        error_code_set(state->failure);
+        return string_make(NULL, 0);
+    }
     if (!state->hasEntry) {
         return string_make((const char*)destination.data, 0);
     }
     name = windows_text_write(destination, state->entry.cFileName, windows_directory_name_units(state));
-    if (name.data == NULL) {
+    /* A destination that is too small keeps the entry. A name that UTF-8 cannot hold has no result in a larger
+     * destination also, thus the search goes to the entry after it. */
+    if ((name.data == NULL) && (error_code_get() != ERROR_CODE_PATH_INVALID)) {
         return name;
     }
-    if (!FindNextFileW(state->search, &state->entry)) {
-        DWORD error = GetLastError();
-
-        state->hasEntry = FALSE;
-        if (error != ERROR_NO_MORE_FILES) {
-            windows_error_set(error);
-            return string_make(NULL, 0);
-        }
-    }
-    if (!windows_directory_skip(state)) {
-        return string_make(NULL, 0);
-    }
+    windows_directory_advance(state);
+    windows_directory_skip(state);
     return name;
 }
 
@@ -808,6 +866,7 @@ usize platform_process_path_get_size(void) {
 String platform_process_path_get(Span destination) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count;
+    usize size;
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -817,7 +876,11 @@ String platform_process_path_get(Span destination) {
     if (count == 0) {
         return string_make(NULL, 0);
     }
-    if (windows_text_size(units, count) > PLATFORM_PATH_SIZE_MAX) {
+    size = windows_text_size(units, count);
+    if (size == PLATFORM_SIZE_INVALID) {
+        return string_make(NULL, 0);
+    }
+    if (size > PLATFORM_PATH_SIZE_MAX) {
         error_code_set(ERROR_CODE_PATH_TOO_LONG);
         return string_make(NULL, 0);
     }
@@ -1061,6 +1124,7 @@ usize platform_program_find_size(String name) {
 String platform_program_find(Span destination, String name) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count;
+    usize size;
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -1070,11 +1134,47 @@ String platform_program_find(Span destination, String name) {
     if (count == 0) {
         return string_make(NULL, 0);
     }
-    if (windows_text_size(units, count) > PLATFORM_PATH_SIZE_MAX) {
+    size = windows_text_size(units, count);
+    if (size == PLATFORM_SIZE_INVALID) {
+        return string_make(NULL, 0);
+    }
+    if (size > PLATFORM_PATH_SIZE_MAX) {
         error_code_set(ERROR_CODE_PATH_TOO_LONG);
         return string_make(NULL, 0);
     }
     return windows_text_write(destination, units, count);
+}
+
+/*
+ * Tells if a path names a batch file: its last part ends with `.bat` or `.cmd`, in each case of the letters.
+ * Windows ignores spaces and periods at the end of a file name, thus the function does also.
+ */
+static bool32 windows_path_is_batch(String path) {
+    static const char EXTENSIONS[2][4] = {{'.', 'b', 'a', 't'}, {'.', 'c', 'm', 'd'}};
+    usize end = path.size;
+
+    while ((end > 0) && ((path.data[end - 1] == ' ') || (path.data[end - 1] == '.'))) {
+        end -= 1;
+    }
+    if (end < sizeof(EXTENSIONS[0])) {
+        return FALSE;
+    }
+    for (usize index = 0; index < ARRAY_COUNT(EXTENSIONS); index += 1) {
+        bool32 equal = TRUE;
+
+        for (usize position = 0; position < sizeof(EXTENSIONS[0]); position += 1) {
+            char byte = path.data[end - sizeof(EXTENSIONS[0]) + position];
+
+            if ((byte >= 'A') && (byte <= 'Z')) {
+                byte = (char)(byte - 'A' + 'a');
+            }
+            equal = equal && (byte == EXTENSIONS[index][position]);
+        }
+        if (equal) {
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 /* Gives the number of bytes of the command line of a child, or `PLATFORM_SIZE_INVALID` on
@@ -1083,6 +1183,12 @@ static usize windows_child_line_size(String path, StringList arguments) {
     usize size;
 
     if (!windows_path_check(path)) {
+        return PLATFORM_SIZE_INVALID;
+    }
+    /* Windows starts a batch file with its command interpreter. That program reads the command line with rules
+     * of its own. Thus the child does not get the arguments as they are, and an argument can run as a command. */
+    if (windows_path_is_batch(path)) {
+        error_code_set(ERROR_CODE_SYSTEM_FAILED);
         return PLATFORM_SIZE_INVALID;
     }
     size = command_line_join_size(path, arguments);

@@ -125,6 +125,13 @@ endfunction()
 shmo_add_static_test(shmo_base_static_test base_layer_static_passes base_test.c)
 shmo_add_static_test(shmo_string_static_test string_functions_static_pass string_test.c)
 shmo_add_static_test(shmo_child_static_test child_functions_static_pass child_test.c)
+
+# The thread-local objects of these programs need an alignment of 4 bytes only. The second static program has
+# one object more. Thus one of the two has a thread-local block whose size is not a multiple of 8 bytes.
+shmo_add_test(shmo_thread_storage_test thread_storage_passes thread_storage_test.c)
+shmo_add_static_test(shmo_thread_storage_static_test thread_storage_static_passes thread_storage_test.c)
+shmo_add_static_test(shmo_thread_storage_odd_static_test thread_storage_odd_static_passes thread_storage_test.c)
+target_compile_definitions(shmo_thread_storage_odd_static_test PRIVATE TEST_THREAD_STORAGE_ODD)
 if(NOT CMAKE_CROSSCOMPILING)
     add_executable(shmo_c_runtime_static_test c_runtime_test.c)
     shmo_target_link(shmo_c_runtime_static_test STATIC C_RUNTIME)

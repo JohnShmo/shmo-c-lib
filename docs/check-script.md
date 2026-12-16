@@ -159,8 +159,11 @@ These rules apply:
 - Without `--commit`, the work tree must have no changes after the format step.
 - If the branch has no open pull request, the command must give `--title` and `--body-file`.
 - If the branch has an open pull request, the script only pushes the branch.
+- A submodule must have no change that is not in a commit of that submodule. The commit of the project holds only the commit of a submodule, thus it cannot contain such a change. This rule applies to `--commit` also.
 
 The script examines these rules before the build starts.
+
+A relative path of `--message-file` or of `--body-file` is a path from the current directory, also with `--root`.
 
 ## Tested files
 

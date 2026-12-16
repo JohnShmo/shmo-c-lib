@@ -99,7 +99,7 @@ io_close(file);
 | Failure of a read | Error code |
 | --- | --- |
 | The handle is `NULL`, or the destination has `NULL` data. | `ERROR_CODE_ARGUMENT_INVALID` |
-| The file is not open for a read. | `ERROR_CODE_ARGUMENT_INVALID` |
+| The file is not open for a read, or it is not open any more. | `ERROR_CODE_ARGUMENT_INVALID` |
 | An error of the system | `ERROR_CODE_SYSTEM_FAILED` |
 
 | Failure of `io_read_size` | Error code |
@@ -115,7 +115,7 @@ io_close(file);
 | Failure of `io_write` | Error code |
 | --- | --- |
 | The handle is `NULL`, or the bytes have `NULL` data and a size that is not zero. | `ERROR_CODE_ARGUMENT_INVALID` |
-| The file is not open for a write. | `ERROR_CODE_ARGUMENT_INVALID` |
+| The file is not open for a write, or it is not open any more. | `ERROR_CODE_ARGUMENT_INVALID` |
 | The device has no space for the bytes. | `ERROR_CODE_STORAGE_FULL` |
 | A different error of the system | `ERROR_CODE_SYSTEM_FAILED` |
 
@@ -263,7 +263,7 @@ The test `platform_streams_match` keeps the standard output and error streams in
 
 In the test `platform_input_matches`, the script writes the file `input.txt` with text that is not ASCII. The text has no line end. The script gives the file to the standard input stream of the program. The program reads the stream with `io_scan` and a destination of 7 bytes until the end. Then it writes the number of bytes, a colon, and the bytes with `io_print`. The script compares the output with the expected bytes.
 
-On Windows, the program reads the file. In WSL, the script `tests/wsl_run.py` puts the bytes in the shell command, and the program reads them from a pipe. Refer to [Build](build.md).
+On Windows, the program reads the file. In WSL, the script `tests/wsl_run.py` gets the option `--input`. It then puts the bytes in the shell command, and the program reads them from a pipe. Refer to [Build](build.md).
 
 No automatic test examines a console. To examine the output to a console, run the program in a console. The code page of the console must not be UTF-8.
 

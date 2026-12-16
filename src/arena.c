@@ -40,9 +40,15 @@ static bool32 arena_commit(Arena* arena, usize end) {
                                                                         : arena->reserved;
     }
     doubled = (arena->size > (arena->reserved / 2)) ? arena->reserved : (arena->size * 2);
-    if ((doubled > needed) && arena->commit(block, doubled)) {
-        arena->size = doubled;
-        return TRUE;
+    if (doubled > needed) {
+        ErrorCode code = error_code_get();
+
+        if (arena->commit(block, doubled)) {
+            arena->size = doubled;
+            return TRUE;
+        }
+        /* The bytes of the part can still become usable. The refusal of the larger size is not a failure. */
+        error_code_set(code);
     }
     if (!arena->commit(block, needed)) {
         return FALSE;

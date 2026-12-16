@@ -42,6 +42,11 @@ static const String TEST_WORDS[] = {
  * Common operations
  * ------------------------------------------------------------------------------------------ */
 
+/* The sizes of the random texts and patterns of the search test, and the number of its random cases. */
+#define TEST_FIND_TEXT_SIZE 96
+#define TEST_FIND_PATTERN_SIZE 24
+#define TEST_FIND_ROUNDS 40000
+
 static bool32 test_string_is(String text, const char* expected) {
     return (text.data != NULL) && string_match(text, string_from_terminated(expected));
 }
@@ -215,6 +220,92 @@ static bool32 test_find_check(void) {
     CHECK(string_find_last(none, none) == 0);
     CHECK(string_find_last(none, STRING_LITERAL("o")) == STRING_INDEX_NONE);
     CHECK(string_find_last(STRING_LITERAL("abb"), STRING_LITERAL("ab")) == 0);
+    return TRUE;
+}
+
+/* Gives the position of the first or of the last occurrence of a pattern: each position gets a comparison. */
+static usize test_find_plain(String text, String pattern, bool32 last) {
+    usize found = STRING_INDEX_NONE;
+
+    if (pattern.size > text.size) {
+        return STRING_INDEX_NONE;
+    }
+    for (usize index = 0; index <= (text.size - pattern.size); index += 1) {
+        if (test_bytes_match(text.data + index, pattern.data, pattern.size)) {
+            found = index;
+            if (!last) {
+                break;
+            }
+        }
+    }
+    return found;
+}
+
+/* Makes sure that the two search functions give the positions of the plain search. */
+static bool32 test_find_agrees(String text, String pattern) {
+    CHECK(string_find(text, pattern) == test_find_plain(text, pattern, FALSE));
+    CHECK(string_find_last(text, pattern) == test_find_plain(text, pattern, TRUE));
+    return TRUE;
+}
+
+/* Writes the bits of a number as the letters `a` and `b`. Gives the text. */
+static String test_letters_make(char* bytes, u32 bits, usize size) {
+    for (usize index = 0; index < size; index += 1) {
+        bytes[index] = (char)('a' + ((bits >> index) & 1u));
+    }
+    return string_make(bytes, size);
+}
+
+/*
+ * The search of a pattern of more than a few bytes examines no position two times. These tests compare it with
+ * the plain search. They use each pattern and each text of two letters up to a size. Then they use random texts
+ * that hold parts of their pattern.
+ */
+static bool32 test_find_long_check(void) {
+    static char textBytes[TEST_FIND_TEXT_SIZE];
+    static char patternBytes[TEST_FIND_PATTERN_SIZE];
+    u32 state = 0x9E3779B9u;
+
+    for (usize patternSize = 1; patternSize <= 7; patternSize += 1) {
+        for (u32 patternBits = 0; patternBits < (1u << patternSize); patternBits += 1) {
+            String pattern = test_letters_make(patternBytes, patternBits, patternSize);
+
+            for (usize textSize = 0; textSize <= 10; textSize += 1) {
+                for (u32 textBits = 0; textBits < (1u << textSize); textBits += 1) {
+                    CHECK(test_find_agrees(test_letters_make(textBytes, textBits, textSize), pattern));
+                }
+            }
+        }
+    }
+    for (usize round = 0; round < TEST_FIND_ROUNDS; round += 1) {
+        usize patternSize = 1 + (test_random_next(&state) % TEST_FIND_PATTERN_SIZE);
+        usize period = 1 + (test_random_next(&state) % patternSize);
+        usize letters = 1 + (test_random_next(&state) % 3);
+        usize textSize = test_random_next(&state) % (TEST_FIND_TEXT_SIZE + 1);
+        usize position = 0;
+
+        /* A pattern with a period, and sometimes one byte that breaks the period. */
+        for (usize index = 0; index < patternSize; index += 1) {
+            patternBytes[index] =
+                (index < period) ? (char)('a' + (test_random_next(&state) % letters)) : patternBytes[index - period];
+        }
+        if ((test_random_next(&state) % 3) == 0) {
+            patternBytes[test_random_next(&state) % patternSize] = 'z';
+        }
+        /* A text of parts of the pattern, with a different byte between some of them. */
+        while (position < textSize) {
+            usize start = test_random_next(&state) % patternSize;
+            usize size = MIN(1 + (test_random_next(&state) % (patternSize - start)), textSize - position);
+
+            memory_copy(textBytes + position, patternBytes + start, size);
+            position += size;
+            if ((position < textSize) && ((test_random_next(&state) % 4) == 0)) {
+                textBytes[position] = (char)('a' + (test_random_next(&state) % 4));
+                position += 1;
+            }
+        }
+        CHECK(test_find_agrees(string_make(textBytes, textSize), string_make(patternBytes, patternSize)));
+    }
     return TRUE;
 }
 
@@ -1290,6 +1381,7 @@ static TestFunction* const TESTS[] = {
     test_match_check,
     test_affix_check,
     test_find_check,
+    test_find_long_check,
     test_slice_check,
     test_trim_check,
     test_cut_check,

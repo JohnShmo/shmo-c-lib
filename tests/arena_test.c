@@ -436,10 +436,12 @@ static bool32 test_reserved_refused(void) {
     CHECK(arena_allocate(&arena, KILOBYTES(64), 1) != NULL);
 
     /* The function refuses two times the usable bytes. The arena then asks for the bytes that
-     * the part needs. */
+     * the part needs. The call gives the part, thus the error code of the refusal does not stay. */
+    error_code_set(ERROR_CODE_NONE);
     part = (u8*)arena_allocate(&arena, KILOBYTES(64), 1);
     CHECK((part == testReserved + KILOBYTES(64) + 1) && (arena.size == KILOBYTES(192)));
     CHECK(test_commits_are(SIZES, 4));
+    CHECK(error_code_get() == ERROR_CODE_NONE);
 
     /* The function refuses the two sizes. The arena does not change. */
     error_code_set(ERROR_CODE_NONE);

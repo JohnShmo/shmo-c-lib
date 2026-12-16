@@ -166,7 +166,7 @@ These paths are failures:
 
 Linux does not examine the bytes of a path. Thus, on Linux, a path that is not correct UTF-8 is a correct path.
 
-A path below a file, such as `notes.txt/part`, names nothing. On each system, a function gives the same result for it as for a path that does not exist.
+A path below a file, such as `notes.txt/part`, names nothing. So does the path of a file with a separator after it, such as `notes.txt/`. On each system, a function gives the same result for such a path as for a path that does not exist.
 
 The functions of the io module use the same rules for a path. Refer to [File input and output](file-io.md).
 
@@ -188,7 +188,7 @@ The type of `platform_memory_commit` is `ArenaCommitFunction`, thus an arena can
 | The system has no block of that size. | `ERROR_CODE_MEMORY_UNAVAILABLE` |
 | The commit gets a block that has `NULL` data, or a size that is larger than the block. | `ERROR_CODE_ARGUMENT_INVALID` |
 | The system does not make the bytes usable. | `ERROR_CODE_MEMORY_UNAVAILABLE` |
-| The release gets a block that has `NULL` data, or a block that the system does not know. | `ERROR_CODE_ARGUMENT_INVALID` |
+| The release gets a block that has `NULL` data, or a block that the system refuses. Windows refuses each block that it does not know. Linux refuses only a block that does not start at a page: the release of whole pages that have no block gives success. | `ERROR_CODE_ARGUMENT_INVALID` |
 
 ## Directories
 
@@ -418,13 +418,17 @@ Windows uses UTF-16 for each path, name, and value. `MultiByteToWideChar` change
 
 `platform_memory_allocate` calls `VirtualAlloc` with `MEM_RESERVE` and `MEM_COMMIT`. `platform_memory_reserve` calls it with `MEM_RESERVE` and `PAGE_NOACCESS`. `platform_memory_commit` calls it with `MEM_COMMIT` for the first bytes of the block. Windows keeps memory for a page only after `MEM_COMMIT`.
 
-`FindFirstFileW` gives the first entry when it opens the directory. Thus the state of a directory keeps the next entry until a read takes it.
+`FindFirstFileW` gives the first entry when it opens the directory. Thus the state of a directory keeps the next entry until a read takes it. The pattern of the search is the path, a `\` if the path does not end with a separator or with `:`, and `*`. Thus a drive with no separator, such as `E:`, is the work directory of that drive. A path with the prefix `\\?\` keeps its form.
+
+A read that gives a name also moves the search to the next entry. If the system fails in that move, the read still gives its name, and the state keeps the error code. Each later read of the directory, and each later call of the size function, then fails with that code. A name that UTF-8 cannot hold gives `ERROR_CODE_PATH_INVALID`, and the read goes to the entry after it. Thus a later read gives the names after such a name.
 
 `platform_process_path_get` changes each `\` in the path into `/`.
 
 The name of an environment variable that is not correct UTF-8 gives `ERROR_CODE_ARGUMENT_INVALID`. A value that UTF-8 cannot hold gives `ERROR_CODE_SYSTEM_FAILED`.
 
 `platform_child_start` makes the command line of the child with `command_line_join`. Refer to [Command line](command-line.md). The work block holds that command line. Windows accepts a command line of 32767 units or fewer, with the terminator. A longer command line gives `ERROR_CODE_INPUT_TOO_LARGE`.
+
+A path that ends with `.bat` or `.cmd` gives `ERROR_CODE_SYSTEM_FAILED` from `platform_child_start` and from its size function. The letters can have each case, and spaces and periods after the extension do not change the result. Windows starts such a batch file with its command interpreter. The command interpreter reads the command line with rules of its own. Thus the child does not get the arguments as they are, and an argument can run as a command.
 
 `CreateProcessW` gets the path of the file. Thus Windows does not search for the program. The child inherits copies of the three standard handles. The files that the library opens are not inheritable, thus the child gets no handle of them.
 
@@ -557,11 +561,11 @@ A program that links the static libraries without the C runtime library has no i
 | 32-bit ARM | After a control block of 8 bytes above the thread pointer | The private call `set_tls` (0x0F0005) |
 | RISC-V | At the thread pointer | The register `tp` |
 
-The size of each part is a multiple of the alignment of the segment. The function reads no thread-local object, thus it does not set the error code. If it cannot make the block, the process stops with the exit status 127.
+The thread pointer has the alignment of the segment, and the alignment of a pointer at least. On x64 and 32-bit x86, the block starts below the thread pointer. The distance is the size of the segment as a multiple of the alignment of the segment. The linker calculates the offsets of the objects with the same number. The function reads no thread-local object, thus it does not set the error code. If it cannot make the block, the process stops with the exit status 127.
 
 The library uses the initial-exec model of thread-local storage. The build gives the option `-ftls-model=initial-exec` to the C compiler. The code reads a thread-local object at an offset from the thread pointer. The dynamic loader writes that offset into the library when it loads the library. Thus the code makes no call to the dynamic loader.
 
-For some 32-bit ARM processors, the C compiler calls the function `__aeabi_read_tp` to read the thread pointer. The C runtime library usually supplies that function. `platform_linux_arm32.S` defines it as a hidden symbol. The function continues in a function that the kernel supplies at a constant address.
+For some 32-bit ARM processors, the C compiler calls the function `__aeabi_read_tp` to read the thread pointer. The C runtime library usually supplies that function. `platform_linux_arm32.S` defines it as a hidden symbol for the code of the library. `start_linux_arm32.S` defines a second hidden copy for the code of the executable, because a hidden symbol of the shared library is not visible to it. That copy is a weak symbol: in a program that links the static libraries, the copy of the library replaces it. The function continues in a function that the kernel supplies at a constant address.
 
 ### Memory, directories, and the process on Linux
 
