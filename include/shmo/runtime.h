@@ -20,7 +20,10 @@
 
 #include "shmo/base.h"
 
-#if defined(SHMO_RUNTIME_BUILD)
+#if defined(SHMO_STATIC)
+/** Marks a function of the runtime library. A static library and its program define `SHMO_STATIC`. */
+#define SHMO_RUNTIME_API
+#elif defined(SHMO_RUNTIME_BUILD)
 /** Marks a function of the runtime library. Its build defines `SHMO_RUNTIME_BUILD`. */
 #define SHMO_RUNTIME_API COMPILER_EXPORT
 #else

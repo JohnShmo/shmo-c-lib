@@ -27,6 +27,7 @@ The build makes three libraries.
 | `shmo` | Shared | The base layer, the arena, the strings, the command line, JSON, the files, and the platform layer |
 | `shmo_runtime` | Shared | The functions that the output of the C compiler needs: the memory functions, the helper functions for 64-bit integers, and on Windows the stack probe function. It also has the remainder of a floating-point division. Refer to [Base layer](base-layer.md). |
 | `shmo_start` | Static | The entry point of an executable, and the objects that each Windows image needs. Refer to [Platform layer](platform-layer.md). |
+| `shmo_static`, `shmo_runtime_static`, `shmo_start_static` | Static | The same functions as `shmo`, `shmo_runtime`, and `shmo_start`, for a program that needs no library of shmo when it runs. Refer to [Static libraries](#static-libraries). |
 
 On Windows, the files are `shmo.dll` and `shmo_runtime.dll`, with the import libraries `shmo.lib` and `shmo_runtime.lib`. GCC on Windows writes `libshmo.dll` and `libshmo.dll.a`. On Linux, the files are `libshmo.so` and `libshmo_runtime.so`.
 
@@ -40,6 +41,27 @@ An image is an executable or a shared library. An image that uses shmo has one o
 | With the C runtime library | `shmo` | The start code of the C runtime library. It calls the C function `main`. |
 
 An image with the C runtime library does not link `shmo_start` and does not include `shmo/start.h`. The C runtime library then supplies the memory functions and the helper functions to the code of that image. Thus the two libraries do not have objects with the same names in one image.
+
+### Static libraries
+
+The static libraries put the functions of shmo into the program. The program is then one file. It needs no library of shmo when it runs.
+
+| Form | Static libraries |
+| --- | --- |
+| Without the C runtime library | `shmo_start_static`, `shmo_static`, `shmo_runtime_static` |
+| With the C runtime library | `shmo_static` |
+
+These rules apply:
+
+- Each static library defines the macro `SHMO_STATIC` for itself and for each program that links it. A function then has no mark for import or export. Refer to [Base layer](base-layer.md#exported-functions).
+- A program that links the static libraries exports no function. The helper functions and the stack probe function also have no export.
+- Only `shmo_start_static` has the objects that each Windows image needs. A program with the C runtime library gets them from the C runtime library.
+- On Windows, `shmo_static` gives `kernel32` to the program.
+- The code has fixed addresses on Linux. Thus a program with the C runtime library that links `shmo_static` is not position-independent.
+- On Linux, a program without the C runtime library has no interpreter: the linker gets `--no-dynamic-linker`. The kernel starts the program, and `platform_process_run` makes its thread-local block. Refer to [Platform layer](platform-layer.md#thread-local-objects-on-linux).
+- A GNU linker reads each static library one time. The start library has objects that the other two need on Windows. Thus `shmo_target_link` gives the three libraries to such a linker as one group.
+
+On Windows, the files are `shmo_static.lib`, `shmo_runtime_static.lib`, and `shmo_start_static.lib`. GCC writes `libshmo_static.a` and the two others in the same form. On Linux, the files are `libshmo_static.a`, `libshmo_runtime_static.a`, and `libshmo_start_static.a`.
 
 ## Use in a project
 
@@ -59,6 +81,8 @@ shmo_target_link(tool)
 | --- | --- |
 | `shmo_target_link(target)` | Links `shmo`, `shmo_runtime`, and `shmo_start` to the target, and gives the target the build rules of an image without the C runtime library |
 | `shmo_target_link(target C_RUNTIME)` | Links only `shmo` to the target. The target uses the C runtime library. |
+| `shmo_target_link(target STATIC)` | Links the three static libraries to the target, and gives it the build rules of an image without the C runtime library |
+| `shmo_target_link(target STATIC C_RUNTIME)` | Links only `shmo_static` to the target. The target uses the C runtime library. On Linux, the target is not position-independent. |
 | `shmo_target_rules(target)` | Gives the target the build rules of an image without the C runtime library, and links no library |
 
 The option `SHMO_TESTS` adds the tests of shmo. Its default value is `ON` if shmo is the top project, and `OFF` if not.
@@ -132,6 +156,8 @@ The check script does these three steps for each available preset with one comma
 | `command_line_functions_pass` | Runs the tests of the command line functions |
 | `json_functions_pass` | Runs the tests of the JSON functions |
 | `c_runtime_program_passes` | Runs `shmo_c_runtime_test` |
+| `base_layer_static_passes`, `string_functions_static_pass`, `child_functions_static_pass` | Run the same tests in programs that link the static libraries |
+| `c_runtime_static_program_passes` | Runs `shmo_c_runtime_test` with `shmo_static` |
 | `child_functions_pass`, `child_streams_inherited` | Run `shmo_child_test`. Refer to [Platform layer](platform-layer.md#tests-of-other-programs). |
 | `arguments_<name>_pass` | Starts `shmo_argument_test` with arguments, and tells it which arguments to expect |
 | `arguments_<name>_fail` | Makes sure that `shmo_argument_test` finds an argument that is not correct |

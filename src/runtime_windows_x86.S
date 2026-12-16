@@ -75,8 +75,10 @@ ___chkstk_ms:
         popl    %ecx
         ret
 
+#if !defined(SHMO_STATIC)
         .section .drectve, "yn"
         .ascii  " -export:_chkstk -export:__chkstk_ms"
+#endif
 
 #else
 

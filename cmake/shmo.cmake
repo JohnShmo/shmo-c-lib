@@ -121,9 +121,38 @@ endfunction()
 #
 # With C_RUNTIME, the target uses the C runtime library and its start code. It gets only the
 # library shmo.
+#
+# With STATIC, the target gets the static libraries in place of the shared libraries, and needs no
+# library of shmo when it runs. With C_RUNTIME, it gets only shmo_static. On Linux, it is then not
+# position-independent, because the code of the static libraries has fixed addresses.
 function(shmo_target_link target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "C_RUNTIME" "" "")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "C_RUNTIME;STATIC" "" "")
     set_target_properties(${target} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    if(arg_STATIC)
+        if(arg_C_RUNTIME)
+            target_link_libraries(${target} PRIVATE shmo_static)
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE OFF)
+                target_link_options(${target} PRIVATE -no-pie)
+            endif()
+            return()
+        endif()
+        shmo_target_rules(${target})
+        if(CMAKE_C_COMPILER_LINKER_FRONTEND_VARIANT STREQUAL "MSVC")
+            target_link_libraries(${target} PRIVATE shmo_start_static shmo_static shmo_runtime_static)
+        else()
+            # A GNU linker reads each static library one time. The start library has the objects that
+            # the other two need on Windows, thus the linker reads the three as a group.
+            target_link_libraries(${target} PRIVATE
+                "$<LINK_GROUP:RESCAN,shmo_start_static,shmo_static,shmo_runtime_static>")
+        endif()
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            # The program has no interpreter. The kernel starts it, and the start code of shmo makes its
+            # thread-local block.
+            target_link_options(${target} PRIVATE LINKER:--no-dynamic-linker)
+        endif()
+        return()
+    endif()
     target_link_libraries(${target} PRIVATE shmo)
     if(arg_C_RUNTIME)
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

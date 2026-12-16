@@ -505,12 +505,16 @@ __declspec(noreturn) void __fastfail(unsigned int code);
  * standard library, thus runtime.c defines them.
  * ------------------------------------------------------------------------------------------ */
 
-#if defined(SHMO_RUNTIME_BUILD)
+#if defined(SHMO_RUNTIME_BUILD) && !defined(SHMO_STATIC)
 /** The runtime library defines the four functions, and exports them. */
 #define COMPILER_RUNTIME_EXPORT COMPILER_EXPORT
+/** Marks a helper function of the runtime library. The shared library exports it. */
+#define COMPILER_HELPER_EXPORT COMPILER_EXPORT
 #else
 /** An image that does not build the runtime library declares the four functions with no mark. */
 #define COMPILER_RUNTIME_EXPORT
+/** Marks a helper function of the runtime library. A static library exports nothing. */
+#define COMPILER_HELPER_EXPORT
 #endif
 
 #if !COMPILER_ASSEMBLY
@@ -674,9 +678,14 @@ COMPILER_RUNTIME_EXPORT int memcmp(const void* left, const void* right, COMPILER
  * @param name The name of the helper function without its first underscore.
  * @param size The number of bytes that the arguments use on the stack.
  */
+#if defined(SHMO_STATIC)
+#define COMPILER_HELPER_MSVC_ALIAS(name, size) \
+    COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/alternatename:__" #name "=__" #name "@" #size))
+#else
 #define COMPILER_HELPER_MSVC_ALIAS(name, size)                                                    \
     COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/alternatename:__" #name "=__" #name "@" #size)) \
     COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/export:__" #name))
+#endif
 
 #else
 

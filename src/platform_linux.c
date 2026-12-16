@@ -177,6 +177,8 @@
  */
 iptr linux_system_call(iptr number, iptr first, iptr second, iptr third, iptr fourth, iptr fifth, iptr sixth);
 
+static bool32 linux_result_is_error(iptr result);
+
 /* ---------------------------------------------------------------------------------------------
  * Process
  * ------------------------------------------------------------------------------------------ */
@@ -193,6 +195,206 @@ static const char* const* linuxEnvironment = NULL;
  * changes it when the program sets a variable. */
 extern COMPILER_WEAK char** environ;
 
+/* ---------------------------------------------------------------------------------------------
+ * Thread-local objects of a program that the dynamic loader does not start
+ * ------------------------------------------------------------------------------------------ */
+
+/* The types of the entries of the auxiliary vector after the environment on the first stack. */
+#define LINUX_AUXILIARY_END 0
+#define LINUX_AUXILIARY_PROGRAM_HEADERS 3
+#define LINUX_AUXILIARY_PROGRAM_HEADER_SIZE 4
+#define LINUX_AUXILIARY_PROGRAM_HEADER_COUNT 5
+
+/* The types of the program headers of an executable. */
+#define LINUX_SEGMENT_INTERPRETER 3
+#define LINUX_SEGMENT_PROGRAM_HEADERS 6
+#define LINUX_SEGMENT_THREAD_STORAGE 7
+
+/* The exit status of a program whose thread-local block the platform layer cannot make. */
+#define LINUX_EXIT_THREAD_STORAGE_FAILED 127
+
+/* A program header of an executable. A 32-bit processor has a different layout. */
+#if PLATFORM_POINTER_BITS == 64
+typedef struct LinuxProgramHeader {
+    u32 type;
+    u32 flags;
+    u64 offset;
+    u64 address;
+    u64 physicalAddress;
+    u64 fileSize;
+    u64 memorySize;
+    u64 alignment;
+} LinuxProgramHeader;
+#else
+typedef struct LinuxProgramHeader {
+    u32 type;
+    u32 offset;
+    u32 address;
+    u32 physicalAddress;
+    u32 fileSize;
+    u32 memorySize;
+    u32 flags;
+    u32 alignment;
+} LinuxProgramHeader;
+#endif
+
+/*
+ * The layout of the thread-local block. On x86, the block is below the thread pointer, and the
+ * thread pointer points to a word that holds its own address. On the other processors, the block
+ * is above the thread pointer, after a control block of a fixed size.
+ */
+#if PLATFORM_ARCH_X64 || PLATFORM_ARCH_X86
+#define LINUX_THREAD_BLOCK_BELOW 1
+#define LINUX_THREAD_CONTROL_SIZE (2u * sizeof(void*))
+#elif PLATFORM_ARCH_ARM64
+#define LINUX_THREAD_BLOCK_BELOW 0
+#define LINUX_THREAD_CONTROL_SIZE 16u
+#elif PLATFORM_ARCH_ARM32
+#define LINUX_THREAD_BLOCK_BELOW 0
+#define LINUX_THREAD_CONTROL_SIZE 8u
+#else
+#define LINUX_THREAD_BLOCK_BELOW 0
+#define LINUX_THREAD_CONTROL_SIZE 0u
+#endif
+
+#if PLATFORM_ARCH_X64
+/* The call `arch_prctl` and its operation that sets the base of the segment in fs. */
+#define LINUX_CALL_ARCHITECTURE_CONTROL 158
+#define LINUX_ARCHITECTURE_SET_FS 0x1002
+#elif PLATFORM_ARCH_X86
+/* The call `set_thread_area`, and the flags of its segment: 32-bit, a limit in pages, usable. */
+#define LINUX_CALL_THREAD_AREA_SET 243
+#define LINUX_THREAD_AREA_FLAGS 0x51u
+#define LINUX_THREAD_AREA_LIMIT 0xFFFFFu
+
+/* The description of a segment that `set_thread_area` reads. */
+typedef struct LinuxSegment {
+    u32 entry;
+    u32 base;
+    u32 limit;
+    u32 flags;
+} LinuxSegment;
+
+/* Loads a segment selector into gs. platform_linux_x86.S defines it. */
+void linux_thread_selector_set(u32 selector);
+#elif PLATFORM_ARCH_ARM32
+/* The private call of ARM that sets the thread pointer. */
+#define LINUX_CALL_THREAD_POINTER_SET 0x0F0005
+#else
+/* Writes the thread pointer register. The assembly file of the processor defines it. */
+void linux_thread_pointer_write(uptr pointer);
+#endif
+
+static uptr linux_align_up(uptr value, uptr alignment) { return (value + alignment - 1u) & ~(alignment - 1u); }
+
+/* Sets the thread pointer of the thread. Gives FALSE on failure. */
+static bool32 linux_thread_pointer_set(uptr pointer) {
+#if PLATFORM_ARCH_X64
+    return !linux_result_is_error(
+        linux_system_call(LINUX_CALL_ARCHITECTURE_CONTROL, LINUX_ARCHITECTURE_SET_FS, (iptr)pointer, 0, 0, 0, 0));
+#elif PLATFORM_ARCH_X86
+    LinuxSegment segment;
+
+    segment.entry = U32_MAX;
+    segment.base = (u32)pointer;
+    segment.limit = LINUX_THREAD_AREA_LIMIT;
+    segment.flags = LINUX_THREAD_AREA_FLAGS;
+    if (linux_result_is_error(linux_system_call(LINUX_CALL_THREAD_AREA_SET, (iptr)&segment, 0, 0, 0, 0, 0))) {
+        return FALSE;
+    }
+    /* The selector names the entry of the table, and the privilege level 3 of a program. */
+    linux_thread_selector_set((segment.entry << 3) | 3u);
+    return TRUE;
+#elif PLATFORM_ARCH_ARM32
+    return !linux_result_is_error(linux_system_call(LINUX_CALL_THREAD_POINTER_SET, (iptr)pointer, 0, 0, 0, 0, 0));
+#else
+    linux_thread_pointer_write(pointer);
+    return TRUE;
+#endif
+}
+
+/*
+ * Makes the thread-local block of the first thread, if the dynamic loader did not make it. The
+ * dynamic loader starts each program that has an interpreter. A program that links only static
+ * libraries has none, and the kernel starts it directly. The function then finds the segment of
+ * the thread-local objects, makes the block, copies the initial values, and sets the thread
+ * pointer. It does not use a thread-local object, thus it does not set the error code.
+ *
+ * @param environment The pointers to the environment variables on the first stack. The
+ *        auxiliary vector follows the null pointer after them.
+ * @return FALSE if the block is necessary and the function cannot make it.
+ */
+static bool32 linux_thread_storage_start(const char* const* environment) {
+    const uptr* auxiliary;
+    const LinuxProgramHeader* headers = NULL;
+    const LinuxProgramHeader* storage = NULL;
+    uptr headerSize = 0;
+    uptr headerCount = 0;
+    uptr bias = 0;
+    uptr alignment;
+    uptr size;
+    uptr base;
+    uptr pointer;
+    uptr start;
+    iptr result;
+
+    while (*environment != NULL) {
+        environment += 1;
+    }
+    for (auxiliary = (const uptr*)(environment + 1); auxiliary[0] != LINUX_AUXILIARY_END; auxiliary += 2) {
+        if (auxiliary[0] == LINUX_AUXILIARY_PROGRAM_HEADERS) {
+            headers = (const LinuxProgramHeader*)auxiliary[1];
+        } else if (auxiliary[0] == LINUX_AUXILIARY_PROGRAM_HEADER_SIZE) {
+            headerSize = auxiliary[1];
+        } else if (auxiliary[0] == LINUX_AUXILIARY_PROGRAM_HEADER_COUNT) {
+            headerCount = auxiliary[1];
+        }
+    }
+    if ((headers == NULL) || (headerSize != sizeof(LinuxProgramHeader))) {
+        return TRUE;
+    }
+    for (uptr index = 0; index < headerCount; index += 1) {
+        const LinuxProgramHeader* header = &headers[index];
+
+        if (header->type == LINUX_SEGMENT_INTERPRETER) {
+            return TRUE;
+        }
+        if (header->type == LINUX_SEGMENT_PROGRAM_HEADERS) {
+            bias = (uptr)headers - (uptr)header->address;
+        } else if (header->type == LINUX_SEGMENT_THREAD_STORAGE) {
+            storage = header;
+        }
+    }
+    if ((storage == NULL) || (storage->memorySize == 0)) {
+        return TRUE;
+    }
+
+    alignment = (storage->alignment > sizeof(void*)) ? (uptr)storage->alignment : sizeof(void*);
+    if ((alignment & (alignment - 1u)) != 0) {
+        return FALSE;
+    }
+    /* The block, the control block, and room to align the two. */
+    size = linux_align_up((uptr)storage->memorySize, alignment) + linux_align_up(LINUX_THREAD_CONTROL_SIZE, alignment) +
+           alignment;
+    result =
+        linux_system_call(LINUX_CALL_MEMORY_MAP, 0, (iptr)size, LINUX_MAP_READ_WRITE, LINUX_MAP_PRIVATE_NO_FILE, -1, 0);
+    if (linux_result_is_error(result)) {
+        return FALSE;
+    }
+    base = linux_align_up((uptr)result, alignment);
+#if LINUX_THREAD_BLOCK_BELOW
+    start = base;
+    pointer = start + linux_align_up((uptr)storage->memorySize, alignment);
+    *(uptr*)pointer = pointer;
+#else
+    pointer = base;
+    start = pointer + linux_align_up(LINUX_THREAD_CONTROL_SIZE, alignment);
+#endif
+    /* The memory map gives zero bytes. Thus only the initial values need a copy. */
+    memory_copy((void*)start, (const void*)((uptr)storage->address + bias), (usize)storage->fileSize);
+    return linux_thread_pointer_set(pointer);
+}
+
 /* The kernel puts the number of arguments at the start of the first stack. A pointer to each
  * argument follows, and then a null pointer. The pointers to the environment variables come
  * after it. */
@@ -206,6 +408,10 @@ void platform_process_run(PlatformMainFunction function, const void* stack) {
     count = (usize)words[0];
     texts = (const char* const*)(words + 1);
     linuxEnvironment = texts + count + 1;
+    /* The code reads no thread-local object before the block exists. */
+    if (!linux_thread_storage_start(linuxEnvironment)) {
+        platform_process_exit(LINUX_EXIT_THREAD_STORAGE_FAILED);
+    }
     if (count > PLATFORM_ARGUMENT_COUNT_MAX) {
         error_code_set(ERROR_CODE_ARGUMENTS_TOO_MANY);
         arguments = string_list_make(NULL, 0);

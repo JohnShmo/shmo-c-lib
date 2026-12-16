@@ -41,7 +41,9 @@ ___chkstk_ms:
         popq    %rcx
         ret
 
+#if !defined(SHMO_STATIC)
         .section .drectve, "yn"
         .ascii  " -export:__chkstk -export:___chkstk_ms"
+#endif
 
 #endif

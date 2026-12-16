@@ -26,7 +26,9 @@ __chkstk:
         b.gt    1b
         ret
 
+#if !defined(SHMO_STATIC)
         .section .drectve, "yn"
         .ascii  " -export:__chkstk"
+#endif
 
 #endif
