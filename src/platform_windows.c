@@ -26,19 +26,19 @@
  * a maximum of 3 bytes. A zero byte follows each argument. */
 #define WINDOWS_ARGUMENT_TEXT_SIZE ((WINDOWS_COMMAND_LINE_UNITS_MAX * 3) + PLATFORM_ARGUMENT_COUNT_MAX)
 
-/* The number of `String` objects that have sufficient bytes for the text of the arguments. */
-#define WINDOWS_ARGUMENT_TEXT_STRINGS ((WINDOWS_ARGUMENT_TEXT_SIZE + sizeof(String) - 1) / sizeof(String))
+/* The number of `string` objects that have sufficient bytes for the text of the arguments. */
+#define WINDOWS_ARGUMENT_TEXT_STRINGS ((WINDOWS_ARGUMENT_TEXT_SIZE + sizeof(string) - 1) / sizeof(string))
 
 STATIC_ASSERT(sizeof(WCHAR) == sizeof(u16), command_line_unit_size);
 
 /* The memory for the list of arguments and for the bytes of the arguments. */
-static String windowsArgumentStorage[PLATFORM_ARGUMENT_COUNT_MAX + WINDOWS_ARGUMENT_TEXT_STRINGS];
+static string windows_argument_storage[PLATFORM_ARGUMENT_COUNT_MAX + WINDOWS_ARGUMENT_TEXT_STRINGS];
 
 /*
  * Divides the command line of the process. A process that has too many arguments gets a list with
  * `NULL` data and the error code `ERROR_CODE_ARGUMENTS_TOO_MANY`.
  */
-static StringList windows_arguments_collect(void) {
+static string_list windows_arguments_collect(void) {
     const u16* text = (const u16*)GetCommandLineW();
     usize size = 0;
 
@@ -49,20 +49,20 @@ static StringList windows_arguments_collect(void) {
         error_code_set(ERROR_CODE_ARGUMENTS_TOO_MANY);
         return string_list_make(NULL, 0);
     }
-    return command_line_split(SPAN_FROM_ARRAY(windowsArgumentStorage), text, size);
+    return command_line_split(SPAN_FROM_ARRAY(windows_argument_storage), text, size);
 }
 
 /* ---------------------------------------------------------------------------------------------
  * Process
  * ------------------------------------------------------------------------------------------ */
 
-void platform_process_run(PlatformMainFunction function, const void* stack) {
+void platform_process_run(platform_main_function function, const void* stack) {
     UNUSED(stack);
     ASSERT_ALWAYS(function != NULL);
     platform_process_exit(function(windows_arguments_collect()));
 }
 
-void platform_process_exit(i32 exitCode) { ExitProcess((UINT)exitCode); }
+void platform_process_exit(i32 exit_code) { ExitProcess((UINT)exit_code); }
 
 /* ---------------------------------------------------------------------------------------------
  * Text and errors
@@ -82,8 +82,8 @@ void platform_process_exit(i32 exitCode) { ExitProcess((UINT)exitCode); }
 #define WINDOWS_TRANSFER_SIZE_MAX 0x40000000u
 
 /* Gives the error code that agrees with an error of the system. */
-static ErrorCode windows_error_code_get(DWORD error) {
-    ErrorCode code;
+static error_code windows_error_code_get(DWORD error) {
+    error_code code;
 
     switch (error) {
         /* Windows gives the directory error for a path below a file. */
@@ -134,7 +134,7 @@ static ErrorCode windows_error_code_get(DWORD error) {
 static void windows_error_set(DWORD error) { error_code_set(windows_error_code_get(error)); }
 
 /* Examines the text of a path. Sets the error code and gives FALSE if the path is not correct. */
-static bool32 windows_path_check(String path) {
+static bool32 windows_path_check(string path) {
     if ((path.data == NULL) && (path.size > 0)) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return FALSE;
@@ -158,7 +158,7 @@ static bool32 windows_path_check(String path) {
 
 /* Changes a path into UTF-16 with a terminator. `units` has `WINDOWS_PATH_UNITS` units.
  * Gives the number of units without the terminator, or 0 on failure. */
-static usize windows_path_convert(WCHAR* units, String path) {
+static usize windows_path_convert(WCHAR* units, string path) {
     int count;
 
     if (!windows_path_check(path)) {
@@ -191,7 +191,7 @@ static usize windows_text_size(const WCHAR* units, usize count) {
 }
 
 /* Writes UTF-16 text into a destination as UTF-8. Gives the result, or `NULL` data on failure. */
-static String windows_text_write(Span destination, const WCHAR* units, usize count) {
+static string windows_text_write(span destination, const WCHAR* units, usize count) {
     usize size;
 
     if (destination.data == NULL) {
@@ -253,14 +253,14 @@ static bool32 windows_path_is_directory(const WCHAR* units) {
  * Files
  * ------------------------------------------------------------------------------------------ */
 
-static IoFile windows_file_make(HANDLE handle) {
-    IoFile file;
+static io_file windows_file_make(HANDLE handle) {
+    io_file file;
 
     file.handle = handle;
     return file;
 }
 
-IoFile io_open(String path, IoFileMode mode) {
+io_file io_open(string path, io_file_mode mode) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count = windows_path_convert(units, path);
     DWORD access;
@@ -301,7 +301,7 @@ IoFile io_open(String path, IoFileMode mode) {
     return windows_file_make(handle);
 }
 
-bool32 io_close(IoFile file) {
+bool32 io_close(io_file file) {
     if (file.handle == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return FALSE;
@@ -313,7 +313,7 @@ bool32 io_close(IoFile file) {
     return TRUE;
 }
 
-usize io_read_size(IoFile file) {
+usize io_read_size(io_file file) {
     LARGE_INTEGER size;
     LARGE_INTEGER position;
     LARGE_INTEGER zero;
@@ -346,22 +346,22 @@ usize io_read_size(IoFile file) {
 /* The bytes of console input that a read converted to UTF-8 and did not give yet. A console
  * gives a full line of text. A small destination then gets the line in parts. The extra unit
  * holds the second unit of a surrogate pair. */
-static char windowsConsoleBytes[(WINDOWS_CONSOLE_CHUNK_SIZE + 1) * 3];
+static char windows_console_bytes[(WINDOWS_CONSOLE_CHUNK_SIZE + 1) * 3];
 
 /* The position of the first byte that a read did not give, and the end of the bytes. */
-static usize windowsConsoleStart = 0;
-static usize windowsConsoleEnd = 0;
+static usize windows_console_start = 0;
+static usize windows_console_end = 0;
 
 /* Tells if the next unit of the console is the first unit of a line. */
-static bool32 windowsConsoleLineStart = TRUE;
+static bool32 windows_console_line_start = TRUE;
 
 /* Reads text from a console in UTF-16, and gives it as UTF-8. A unit that is not a correct
  * character shows as U+FFFD. The character Ctrl+Z at the start of a line ends the input. */
-static String windows_console_read(Span destination, HANDLE console) {
+static string windows_console_read(span destination, HANDLE console) {
     WCHAR units[WINDOWS_CONSOLE_CHUNK_SIZE + 1];
     usize size;
 
-    if (windowsConsoleStart == windowsConsoleEnd) {
+    if (windows_console_start == windows_console_end) {
         DWORD count = 0;
         int bytes;
 
@@ -380,26 +380,26 @@ static String windows_console_read(Span destination, HANDLE console) {
             }
             count += extra;
         }
-        if ((count == 0) || (windowsConsoleLineStart && (units[0] == 0x1A))) {
+        if ((count == 0) || (windows_console_line_start && (units[0] == 0x1A))) {
             return string_make((const char*)destination.data, 0);
         }
-        windowsConsoleLineStart = (units[count - 1] == '\n');
-        bytes = WideCharToMultiByte(CP_UTF8, 0, units, (int)count, windowsConsoleBytes,
-                                    (int)sizeof(windowsConsoleBytes), NULL, NULL);
+        windows_console_line_start = (units[count - 1] == '\n');
+        bytes = WideCharToMultiByte(CP_UTF8, 0, units, (int)count, windows_console_bytes,
+                                    (int)sizeof(windows_console_bytes), NULL, NULL);
         if (bytes <= 0) {
             error_code_set(ERROR_CODE_SYSTEM_FAILED);
             return string_make(NULL, 0);
         }
-        windowsConsoleStart = 0;
-        windowsConsoleEnd = (usize)bytes;
+        windows_console_start = 0;
+        windows_console_end = (usize)bytes;
     }
-    size = MIN(destination.size, windowsConsoleEnd - windowsConsoleStart);
-    memory_copy(destination.data, windowsConsoleBytes + windowsConsoleStart, size);
-    windowsConsoleStart += size;
+    size = MIN(destination.size, windows_console_end - windows_console_start);
+    memory_copy(destination.data, windows_console_bytes + windows_console_start, size);
+    windows_console_start += size;
     return string_make((const char*)destination.data, size);
 }
 
-String io_read(Span destination, IoFile file) {
+string io_read(span destination, io_file file) {
     DWORD request = (DWORD)MIN(destination.size, WINDOWS_TRANSFER_SIZE_MAX);
     DWORD count = 0;
     DWORD mode;
@@ -429,7 +429,7 @@ String io_read(Span destination, IoFile file) {
 }
 
 /* Writes text to a console in UTF-16. A byte that is not correct UTF-8 shows as U+FFFD. */
-static bool32 windows_console_write(HANDLE console, String bytes) {
+static bool32 windows_console_write(HANDLE console, string bytes) {
     WCHAR units[WINDOWS_CONSOLE_CHUNK_SIZE];
     usize start = 0;
 
@@ -470,7 +470,7 @@ static bool32 windows_console_write(HANDLE console, String bytes) {
     return TRUE;
 }
 
-bool32 io_write(IoFile file, String bytes) {
+bool32 io_write(io_file file, string bytes) {
     DWORD mode;
     usize total = 0;
 
@@ -509,7 +509,7 @@ bool32 io_write(IoFile file, String bytes) {
     return TRUE;
 }
 
-bool32 io_remove(String path) {
+bool32 io_remove(string path) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count = windows_path_convert(units, path);
 
@@ -535,7 +535,7 @@ bool32 io_remove(String path) {
  * Standard streams
  * ------------------------------------------------------------------------------------------ */
 
-IoFile io_stream_get(IoStream stream) {
+io_file io_stream_get(io_stream stream) {
     HANDLE handle;
 
     if (stream == IO_STREAM_INPUT) {
@@ -560,7 +560,7 @@ IoFile io_stream_get(IoStream stream) {
  * ------------------------------------------------------------------------------------------ */
 
 /* Gets a block of addresses with the kind of allocation and the access rights of its pages. */
-static Span windows_memory_get(usize size, DWORD allocation, DWORD protection) {
+static span windows_memory_get(usize size, DWORD allocation, DWORD protection) {
     void* data;
 
     if (size == 0) {
@@ -575,11 +575,11 @@ static Span windows_memory_get(usize size, DWORD allocation, DWORD protection) {
     return memory_span_make(data, size);
 }
 
-Span platform_memory_allocate(usize size) { return windows_memory_get(size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); }
+span platform_memory_allocate(usize size) { return windows_memory_get(size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); }
 
-Span platform_memory_reserve(usize size) { return windows_memory_get(size, MEM_RESERVE, PAGE_NOACCESS); }
+span platform_memory_reserve(usize size) { return windows_memory_get(size, MEM_RESERVE, PAGE_NOACCESS); }
 
-bool32 platform_memory_commit(Span block, usize size) {
+bool32 platform_memory_commit(span block, usize size) {
     if ((block.data == NULL) || (size == 0) || (size > block.size)) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return FALSE;
@@ -591,7 +591,7 @@ bool32 platform_memory_commit(Span block, usize size) {
     return TRUE;
 }
 
-bool32 platform_memory_release(Span block) {
+bool32 platform_memory_release(span block) {
     if ((block.data == NULL) || !VirtualFree(block.data, 0, MEM_RELEASE)) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return FALSE;
@@ -605,15 +605,15 @@ bool32 platform_memory_release(Span block) {
 
 /* The state of an open directory. `FindFirstFileW` gives the first entry, thus the state keeps
  * the next entry until a read takes it. */
-typedef struct WindowsDirectory {
+typedef struct windows_directory {
     HANDLE search;
-    bool32 hasEntry;
+    bool32 has_entry;
     /* The code of an error of the system that stopped the search, or `ERROR_CODE_NONE`. Each later read gives it. */
-    ErrorCode failure;
+    error_code failure;
     WIN32_FIND_DATAW entry;
-} WindowsDirectory;
+} windows_directory;
 
-PlatformPathKind platform_path_kind_get(String path) {
+platform_path_kind platform_path_kind_get(string path) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count = windows_path_convert(units, path);
     DWORD attributes;
@@ -636,15 +636,15 @@ PlatformPathKind platform_path_kind_get(String path) {
     return ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) ? PLATFORM_PATH_KIND_DIRECTORY : PLATFORM_PATH_KIND_FILE;
 }
 
-usize platform_directory_open_size(String path) {
+usize platform_directory_open_size(string path) {
     if (!windows_path_check(path)) {
         return PLATFORM_SIZE_INVALID;
     }
-    return sizeof(WindowsDirectory);
+    return sizeof(windows_directory);
 }
 
-static PlatformDirectory windows_directory_make(WindowsDirectory* state) {
-    PlatformDirectory directory;
+static platform_directory windows_directory_make(windows_directory* state) {
+    platform_directory directory;
 
     directory.handle = state;
     return directory;
@@ -660,11 +660,11 @@ static bool32 windows_name_is_special(const WCHAR* name) {
  * ends the search, and the state keeps its code. The function does not set the error code of the thread: the call
  * that gave the entry before has its result.
  */
-static void windows_directory_advance(WindowsDirectory* state) {
+static void windows_directory_advance(windows_directory* state) {
     if (!FindNextFileW(state->search, &state->entry)) {
         DWORD error = GetLastError();
 
-        state->hasEntry = FALSE;
+        state->has_entry = FALSE;
         if (error != ERROR_NO_MORE_FILES) {
             state->failure = windows_error_code_get(error);
         }
@@ -672,15 +672,15 @@ static void windows_directory_advance(WindowsDirectory* state) {
 }
 
 /* Moves to the next entry that is not `.` or `..`. */
-static void windows_directory_skip(WindowsDirectory* state) {
-    while (state->hasEntry && windows_name_is_special(state->entry.cFileName)) {
+static void windows_directory_skip(windows_directory* state) {
+    while (state->has_entry && windows_name_is_special(state->entry.cFileName)) {
         windows_directory_advance(state);
     }
 }
 
-PlatformDirectory platform_directory_open(Span destination, String path) {
+platform_directory platform_directory_open(span destination, string path) {
     WCHAR units[WINDOWS_PATH_UNITS];
-    WindowsDirectory state;
+    windows_directory state;
     usize count;
     DWORD attributes;
 
@@ -692,11 +692,11 @@ PlatformDirectory platform_directory_open(Span destination, String path) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return windows_directory_make(NULL);
     }
-    if (destination.size < sizeof(WindowsDirectory)) {
+    if (destination.size < sizeof(windows_directory)) {
         error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
         return windows_directory_make(NULL);
     }
-    if (((uptr)destination.data % COMPILER_ALIGN_OF(WindowsDirectory)) != 0) {
+    if (((uptr)destination.data % COMPILER_ALIGN_OF(windows_directory)) != 0) {
         error_code_set(ERROR_CODE_SPAN_MISALIGNED);
         return windows_directory_make(NULL);
     }
@@ -729,7 +729,7 @@ PlatformDirectory platform_directory_open(Span destination, String path) {
     units[count + 1] = 0;
 
     state.search = FindFirstFileW(units, &state.entry);
-    state.hasEntry = TRUE;
+    state.has_entry = TRUE;
     state.failure = ERROR_CODE_NONE;
     if (state.search == INVALID_HANDLE_VALUE) {
         DWORD error = GetLastError();
@@ -739,7 +739,7 @@ PlatformDirectory platform_directory_open(Span destination, String path) {
             windows_error_set(error);
             return windows_directory_make(NULL);
         }
-        state.hasEntry = FALSE;
+        state.has_entry = FALSE;
     }
     windows_directory_skip(&state);
     if (state.failure != ERROR_CODE_NONE) {
@@ -750,11 +750,11 @@ PlatformDirectory platform_directory_open(Span destination, String path) {
         return windows_directory_make(NULL);
     }
     memory_copy(destination.data, &state, sizeof(state));
-    return windows_directory_make((WindowsDirectory*)destination.data);
+    return windows_directory_make((windows_directory*)destination.data);
 }
 
 /* Gives the number of units in the name of the next entry. */
-static usize windows_directory_name_units(const WindowsDirectory* state) {
+static usize windows_directory_name_units(const windows_directory* state) {
     usize count = 0;
 
     while ((count < MAX_PATH) && (state->entry.cFileName[count] != 0)) {
@@ -763,8 +763,8 @@ static usize windows_directory_name_units(const WindowsDirectory* state) {
     return count;
 }
 
-usize platform_directory_read_size(PlatformDirectory directory) {
-    WindowsDirectory* state = (WindowsDirectory*)directory.handle;
+usize platform_directory_read_size(platform_directory directory) {
+    windows_directory* state = (windows_directory*)directory.handle;
 
     if (state == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -774,15 +774,15 @@ usize platform_directory_read_size(PlatformDirectory directory) {
         error_code_set(state->failure);
         return PLATFORM_SIZE_INVALID;
     }
-    if (!state->hasEntry) {
+    if (!state->has_entry) {
         return 0;
     }
     return windows_text_size(state->entry.cFileName, windows_directory_name_units(state));
 }
 
-String platform_directory_read(Span destination, PlatformDirectory directory) {
-    WindowsDirectory* state = (WindowsDirectory*)directory.handle;
-    String name;
+string platform_directory_read(span destination, platform_directory directory) {
+    windows_directory* state = (windows_directory*)directory.handle;
+    string name;
 
     if ((state == NULL) || (destination.data == NULL)) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -792,7 +792,7 @@ String platform_directory_read(Span destination, PlatformDirectory directory) {
         error_code_set(state->failure);
         return string_make(NULL, 0);
     }
-    if (!state->hasEntry) {
+    if (!state->has_entry) {
         return string_make((const char*)destination.data, 0);
     }
     name = windows_text_write(destination, state->entry.cFileName, windows_directory_name_units(state));
@@ -806,8 +806,8 @@ String platform_directory_read(Span destination, PlatformDirectory directory) {
     return name;
 }
 
-bool32 platform_directory_close(PlatformDirectory directory) {
-    WindowsDirectory* state = (WindowsDirectory*)directory.handle;
+bool32 platform_directory_close(platform_directory directory) {
+    windows_directory* state = (windows_directory*)directory.handle;
 
     if (state == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -818,7 +818,7 @@ bool32 platform_directory_close(PlatformDirectory directory) {
         return FALSE;
     }
     state->search = INVALID_HANDLE_VALUE;
-    state->hasEntry = FALSE;
+    state->has_entry = FALSE;
     return TRUE;
 }
 
@@ -863,7 +863,7 @@ usize platform_process_path_get_size(void) {
     return size;
 }
 
-String platform_process_path_get(Span destination) {
+string platform_process_path_get(span destination) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count;
     usize size;
@@ -889,7 +889,7 @@ String platform_process_path_get(Span destination) {
 
 /* Gets the value of an environment variable in UTF-16. `value` has `WINDOWS_VARIABLE_UNITS`
  * units. Gives the number of units, or `PLATFORM_SIZE_INVALID` on failure. */
-static usize windows_variable_units(WCHAR* value, String name) {
+static usize windows_variable_units(WCHAR* value, string name) {
     WCHAR units[WINDOWS_PATH_UNITS];
     int count;
     DWORD size;
@@ -930,7 +930,7 @@ static usize windows_variable_units(WCHAR* value, String name) {
     return size;
 }
 
-usize platform_environment_get_size(String name) {
+usize platform_environment_get_size(string name) {
     WCHAR value[WINDOWS_VARIABLE_UNITS];
     usize count = windows_variable_units(value, name);
     usize size;
@@ -945,10 +945,10 @@ usize platform_environment_get_size(String name) {
     return size;
 }
 
-String platform_environment_get(Span destination, String name) {
+string platform_environment_get(span destination, string name) {
     WCHAR value[WINDOWS_VARIABLE_UNITS];
     usize count;
-    String result;
+    string result;
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -971,7 +971,7 @@ String platform_environment_get(Span destination, String name) {
 
 /* The C runtime library gives the arguments in the code page of the system, not in UTF-8. Thus
  * the function divides the command line of the process as `platform_process_run` does. */
-StringList platform_process_arguments_make(i32 count, const char* const* texts) {
+string_list platform_process_arguments_make(i32 count, const char* const* texts) {
     UNUSED(texts);
     if (count < 0) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -1012,56 +1012,56 @@ static bool32 windows_path_is_file(const WCHAR* units) {
 
 /* Writes a directory, a separator, and a name into `units`, which has `WINDOWS_PATH_UNITS` units.
  * Gives FALSE if the path is too long. */
-static bool32 windows_path_join(WCHAR* units, const WCHAR* directory, usize directoryCount, const WCHAR* name,
-                                usize nameCount) {
-    usize count = directoryCount;
-    bool32 separator = (directoryCount > 0) && !windows_unit_is_separator(directory[directoryCount - 1]);
+static bool32 windows_path_join(WCHAR* units, const WCHAR* directory, usize directory_count, const WCHAR* name,
+                                usize name_count) {
+    usize count = directory_count;
+    bool32 separator = (directory_count > 0) && !windows_unit_is_separator(directory[directory_count - 1]);
 
-    if ((directoryCount + (separator ? 1u : 0u) + nameCount) >= WINDOWS_PATH_UNITS) {
+    if ((directory_count + (separator ? 1u : 0u) + name_count) >= WINDOWS_PATH_UNITS) {
         return FALSE;
     }
-    memory_copy(units, directory, directoryCount * sizeof(WCHAR));
+    memory_copy(units, directory, directory_count * sizeof(WCHAR));
     if (separator) {
         units[count] = L'\\';
         count += 1;
     }
-    memory_copy(units + count, name, nameCount * sizeof(WCHAR));
-    units[count + nameCount] = 0;
+    memory_copy(units + count, name, name_count * sizeof(WCHAR));
+    units[count + name_count] = 0;
     return TRUE;
 }
 
 /* Finds the executable file of a program in UTF-16. `result` has `WINDOWS_PATH_UNITS` units.
  * The character `/` divides the parts of the result. Gives the number of units, or 0 on failure. */
-static usize windows_program_units(WCHAR* result, String name) {
-    WCHAR nameUnits[WINDOWS_PATH_UNITS];
+static usize windows_program_units(WCHAR* result, string name) {
+    WCHAR name_units[WINDOWS_PATH_UNITS];
     WCHAR directories[WINDOWS_VARIABLE_UNITS];
-    usize nameCount = windows_path_convert(nameUnits, name);
-    bool32 isPath = FALSE;
+    usize name_count = windows_path_convert(name_units, name);
+    bool32 is_path = FALSE;
     usize count = 0;
     DWORD size;
 
-    if (nameCount == 0) {
+    if (name_count == 0) {
         return 0;
     }
-    if (!windows_name_has_extension(nameUnits, nameCount)) {
-        if ((nameCount + WINDOWS_PROGRAM_EXTENSION_UNITS) >= WINDOWS_PATH_UNITS) {
+    if (!windows_name_has_extension(name_units, name_count)) {
+        if ((name_count + WINDOWS_PROGRAM_EXTENSION_UNITS) >= WINDOWS_PATH_UNITS) {
             error_code_set(ERROR_CODE_PATH_TOO_LONG);
             return 0;
         }
-        memory_copy(nameUnits + nameCount, WINDOWS_PROGRAM_EXTENSION, sizeof(WINDOWS_PROGRAM_EXTENSION));
-        nameCount += WINDOWS_PROGRAM_EXTENSION_UNITS;
+        memory_copy(name_units + name_count, WINDOWS_PROGRAM_EXTENSION, sizeof(WINDOWS_PROGRAM_EXTENSION));
+        name_count += WINDOWS_PROGRAM_EXTENSION_UNITS;
     }
-    for (usize index = 0; index < nameCount; index += 1) {
-        isPath = isPath || windows_unit_is_separator(nameUnits[index]);
+    for (usize index = 0; index < name_count; index += 1) {
+        is_path = is_path || windows_unit_is_separator(name_units[index]);
     }
 
-    if (isPath) {
-        if (!windows_path_is_file(nameUnits)) {
+    if (is_path) {
+        if (!windows_path_is_file(name_units)) {
             error_code_set(ERROR_CODE_FILE_NOT_FOUND);
             return 0;
         }
-        memory_copy(result, nameUnits, (nameCount + 1) * sizeof(WCHAR));
-        count = nameCount;
+        memory_copy(result, name_units, (name_count + 1) * sizeof(WCHAR));
+        count = name_count;
     } else {
         usize start = 0;
 
@@ -1084,7 +1084,8 @@ static usize windows_program_units(WCHAR* result, String name) {
                 first += 1;
                 last -= 1;
             }
-            if ((last > first) && windows_path_join(result, directories + first, last - first, nameUnits, nameCount) &&
+            if ((last > first) &&
+                windows_path_join(result, directories + first, last - first, name_units, name_count) &&
                 windows_path_is_file(result)) {
                 while (result[count] != 0) {
                     count += 1;
@@ -1105,7 +1106,7 @@ static usize windows_program_units(WCHAR* result, String name) {
     return count;
 }
 
-usize platform_program_find_size(String name) {
+usize platform_program_find_size(string name) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count = windows_program_units(units, name);
     usize size;
@@ -1121,7 +1122,7 @@ usize platform_program_find_size(String name) {
     return size;
 }
 
-String platform_program_find(Span destination, String name) {
+string platform_program_find(span destination, string name) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count;
     usize size;
@@ -1149,7 +1150,7 @@ String platform_program_find(Span destination, String name) {
  * Tells if a path names a batch file: its last part ends with `.bat` or `.cmd`, in each case of the letters.
  * Windows ignores spaces and periods at the end of a file name, thus the function does also.
  */
-static bool32 windows_path_is_batch(String path) {
+static bool32 windows_path_is_batch(string path) {
     static const char EXTENSIONS[2][4] = {{'.', 'b', 'a', 't'}, {'.', 'c', 'm', 'd'}};
     usize end = path.size;
 
@@ -1179,7 +1180,7 @@ static bool32 windows_path_is_batch(String path) {
 
 /* Gives the number of bytes of the command line of a child, or `PLATFORM_SIZE_INVALID` on
  * failure. The command line starts with the path. */
-static usize windows_child_line_size(String path, StringList arguments) {
+static usize windows_child_line_size(string path, string_list arguments) {
     usize size;
 
     if (!windows_path_check(path)) {
@@ -1205,7 +1206,7 @@ static usize windows_child_line_size(String path, StringList arguments) {
     return size;
 }
 
-usize platform_child_start_size(String path, StringList arguments) { return windows_child_line_size(path, arguments); }
+usize platform_child_start_size(string path, string_list arguments) { return windows_child_line_size(path, arguments); }
 
 /* Gives a copy of a standard handle that the child can inherit, or NULL. */
 static HANDLE windows_handle_inheritable(DWORD stream) {
@@ -1227,14 +1228,14 @@ static void windows_handle_close(HANDLE handle) {
     }
 }
 
-static PlatformChild windows_child_make(HANDLE handle) {
-    PlatformChild child;
+static platform_child windows_child_make(HANDLE handle) {
+    platform_child child;
 
     child.handle = handle;
     return child;
 }
 
-PlatformChild platform_child_start(Span destination, String path, StringList arguments) {
+platform_child platform_child_start(span destination, string path, string_list arguments) {
     WCHAR application[WINDOWS_PATH_UNITS];
     STARTUPINFOW startup;
     PROCESS_INFORMATION information;
@@ -1298,11 +1299,11 @@ PlatformChild platform_child_start(Span destination, String path, StringList arg
     return windows_child_make(information.hProcess);
 }
 
-bool32 platform_child_wait(PlatformChild child, i32* exitStatus) {
+bool32 platform_child_wait(platform_child child, i32* exit_status) {
     DWORD status = 0;
     bool32 success;
 
-    if ((child.handle == NULL) || (exitStatus == NULL)) {
+    if ((child.handle == NULL) || (exit_status == NULL)) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         if (child.handle != NULL) {
             CloseHandle(child.handle);
@@ -1316,6 +1317,6 @@ bool32 platform_child_wait(PlatformChild child, i32* exitStatus) {
         error_code_set(ERROR_CODE_SYSTEM_FAILED);
         return FALSE;
     }
-    *exitStatus = (i32)status;
+    *exit_status = (i32)status;
     return TRUE;
 }

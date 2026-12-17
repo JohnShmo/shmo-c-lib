@@ -50,10 +50,10 @@
 #define TEST_MODE_FAILED 100
 
 /* The bytes of the file that the tests write and read. */
-static u8 testSource[TEST_LARGE_SIZE + 1];
+static u8 test_source[TEST_LARGE_SIZE + 1];
 
 /* The destination of each read. */
-static u8 testDestination[TEST_LARGE_SIZE + 16];
+static u8 test_destination_bytes[TEST_LARGE_SIZE + 16];
 
 /* The name of a file in the test of the names. The characters have 2, 3, and 4 bytes in UTF-8. */
 #define TEST_NAME_CHARACTERS "\xc3\xa9\xe4\xb8\xad\xf0\x9f\x98\x80"
@@ -62,13 +62,15 @@ static u8 testDestination[TEST_LARGE_SIZE + 16];
  * Common operations
  * ------------------------------------------------------------------------------------------ */
 
-static Span test_destination(usize size) { return memory_span_make(testDestination, size); }
+static span test_destination(usize size) { return memory_span_make(test_destination_bytes, size); }
 
-static void test_destination_guard(void) { memory_fill(testDestination, TEST_GUARD, sizeof(testDestination)); }
+static void test_destination_guard(void) {
+    memory_fill(test_destination_bytes, TEST_GUARD, sizeof(test_destination_bytes));
+}
 
 static bool32 test_destination_is_guard(void) {
-    for (usize index = 0; index < sizeof(testDestination); index += 1) {
-        if (testDestination[index] != TEST_GUARD) {
+    for (usize index = 0; index < sizeof(test_destination_bytes); index += 1) {
+        if (test_destination_bytes[index] != TEST_GUARD) {
             return FALSE;
         }
     }
@@ -82,12 +84,12 @@ static void test_source_fill(usize size) {
         state ^= state << 13;
         state ^= state >> 17;
         state ^= state << 5;
-        testSource[index] = (u8)state;
+        test_source[index] = (u8)state;
     }
 }
 
-static bool32 test_file_write(String path, String bytes) {
-    IoFile file = io_open(path, IO_FILE_MODE_WRITE);
+static bool32 test_file_write(string path, string bytes) {
+    io_file file = io_open(path, IO_FILE_MODE_WRITE);
 
     if (file.handle == NULL) {
         return FALSE;
@@ -99,28 +101,28 @@ static bool32 test_file_write(String path, String bytes) {
     return io_close(file);
 }
 
-/* Reads a full file into the destination of the tests. Gives a `String` that has `NULL` data on failure. */
-static String test_file_read(String path) {
-    IoFile file = io_open(path, IO_FILE_MODE_READ);
-    String bytes;
+/* Reads a full file into the destination of the tests. Gives a `string` that has `NULL` data on failure. */
+static string test_file_read(string path) {
+    io_file file = io_open(path, IO_FILE_MODE_READ);
+    string bytes;
 
     if (file.handle == NULL) {
         return string_make(NULL, 0);
     }
-    bytes = io_read(test_destination(sizeof(testDestination)), file);
+    bytes = io_read(test_destination(sizeof(test_destination_bytes)), file);
     io_close(file);
     return bytes;
 }
 
-static bool32 test_failure_is(bool32 failed, ErrorCode code) {
+static bool32 test_failure_is(bool32 failed, error_code code) {
     bool32 result = failed && (error_code_get() == code);
 
     error_code_set(ERROR_CODE_NONE);
     return result;
 }
 
-static bool32 test_open_fails(String path, IoFileMode mode, ErrorCode code) {
-    IoFile file = io_open(path, mode);
+static bool32 test_open_fails(string path, io_file_mode mode, error_code code) {
+    io_file file = io_open(path, mode);
 
     return test_failure_is(file.handle == NULL, code);
 }
@@ -132,27 +134,27 @@ static bool32 test_open_fails(String path, IoFileMode mode, ErrorCode code) {
 /* Writes and reads files of different sizes. */
 static bool32 test_files_sizes(void) {
     static const usize SIZES[] = {0, 1, 4095, 4096, 4097, TEST_LARGE_SIZE};
-    String path = STRING_LITERAL("data.bin");
+    string path = STRING_LITERAL("data.bin");
 
     for (usize index = 0; index < ARRAY_COUNT(SIZES); index += 1) {
         usize size = SIZES[index];
-        IoFile file;
-        String bytes;
+        io_file file;
+        string bytes;
 
         test_source_fill(size);
-        CHECK(test_file_write(path, string_make((const char*)testSource, size)));
+        CHECK(test_file_write(path, string_make((const char*)test_source, size)));
 
         file = io_open(path, IO_FILE_MODE_READ);
         CHECK(file.handle != NULL);
         CHECK(io_read_size(file) == size);
         bytes = io_read(test_destination(size + 1), file);
-        CHECK((bytes.data == (const char*)testDestination) && (bytes.size == size));
-        CHECK(memory_match(bytes.data, testSource, size));
+        CHECK((bytes.data == (const char*)test_destination_bytes) && (bytes.size == size));
+        CHECK(memory_match(bytes.data, test_source, size));
         CHECK(io_read_size(file) == 0);
 
         /* At the end, the result is empty and has the data of the destination. */
         bytes = io_read(test_destination(16), file);
-        CHECK((bytes.data == (const char*)testDestination) && (bytes.size == 0));
+        CHECK((bytes.data == (const char*)test_destination_bytes) && (bytes.size == 0));
         CHECK(io_close(file));
     }
     CHECK(io_remove(path));
@@ -161,22 +163,22 @@ static bool32 test_files_sizes(void) {
 
 /* Reads a whole file with one call. */
 static bool32 test_files_full(void) {
-    String path = STRING_LITERAL("full.bin");
+    string path = STRING_LITERAL("full.bin");
     usize size = 70000;
-    IoFile file;
-    String bytes;
+    io_file file;
+    string bytes;
 
     test_source_fill(size);
-    CHECK(test_file_write(path, string_make((const char*)testSource, size)));
+    CHECK(test_file_write(path, string_make((const char*)test_source, size)));
     file = io_open(path, IO_FILE_MODE_READ);
     CHECK(file.handle != NULL);
     bytes = io_read_full(test_destination(size - 10), file);
-    CHECK((bytes.data == (const char*)testDestination) && (bytes.size == size - 10));
+    CHECK((bytes.data == (const char*)test_destination_bytes) && (bytes.size == size - 10));
     bytes = io_read_full(test_destination(100), file);
-    CHECK((bytes.data == (const char*)testDestination) && (bytes.size == 10));
-    CHECK(memory_match(bytes.data, testSource + size - 10, 10));
+    CHECK((bytes.data == (const char*)test_destination_bytes) && (bytes.size == 10));
+    CHECK(memory_match(bytes.data, test_source + size - 10, 10));
     bytes = io_read_full(test_destination(100), file);
-    CHECK((bytes.data == (const char*)testDestination) && (bytes.size == 0));
+    CHECK((bytes.data == (const char*)test_destination_bytes) && (bytes.size == 0));
     CHECK(test_failure_is(io_read_full(memory_span_make(NULL, 4), file).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
     CHECK(io_close(file));
     CHECK(io_remove(path));
@@ -185,14 +187,14 @@ static bool32 test_files_full(void) {
 
 /* Reads a file in parts with a small destination. */
 static bool32 test_files_parts(void) {
-    String path = STRING_LITERAL("parts.bin");
+    string path = STRING_LITERAL("parts.bin");
     usize size = 10000;
     usize total = 0;
-    IoFile file;
-    String bytes;
+    io_file file;
+    string bytes;
 
     test_source_fill(size);
-    CHECK(test_file_write(path, string_make((const char*)testSource, size)));
+    CHECK(test_file_write(path, string_make((const char*)test_source, size)));
     file = io_open(path, IO_FILE_MODE_READ);
     CHECK(file.handle != NULL);
 
@@ -202,15 +204,15 @@ static bool32 test_files_parts(void) {
     CHECK(io_read_size(file) == size - total);
 
     while (TRUE) {
-        bytes = io_read(memory_span_make(testDestination + total, 3000), file);
-        CHECK(bytes.data == (const char*)testDestination + total);
+        bytes = io_read(memory_span_make(test_destination_bytes + total, 3000), file);
+        CHECK(bytes.data == (const char*)test_destination_bytes + total);
         total += bytes.size;
         if (bytes.size < 3000) {
             break;
         }
     }
     CHECK(total == size);
-    CHECK(memory_match(testDestination, testSource, size));
+    CHECK(memory_match(test_destination_bytes, test_source, size));
     CHECK(io_close(file));
     CHECK(io_remove(path));
     return TRUE;
@@ -218,9 +220,9 @@ static bool32 test_files_parts(void) {
 
 /* A second write removes the bytes of the first. A write of no bytes succeeds. */
 static bool32 test_files_rewrite(void) {
-    String path = STRING_LITERAL("rewrite.txt");
-    IoFile file;
-    String bytes;
+    string path = STRING_LITERAL("rewrite.txt");
+    io_file file;
+    string bytes;
 
     CHECK(test_file_write(path, STRING_LITERAL("the first text has more bytes")));
     CHECK(test_file_write(path, STRING_LITERAL("two")));
@@ -255,7 +257,7 @@ static bool32 test_files_fixture(void) {
 /* Each failure of a path and of an open. */
 static bool32 test_files_open_failures(void) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
-    IoFile file;
+    io_file file;
 
     memory_fill(text, 'a', sizeof(text));
 
@@ -271,7 +273,7 @@ static bool32 test_files_open_failures(void) {
     CHECK(test_open_fails(string_make(text, sizeof(text)), IO_FILE_MODE_READ, ERROR_CODE_PATH_TOO_LONG));
     CHECK(test_open_fails(string_make(NULL, 3), IO_FILE_MODE_READ, ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_open_fails(string_make(NULL, 0), IO_FILE_MODE_READ, ERROR_CODE_PATH_INVALID));
-    CHECK(test_open_fails(STRING_LITERAL("fixture/alpha.txt"), (IoFileMode)7, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_open_fails(STRING_LITERAL("fixture/alpha.txt"), (io_file_mode)7, ERROR_CODE_ARGUMENT_INVALID));
 
     /* A text that is not UTF-8 is not a path on Windows. On Linux, it is a name that does not exist. */
     file = io_open(STRING_LITERAL("bad\xff.txt"), IO_FILE_MODE_READ);
@@ -288,10 +290,10 @@ static bool32 test_files_open_failures(void) {
 
 /* Each failure of the functions that get an open file. */
 static bool32 test_files_handle_failures(void) {
-    IoFile none;
-    IoFile reader;
-    IoFile writer;
-    String path = STRING_LITERAL("handles.txt");
+    io_file none;
+    io_file reader;
+    io_file writer;
+    string path = STRING_LITERAL("handles.txt");
 
     none.handle = NULL;
     test_destination_guard();
@@ -325,13 +327,13 @@ static bool32 test_files_handle_failures(void) {
 
 /* The standard streams are open files. */
 static bool32 test_streams(void) {
-    IoFile output = io_stream_get(IO_STREAM_OUTPUT);
-    IoFile error = io_stream_get(IO_STREAM_ERROR);
+    io_file output = io_stream_get(IO_STREAM_OUTPUT);
+    io_file error = io_stream_get(IO_STREAM_ERROR);
 
     CHECK((output.handle != NULL) && (error.handle != NULL) && (output.handle != error.handle));
     CHECK(io_write(output, string_make(NULL, 0)));
     CHECK(io_print(string_make(NULL, 0)));
-    CHECK(test_failure_is(io_stream_get((IoStream)5).handle == NULL, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(io_stream_get((io_stream)5).handle == NULL, ERROR_CODE_ARGUMENT_INVALID));
     return TRUE;
 }
 
@@ -344,7 +346,7 @@ static bool32 test_memory_blocks(void) {
 
     for (usize index = 0; index < ARRAY_COUNT(SIZES); index += 1) {
         usize size = SIZES[index];
-        Span block = platform_memory_allocate(size);
+        span block = platform_memory_allocate(size);
         u8* bytes = (u8*)block.data;
 
         CHECK((block.data != NULL) && (block.size == size));
@@ -369,8 +371,8 @@ static bool32 test_memory_blocks(void) {
 
 static bool32 test_memory_cycles(void) {
     for (usize cycle = 0; cycle < TEST_MEMORY_CYCLES; cycle += 1) {
-        Span block = platform_memory_allocate(KILOBYTES(64));
-        Span reserved = platform_memory_reserve(MEGABYTES(1));
+        span block = platform_memory_allocate(KILOBYTES(64));
+        span reserved = platform_memory_reserve(MEGABYTES(1));
 
         CHECK(block.data != NULL);
         CHECK(((u8*)block.data)[KILOBYTES(64) - 1] == 0);
@@ -387,7 +389,7 @@ static bool32 test_memory_cycles(void) {
 }
 
 static bool32 test_memory_reserved(void) {
-    Span block = platform_memory_reserve(TEST_RESERVED_SIZE);
+    span block = platform_memory_reserve(TEST_RESERVED_SIZE);
     u8* bytes = (u8*)block.data;
 
     CHECK((block.data != NULL) && (block.size == TEST_RESERVED_SIZE));
@@ -426,14 +428,14 @@ static bool32 test_memory_reserved(void) {
 }
 
 static bool32 test_memory_arena(void) {
-    Span block = platform_memory_reserve(MEGABYTES(256));
-    Arena arena = arena_make_reserved(block, platform_memory_commit);
+    span block = platform_memory_reserve(MEGABYTES(256));
+    arena memory = arena_make_reserved(block, platform_memory_commit);
     usize sum = 0;
 
     CHECK(block.data != NULL);
     for (usize index = 1; index <= 64; index += 1) {
         usize size = (index * KILOBYTES(16)) + index;
-        u8* part = (u8*)arena_allocate(&arena, size, 8);
+        u8* part = (u8*)arena_allocate(&memory, size, 8);
 
         CHECK((part != NULL) && (((uptr)part % 8) == 0));
         CHECK((part[0] == 0) && (part[size / 2] == 0) && (part[size - 1] == 0));
@@ -442,8 +444,8 @@ static bool32 test_memory_arena(void) {
     }
 
     /* The arena made only a part of the block usable. */
-    CHECK((arena.used >= sum) && (arena.size >= arena.used));
-    CHECK(arena.size <= MEGABYTES(64));
+    CHECK((memory.used >= sum) && (memory.size >= memory.used));
+    CHECK(memory.size <= MEGABYTES(64));
     CHECK(platform_memory_release(block));
     return TRUE;
 }
@@ -457,7 +459,7 @@ static bool32 test_memory_failures(void) {
 }
 
 static bool32 test_memory_reserved_failures(void) {
-    Span block;
+    span block;
 
     CHECK(test_failure_is(platform_memory_reserve(0).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(platform_memory_reserve(USIZE_MAX).data == NULL, ERROR_CODE_MEMORY_UNAVAILABLE));
@@ -476,14 +478,14 @@ static bool32 test_memory_reserved_failures(void) {
  * ------------------------------------------------------------------------------------------ */
 
 /* The state of a directory. The union gives an address that a pointer permits. */
-typedef union TestDirectoryBlock {
+typedef union test_directory_block {
     void* pointers[512];
     u8 bytes[4096];
-} TestDirectoryBlock;
+} test_directory_block;
 
-static TestDirectoryBlock testDirectoryBlock;
+static test_directory_block test_directory_memory;
 
-static const String TEST_NAMES[TEST_NAME_COUNT] = {
+static const string TEST_NAMES[TEST_NAME_COUNT] = {
     STRING_INITIALIZER("alpha.txt"),
     STRING_INITIALIZER("MixedCase.TXT"),
     STRING_INITIALIZER("\xc3\xa9t\xc3\xa9.txt"),
@@ -512,23 +514,23 @@ static bool32 test_path_kinds(void) {
 
 /* Reads all names of the directory `fixture`, and compares them with the names that CMake made. */
 static bool32 test_directory_names(void) {
-    String path = STRING_LITERAL("fixture");
+    string path = STRING_LITERAL("fixture");
     usize size = platform_directory_open_size(path);
     bool32 found[TEST_NAME_COUNT] = {FALSE};
     usize count = 0;
-    PlatformDirectory directory;
+    platform_directory directory;
 
-    CHECK((size != PLATFORM_SIZE_INVALID) && (size <= sizeof(testDirectoryBlock)));
-    directory = platform_directory_open(memory_span_make(&testDirectoryBlock, size), path);
+    CHECK((size != PLATFORM_SIZE_INVALID) && (size <= sizeof(test_directory_memory)));
+    directory = platform_directory_open(memory_span_make(&test_directory_memory, size), path);
     CHECK(directory.handle != NULL);
 
     while (TRUE) {
-        usize nameSize = platform_directory_read_size(directory);
-        String name = platform_directory_read(test_destination(PLATFORM_NAME_SIZE_MAX), directory);
+        usize name_size = platform_directory_read_size(directory);
+        string name = platform_directory_read(test_destination(PLATFORM_NAME_SIZE_MAX), directory);
         bool32 known = FALSE;
 
-        CHECK((nameSize != PLATFORM_SIZE_INVALID) && (name.data == (const char*)testDestination));
-        CHECK(name.size == nameSize);
+        CHECK((name_size != PLATFORM_SIZE_INVALID) && (name.data == (const char*)test_destination_bytes));
+        CHECK(name.size == name_size);
         if (name.size == 0) {
             break;
         }
@@ -553,19 +555,19 @@ static bool32 test_directory_names(void) {
 
 /* A destination that is too small for a name keeps the entry for the next read. */
 static bool32 test_directory_small(void) {
-    String path = STRING_LITERAL("fixture/inner");
-    PlatformDirectory directory = platform_directory_open(SPAN_FROM_ARRAY(testDirectoryBlock.bytes), path);
-    usize nameSize;
-    String name;
+    string path = STRING_LITERAL("fixture/inner");
+    platform_directory directory = platform_directory_open(SPAN_FROM_ARRAY(test_directory_memory.bytes), path);
+    usize name_size;
+    string name;
 
     CHECK(directory.handle != NULL);
-    nameSize = platform_directory_read_size(directory);
-    CHECK(nameSize == 8);
+    name_size = platform_directory_read_size(directory);
+    CHECK(name_size == 8);
     test_destination_guard();
-    name = platform_directory_read(test_destination(nameSize - 1), directory);
+    name = platform_directory_read(test_destination(name_size - 1), directory);
     CHECK(test_failure_is(name.data == NULL, ERROR_CODE_SPAN_TOO_SMALL));
     CHECK(test_destination_is_guard());
-    name = platform_directory_read(test_destination(nameSize), directory);
+    name = platform_directory_read(test_destination(name_size), directory);
     CHECK(string_match(name, STRING_LITERAL("deep.txt")));
     CHECK(platform_directory_read_size(directory) == 0);
     CHECK(platform_directory_close(directory));
@@ -573,9 +575,9 @@ static bool32 test_directory_small(void) {
 }
 
 static bool32 test_directory_failures(void) {
-    Span block = SPAN_FROM_ARRAY(testDirectoryBlock.bytes);
+    span block = SPAN_FROM_ARRAY(test_directory_memory.bytes);
     usize size = platform_directory_open_size(STRING_LITERAL("fixture"));
-    PlatformDirectory none;
+    platform_directory none;
 
     none.handle = NULL;
     CHECK(test_failure_is(platform_directory_open(block, STRING_LITERAL("missing")).handle == NULL,
@@ -590,19 +592,19 @@ static bool32 test_directory_failures(void) {
     CHECK(test_failure_is(platform_directory_open_size(STRING_LITERAL("")) == PLATFORM_SIZE_INVALID,
                           ERROR_CODE_PATH_INVALID));
 
-    memory_fill(testDirectoryBlock.bytes, TEST_GUARD, sizeof(testDirectoryBlock.bytes));
+    memory_fill(test_directory_memory.bytes, TEST_GUARD, sizeof(test_directory_memory.bytes));
     CHECK(test_failure_is(
         platform_directory_open(memory_span_make(block.data, size - 1), STRING_LITERAL("fixture")).handle == NULL,
         ERROR_CODE_SPAN_TOO_SMALL));
     CHECK(test_failure_is(
-        platform_directory_open(memory_span_make(testDirectoryBlock.bytes + 1, size), STRING_LITERAL("fixture"))
+        platform_directory_open(memory_span_make(test_directory_memory.bytes + 1, size), STRING_LITERAL("fixture"))
                 .handle == NULL,
         ERROR_CODE_SPAN_MISALIGNED));
     CHECK(
         test_failure_is(platform_directory_open(memory_span_make(NULL, size), STRING_LITERAL("fixture")).handle == NULL,
                         ERROR_CODE_ARGUMENT_INVALID));
-    for (usize index = 0; index < sizeof(testDirectoryBlock.bytes); index += 1) {
-        CHECK(testDirectoryBlock.bytes[index] == TEST_GUARD);
+    for (usize index = 0; index < sizeof(test_directory_memory.bytes); index += 1) {
+        CHECK(test_directory_memory.bytes[index] == TEST_GUARD);
     }
 
     CHECK(test_failure_is(platform_directory_read_size(none) == PLATFORM_SIZE_INVALID, ERROR_CODE_ARGUMENT_INVALID));
@@ -614,15 +616,15 @@ static bool32 test_directory_failures(void) {
 
 #if PLATFORM_OS_WINDOWS
 /* Tells if a directory has an entry with a name. */
-static bool32 test_directory_has(String path, String wanted) {
-    PlatformDirectory directory = platform_directory_open(SPAN_FROM_ARRAY(testDirectoryBlock.bytes), path);
+static bool32 test_directory_has(string path, string wanted) {
+    platform_directory directory = platform_directory_open(SPAN_FROM_ARRAY(test_directory_memory.bytes), path);
     bool32 found = FALSE;
 
     if (directory.handle == NULL) {
         return FALSE;
     }
     for (;;) {
-        String name = platform_directory_read(test_destination(PLATFORM_NAME_SIZE_MAX), directory);
+        string name = platform_directory_read(test_destination(PLATFORM_NAME_SIZE_MAX), directory);
 
         if ((name.data == NULL) || (name.size == 0)) {
             break;
@@ -641,7 +643,7 @@ static bool32 test_directory_forms(void) {
     static char program[PLATFORM_PATH_SIZE_MAX];
     static char text[PLATFORM_PATH_SIZE_MAX + 8];
     usize size = platform_process_path_get_size();
-    String path;
+    string path;
     usize last;
 
     CHECK((size != PLATFORM_SIZE_INVALID) && (size <= sizeof(program)));
@@ -671,7 +673,7 @@ static bool32 test_directory_forms(void) {
 
 static bool32 test_process_path(void) {
     usize size = platform_process_path_get_size();
-    String path;
+    string path;
 
     CHECK((size != PLATFORM_SIZE_INVALID) && (size > 0) && (size <= PLATFORM_PATH_SIZE_MAX));
     test_destination_guard();
@@ -682,7 +684,7 @@ static bool32 test_process_path(void) {
                           ERROR_CODE_ARGUMENT_INVALID));
 
     path = platform_process_path_get(test_destination(size));
-    CHECK((path.data == (const char*)testDestination) && (path.size == size));
+    CHECK((path.data == (const char*)test_destination_bytes) && (path.size == size));
     CHECK(string_ends_with(path, STRING_LITERAL("/shmo_platform_test")) ||
           string_ends_with(path, STRING_LITERAL("/shmo_platform_test.exe")));
     CHECK(string_find(path, STRING_LITERAL("\\")) == STRING_INDEX_NONE);
@@ -691,13 +693,13 @@ static bool32 test_process_path(void) {
 }
 
 static bool32 test_environment(void) {
-    String name = STRING_LITERAL("PATH");
+    string name = STRING_LITERAL("PATH");
     usize size = platform_environment_get_size(name);
-    String value;
+    string value;
 
-    CHECK((size != PLATFORM_SIZE_INVALID) && (size > 0) && (size < sizeof(testDestination)));
+    CHECK((size != PLATFORM_SIZE_INVALID) && (size > 0) && (size < sizeof(test_destination_bytes)));
     value = platform_environment_get(test_destination(size), name);
-    CHECK((value.data == (const char*)testDestination) && (value.size == size));
+    CHECK((value.data == (const char*)test_destination_bytes) && (value.size == size));
 
     test_destination_guard();
     CHECK(test_failure_is(platform_environment_get(test_destination(size - 1), name).data == NULL,
@@ -723,7 +725,7 @@ static bool32 test_environment(void) {
     return TRUE;
 }
 
-static TestFunction* const TESTS[] = {
+static test_function* const TESTS[] = {
     test_files_sizes,
     test_files_full,
     test_files_parts,
@@ -755,19 +757,19 @@ static TestFunction* const TESTS[] = {
 
 /* Writes the bytes that platform_run.cmake expects. The large part examines a write of many bytes. */
 static i32 test_mode_streams(void) {
-    IoFile output = io_stream_get(IO_STREAM_OUTPUT);
-    IoFile error = io_stream_get(IO_STREAM_ERROR);
-    String pattern = STRING_LITERAL("0123456789abcdef");
+    io_file output = io_stream_get(IO_STREAM_OUTPUT);
+    io_file error = io_stream_get(IO_STREAM_ERROR);
+    string pattern = STRING_LITERAL("0123456789abcdef");
 
     for (usize index = 0; index < 4096; index += 1) {
-        memory_copy(testSource + (index * pattern.size), pattern.data, pattern.size);
+        memory_copy(test_source + (index * pattern.size), pattern.data, pattern.size);
     }
     if ((output.handle == NULL) || (error.handle == NULL)) {
         return TEST_MODE_FAILED;
     }
     if (!io_write(output, STRING_LITERAL("output line\n" TEST_NAME_CHARACTERS "\n")) ||
         !io_write(error, STRING_LITERAL("error line\n\xce\xbb\n")) ||
-        !io_write(output, string_make((const char*)testSource, 4096 * pattern.size)) ||
+        !io_write(output, string_make((const char*)test_source, 4096 * pattern.size)) ||
         !io_write(error, STRING_LITERAL("end\n"))) {
         return TEST_MODE_FAILED + 1;
     }
@@ -778,25 +780,25 @@ static i32 test_mode_streams(void) {
 static i32 test_mode_input(void) {
     char digits[STRING_NUMBER_SIZE_MAX];
     usize total = 0;
-    String count;
+    string count;
 
     while (TRUE) {
-        String part = io_scan(memory_span_make(testDestination + total, 7));
+        string part = io_scan(memory_span_make(test_destination_bytes + total, 7));
 
-        if (part.data != (const char*)testDestination + total) {
+        if (part.data != (const char*)test_destination_bytes + total) {
             return TEST_MODE_FAILED;
         }
         if (part.size == 0) {
             break;
         }
         total += part.size;
-        if ((total + 7) > sizeof(testDestination)) {
+        if ((total + 7) > sizeof(test_destination_bytes)) {
             return TEST_MODE_FAILED + 1;
         }
     }
     count = string_from_u64(SPAN_FROM_ARRAY(digits), total);
     if ((count.data == NULL) || !io_print(count) || !io_print(STRING_LITERAL(":")) ||
-        !io_print(string_make((const char*)testDestination, total))) {
+        !io_print(string_make((const char*)test_destination_bytes, total))) {
         return TEST_MODE_FAILED + 2;
     }
     return 0;
@@ -804,19 +806,19 @@ static i32 test_mode_input(void) {
 
 /* Reads the file that platform_run.cmake made, finds its name in the directory, and writes a file. */
 static i32 test_mode_names(void) {
-    String input = STRING_LITERAL(TEST_NAME_CHARACTERS "-in.txt");
-    PlatformDirectory directory;
+    string input = STRING_LITERAL(TEST_NAME_CHARACTERS "-in.txt");
+    platform_directory directory;
     bool32 found = FALSE;
 
     if (!string_match(test_file_read(input), STRING_LITERAL("from cmake"))) {
         return TEST_MODE_FAILED;
     }
-    directory = platform_directory_open(SPAN_FROM_ARRAY(testDirectoryBlock.bytes), STRING_LITERAL("."));
+    directory = platform_directory_open(SPAN_FROM_ARRAY(test_directory_memory.bytes), STRING_LITERAL("."));
     if (directory.handle == NULL) {
         return TEST_MODE_FAILED + 1;
     }
     while (TRUE) {
-        String name = platform_directory_read(test_destination(PLATFORM_NAME_SIZE_MAX), directory);
+        string name = platform_directory_read(test_destination(PLATFORM_NAME_SIZE_MAX), directory);
 
         if ((name.data == NULL) || (name.size == 0)) {
             break;
@@ -835,8 +837,8 @@ static i32 test_mode_names(void) {
 
 /* Compares the value of the variable that platform_run.cmake set. */
 static i32 test_mode_environment(void) {
-    String value =
-        platform_environment_get(test_destination(sizeof(testDestination)), STRING_LITERAL("SHMO_PLATFORM_VALUE"));
+    string value = platform_environment_get(test_destination(sizeof(test_destination_bytes)),
+                                            STRING_LITERAL("SHMO_PLATFORM_VALUE"));
 
     if (value.data == NULL) {
         return TEST_MODE_FAILED;
@@ -847,9 +849,9 @@ static i32 test_mode_environment(void) {
     return 0;
 }
 
-i32 main(StringList args) {
+i32 main(string_list args) {
     if (args.size >= 2) {
-        String mode = args.data[1];
+        string mode = args.data[1];
 
         if (string_match(mode, STRING_LITERAL("--streams"))) {
             return test_mode_streams();

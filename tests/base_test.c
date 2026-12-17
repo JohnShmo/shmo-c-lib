@@ -22,17 +22,17 @@
 #define TEST_TWO_POWER_63 9223372036854775808.0
 #define TEST_TWO_POWER_64 18446744073709551616.0
 
-typedef struct TestRecord {
+typedef struct test_record {
     u64 values[96];
     u8 tail[37];
-} TestRecord;
+} test_record;
 
 /* The thread-local block of a thread contains three kinds of objects. Some have an initial
  * value, some start at zero, and some need an alignment. */
-static THREAD_LOCAL u32 testThreadWord = 0x12345678;
-static THREAD_LOCAL u64 testThreadWide = 0x0123456789ABCDEF;
-static THREAD_LOCAL u8 testThreadFlag;
-static THREAD_LOCAL u8 testThreadBytes[48];
+static THREAD_LOCAL u32 test_thread_word = 0x12345678;
+static THREAD_LOCAL u64 test_thread_wide = 0x0123456789ABCDEF;
+static THREAD_LOCAL u8 test_thread_flag;
+static THREAD_LOCAL u8 test_thread_bytes[48];
 
 static void test_block_prepare(u8* block, usize size, u8 seed) {
     for (usize index = 0; index < size; index += 1) {
@@ -226,8 +226,8 @@ static bool32 test_memory_compare_check(void) {
 
 static bool32 test_span_check(void) {
     u8 block[16];
-    Span whole = SPAN_FROM_ARRAY(block);
-    Span part = memory_span_make(block + 4, 8);
+    span whole = SPAN_FROM_ARRAY(block);
+    span part = memory_span_make(block + 4, 8);
 
     CHECK(whole.data == block);
     CHECK(whole.size == 16);
@@ -246,11 +246,11 @@ static bool32 test_span_check(void) {
 }
 
 static bool32 test_thread_local_check(void) {
-    u32* volatile word = &testThreadWord;
-    u64* volatile wide = &testThreadWide;
-    u8* volatile flag = &testThreadFlag;
-    u8* volatile bytes = testThreadBytes;
-    volatile usize count = sizeof(testThreadBytes);
+    u32* volatile word = &test_thread_word;
+    u64* volatile wide = &test_thread_wide;
+    u8* volatile flag = &test_thread_flag;
+    u8* volatile bytes = test_thread_bytes;
+    volatile usize count = sizeof(test_thread_bytes);
 
     CHECK(*word == 0x12345678);
     CHECK(*wide == 0x0123456789ABCDEF);
@@ -265,13 +265,13 @@ static bool32 test_thread_local_check(void) {
         bytes[index] = (u8)(index + 1);
     }
     *flag = 0xFF;
-    testThreadWord += 1;
-    testThreadWide = ~testThreadWide;
+    test_thread_word += 1;
+    test_thread_wide = ~test_thread_wide;
     CHECK(*word == 0x12345679);
     CHECK(*wide == 0xFEDCBA9876543210);
-    CHECK(testThreadFlag == 0xFF);
+    CHECK(test_thread_flag == 0xFF);
     for (usize index = 0; index < count; index += 1) {
-        CHECK(testThreadBytes[index] == (u8)(index + 1));
+        CHECK(test_thread_bytes[index] == (u8)(index + 1));
     }
     return TRUE;
 }
@@ -288,8 +288,8 @@ static bool32 test_error_code_check(void) {
 }
 
 static bool32 test_struct_copy_check(void) {
-    TestRecord first = {{0}, {0}};
-    TestRecord second;
+    test_record first = {{0}, {0}};
+    test_record second;
     volatile usize count = ARRAY_COUNT(first.values);
 
     for (usize index = 0; index < count; index += 1) {
@@ -361,15 +361,15 @@ static bool32 test_divide_pair_check(u64 dividend, u64 divisor) {
     volatile u64 right = divisor;
     u64 first = left;
     u64 second = right;
-    i64 signedFirst = (i64)first;
-    i64 signedSecond = (i64)second;
+    i64 signed_first = (i64)first;
+    i64 signed_second = (i64)second;
     u64 remainder = 0;
-    i64 signedRemainder = 0;
-    u32 smallRemainder = 0;
-    i32 smallSignedRemainder = 0;
+    i64 signed_remainder = 0;
+    u32 small_remainder = 0;
+    i32 small_signed_remainder = 0;
     u64 quotient;
-    u64 expectedQuotient = 0;
-    u64 expectedRemainder = 0;
+    u64 expected_quotient = 0;
+    u64 expected_remainder = 0;
 
     if (second == 0) {
         return TRUE;
@@ -380,28 +380,28 @@ static bool32 test_divide_pair_check(u64 dividend, u64 divisor) {
     CHECK(quotient == first / second);
     CHECK(remainder == first % second);
     CHECK(runtime_u64_divide(first, second, NULL) == quotient);
-    test_u64_divide(first, second, &expectedQuotient, &expectedRemainder);
-    CHECK(quotient == expectedQuotient);
-    CHECK(remainder == expectedRemainder);
+    test_u64_divide(first, second, &expected_quotient, &expected_remainder);
+    CHECK(quotient == expected_quotient);
+    CHECK(remainder == expected_remainder);
 
-    if ((signedFirst != I64_MIN) || (signedSecond != -1)) {
-        i64 signedQuotient = 0;
-        i64 signedRest = 0;
+    if ((signed_first != I64_MIN) || (signed_second != -1)) {
+        i64 signed_quotient = 0;
+        i64 signed_rest = 0;
 
-        CHECK(runtime_i64_divide(signedFirst, signedSecond, &signedRemainder) == signedFirst / signedSecond);
-        CHECK(signedRemainder == signedFirst % signedSecond);
-        test_i64_divide(signedFirst, signedSecond, &signedQuotient, &signedRest);
-        CHECK(runtime_i64_divide(signedFirst, signedSecond, NULL) == signedQuotient);
-        CHECK(signedRemainder == signedRest);
-        CHECK(signedQuotient * signedSecond + signedRest == signedFirst);
+        CHECK(runtime_i64_divide(signed_first, signed_second, &signed_remainder) == signed_first / signed_second);
+        CHECK(signed_remainder == signed_first % signed_second);
+        test_i64_divide(signed_first, signed_second, &signed_quotient, &signed_rest);
+        CHECK(runtime_i64_divide(signed_first, signed_second, NULL) == signed_quotient);
+        CHECK(signed_remainder == signed_rest);
+        CHECK(signed_quotient * signed_second + signed_rest == signed_first);
     }
 
     if ((u32)second != 0) {
-        CHECK(runtime_u32_divide((u32)first, (u32)second, &smallRemainder) == (u32)first / (u32)second);
-        CHECK(smallRemainder == (u32)first % (u32)second);
+        CHECK(runtime_u32_divide((u32)first, (u32)second, &small_remainder) == (u32)first / (u32)second);
+        CHECK(small_remainder == (u32)first % (u32)second);
         if (((i32)first != I32_MIN) || ((i32)second != -1)) {
-            CHECK(runtime_i32_divide((i32)first, (i32)second, &smallSignedRemainder) == (i32)first / (i32)second);
-            CHECK(smallSignedRemainder == (i32)first % (i32)second);
+            CHECK(runtime_i32_divide((i32)first, (i32)second, &small_signed_remainder) == (i32)first / (i32)second);
+            CHECK(small_signed_remainder == (i32)first % (i32)second);
         }
     }
     return TRUE;
@@ -412,9 +412,9 @@ static bool32 test_divide_check(void) {
     volatile u32 rounds = 2000;
     u64 state = 0x9E3779B97F4A7C15;
     u64 remainder = 0;
-    i64 signedRemainder = 0;
-    u32 smallRemainder = 0;
-    i32 smallSignedRemainder = 0;
+    i64 signed_remainder = 0;
+    u32 small_remainder = 0;
+    i32 small_signed_remainder = 0;
 
     CHECK(runtime_u64_divide(0xFFFFFFFFFFFFFFFF, 0x100000000, &remainder) == 0xFFFFFFFF);
     CHECK(remainder == 0xFFFFFFFF);
@@ -424,16 +424,16 @@ static bool32 test_divide_check(void) {
     CHECK(remainder == 5);
     CHECK(runtime_u64_divide(0xFFFFFFFFFFFFFFFF, 0x8000000000000000, &remainder) == 1);
     CHECK(remainder == 0x7FFFFFFFFFFFFFFF);
-    CHECK(runtime_i64_divide(-7, 2, &signedRemainder) == -3);
-    CHECK(signedRemainder == -1);
-    CHECK(runtime_i64_divide(7, -2, &signedRemainder) == -3);
-    CHECK(signedRemainder == 1);
-    CHECK(runtime_i64_divide(-7, -2, &signedRemainder) == 3);
-    CHECK(signedRemainder == -1);
-    CHECK(runtime_u32_divide(U32_MAX, 10, &smallRemainder) == 429496729);
-    CHECK(smallRemainder == 5);
-    CHECK(runtime_i32_divide(I32_MIN, 3, &smallSignedRemainder) == -715827882);
-    CHECK(smallSignedRemainder == -2);
+    CHECK(runtime_i64_divide(-7, 2, &signed_remainder) == -3);
+    CHECK(signed_remainder == -1);
+    CHECK(runtime_i64_divide(7, -2, &signed_remainder) == -3);
+    CHECK(signed_remainder == 1);
+    CHECK(runtime_i64_divide(-7, -2, &signed_remainder) == 3);
+    CHECK(signed_remainder == -1);
+    CHECK(runtime_u32_divide(U32_MAX, 10, &small_remainder) == 429496729);
+    CHECK(small_remainder == 5);
+    CHECK(runtime_i32_divide(I32_MIN, 3, &small_signed_remainder) == -715827882);
+    CHECK(small_signed_remainder == -2);
 
     for (usize left = 0; left < count; left += 1) {
         for (usize right = 0; right < count; right += 1) {
@@ -491,16 +491,16 @@ static bool32 test_shift_check(void) {
 
     for (usize index = 0; index < count; index += 1) {
         u64 value = TEST_INTEGERS[index];
-        i64 signedValue = (i64)value;
+        i64 signed_value = (i64)value;
 
         for (u32 shift = 0; shift < limit; shift += 1) {
             CHECK(runtime_u64_shift_left(value, shift) == value << shift);
             CHECK(runtime_u64_shift_right(value, shift) == value >> shift);
-            CHECK(runtime_i64_shift_right(signedValue, shift) == signedValue >> shift);
+            CHECK(runtime_i64_shift_right(signed_value, shift) == signed_value >> shift);
         }
         CHECK(runtime_u64_shift_left(value, limit) == 0);
         CHECK(runtime_u64_shift_right(value, limit) == 0);
-        CHECK(runtime_i64_shift_right(signedValue, limit) == ((signedValue < 0) ? -1 : 0));
+        CHECK(runtime_i64_shift_right(signed_value, limit) == ((signed_value < 0) ? -1 : 0));
     }
     return TRUE;
 }
@@ -508,30 +508,30 @@ static bool32 test_shift_check(void) {
 static bool32 test_convert_value_check(u64 input) {
     volatile u64 source = input;
     u64 value = source;
-    i64 signedValue = (i64)value;
+    i64 signed_value = (i64)value;
     f64 wide = (f64)value;
-    f64 signedWide = (f64)signedValue;
+    f64 signed_wide = (f64)signed_value;
     f32 narrow = (f32)value;
-    f32 signedNarrow = (f32)signedValue;
+    f32 signed_narrow = (f32)signed_value;
 
     CHECK(runtime_u64_to_f64(value) == wide);
-    CHECK(runtime_i64_to_f64(signedValue) == signedWide);
+    CHECK(runtime_i64_to_f64(signed_value) == signed_wide);
     CHECK(runtime_u64_to_f32(value) == narrow);
-    CHECK(runtime_i64_to_f32(signedValue) == signedNarrow);
+    CHECK(runtime_i64_to_f32(signed_value) == signed_narrow);
 
     if (wide < TEST_TWO_POWER_64) {
         CHECK(runtime_f64_to_u64(wide) == (u64)wide);
         CHECK(runtime_f64_to_u64(wide * 0.75) == (u64)(wide * 0.75));
     }
-    if ((signedWide < TEST_TWO_POWER_63) && (signedWide >= -TEST_TWO_POWER_63)) {
-        CHECK(runtime_f64_to_i64(signedWide) == (i64)signedWide);
-        CHECK(runtime_f64_to_i64(signedWide * 0.75) == (i64)(signedWide * 0.75));
+    if ((signed_wide < TEST_TWO_POWER_63) && (signed_wide >= -TEST_TWO_POWER_63)) {
+        CHECK(runtime_f64_to_i64(signed_wide) == (i64)signed_wide);
+        CHECK(runtime_f64_to_i64(signed_wide * 0.75) == (i64)(signed_wide * 0.75));
     }
     if (narrow < (f32)TEST_TWO_POWER_64) {
         CHECK(runtime_f64_to_u64((f64)narrow) == (u64)narrow);
     }
-    if ((signedNarrow < (f32)TEST_TWO_POWER_63) && (signedNarrow >= -(f32)TEST_TWO_POWER_63)) {
-        CHECK(runtime_f64_to_i64((f64)signedNarrow) == (i64)signedNarrow);
+    if ((signed_narrow < (f32)TEST_TWO_POWER_63) && (signed_narrow >= -(f32)TEST_TWO_POWER_63)) {
+        CHECK(runtime_f64_to_i64((f64)signed_narrow) == (i64)signed_narrow);
     }
     return TRUE;
 }
@@ -575,39 +575,39 @@ static bool32 test_convert_check(void) {
 
 /* The bits of a floating-point number. The tests compare bits: two NaN values are not equal as
  * numbers, and 0.0 and -0.0 are equal as numbers. */
-typedef union TestFloat64 {
+typedef union test_float64 {
     f64 value;
     u64 bits;
-} TestFloat64;
+} test_float64;
 
-typedef union TestFloat32 {
+typedef union test_float32 {
     f32 value;
     u32 bits;
-} TestFloat32;
+} test_float32;
 
 static f64 test_f64_from_bits(u64 bits) {
-    TestFloat64 number;
+    test_float64 number;
 
     number.bits = bits;
     return number.value;
 }
 
 static u64 test_f64_bits(f64 value) {
-    TestFloat64 number;
+    test_float64 number;
 
     number.value = value;
     return number.bits;
 }
 
 static f32 test_f32_from_bits(u32 bits) {
-    TestFloat32 number;
+    test_float32 number;
 
     number.bits = bits;
     return number.value;
 }
 
 static u32 test_f32_bits(f32 value) {
-    TestFloat32 number;
+    test_float32 number;
 
     number.value = value;
     return number.bits;
@@ -682,11 +682,11 @@ static const u32 TEST_REMAINDERS_F32[][3] = {
 
 static bool32 test_remainder_special_check(void) {
     volatile f64 zero = 0.0;
-    volatile f32 zeroNarrow = 0.0f;
+    volatile f32 zero_narrow = 0.0f;
     f64 infinity = 1.0 / zero;
     f64 nan = zero / zero;
-    f32 infinityNarrow = 1.0f / zeroNarrow;
-    f32 nanNarrow = zeroNarrow / zeroNarrow;
+    f32 infinity_narrow = 1.0f / zero_narrow;
+    f32 nan_narrow = zero_narrow / zero_narrow;
 
     CHECK(test_f64_is_nan(runtime_f64_remainder(1.0, 0.0)));
     CHECK(test_f64_is_nan(runtime_f64_remainder(infinity, 2.0)));
@@ -702,10 +702,10 @@ static bool32 test_remainder_special_check(void) {
     CHECK(test_f64_bits(runtime_f64_remainder(1.5, -4.0)) == test_f64_bits(1.5));
 
     CHECK(test_f32_is_nan(runtime_f32_remainder(1.0f, 0.0f)));
-    CHECK(test_f32_is_nan(runtime_f32_remainder(infinityNarrow, 2.0f)));
-    CHECK(test_f32_is_nan(runtime_f32_remainder(nanNarrow, 2.0f)));
-    CHECK(test_f32_is_nan(runtime_f32_remainder(2.0f, nanNarrow)));
-    CHECK(test_f32_bits(runtime_f32_remainder(2.5f, -infinityNarrow)) == test_f32_bits(2.5f));
+    CHECK(test_f32_is_nan(runtime_f32_remainder(infinity_narrow, 2.0f)));
+    CHECK(test_f32_is_nan(runtime_f32_remainder(nan_narrow, 2.0f)));
+    CHECK(test_f32_is_nan(runtime_f32_remainder(2.0f, nan_narrow)));
+    CHECK(test_f32_bits(runtime_f32_remainder(2.5f, -infinity_narrow)) == test_f32_bits(2.5f));
     CHECK(test_f32_bits(runtime_f32_remainder(-0.0f, 3.0f)) == test_f32_bits(-0.0f));
     CHECK(test_f32_bits(runtime_f32_remainder(-6.0f, 3.0f)) == test_f32_bits(-0.0f));
     CHECK(test_f32_bits(runtime_f32_remainder(7.5f, 2.0f)) == test_f32_bits(1.5f));
@@ -732,34 +732,34 @@ static bool32 test_remainder_random_check(void) {
     for (u32 round = 0; round < rounds; round += 1) {
         u64 left = (test_random_next(&state) >> 11) | 1u;
         u64 right = (test_random_next(&state) >> (11 + (test_random_next(&state) & 31))) | 1u;
-        i32 rightExponent = -1074 + (i32)(test_random_next(&state) % 1900u);
-        u32 shift = (u32)(test_random_next(&state) % (u64)(971 - rightExponent));
+        i32 right_exponent = -1074 + (i32)(test_random_next(&state) % 1900u);
+        u32 shift = (u32)(test_random_next(&state) % (u64)(971 - right_exponent));
         u64 sign = (test_random_next(&state) & 1u) << 63;
-        u64 divisorSign = (test_random_next(&state) & 1u) << 63;
+        u64 divisor_sign = (test_random_next(&state) & 1u) << 63;
         u64 rest = test_shifted_remainder(left, shift, right);
-        u64 expected = (rest == 0) ? sign : (test_f64_make(rest, rightExponent) | sign);
-        f64 dividend = test_f64_from_bits(test_f64_make(left, rightExponent + (i32)shift) | sign);
-        f64 divisor = test_f64_from_bits(test_f64_make(right, rightExponent) | divisorSign);
+        u64 expected = (rest == 0) ? sign : (test_f64_make(rest, right_exponent) | sign);
+        f64 dividend = test_f64_from_bits(test_f64_make(left, right_exponent + (i32)shift) | sign);
+        f64 divisor = test_f64_from_bits(test_f64_make(right, right_exponent) | divisor_sign);
 
         CHECK(test_f64_bits(runtime_f64_remainder(dividend, divisor)) == expected);
     }
     for (u32 round = 0; round < rounds; round += 1) {
         u32 left = (u32)(test_random_next(&state) >> 40) | 1u;
         u32 right = (u32)(test_random_next(&state) >> (40 + (test_random_next(&state) & 15))) | 1u;
-        i32 rightExponent = -149 + (i32)(test_random_next(&state) % 230u);
-        u32 shift = (u32)(test_random_next(&state) % (u64)(104 - rightExponent));
+        i32 right_exponent = -149 + (i32)(test_random_next(&state) % 230u);
+        u32 shift = (u32)(test_random_next(&state) % (u64)(104 - right_exponent));
         u32 sign = (u32)(test_random_next(&state) & 1u) << 31;
         u32 rest = (u32)test_shifted_remainder(left, shift, right);
-        u32 expected = (rest == 0) ? sign : (test_f32_make(rest, rightExponent) | sign);
-        f32 dividend = test_f32_from_bits(test_f32_make(left, rightExponent + (i32)shift) | sign);
-        f32 divisor = test_f32_from_bits(test_f32_make(right, rightExponent));
+        u32 expected = (rest == 0) ? sign : (test_f32_make(rest, right_exponent) | sign);
+        f32 dividend = test_f32_from_bits(test_f32_make(left, right_exponent + (i32)shift) | sign);
+        f32 divisor = test_f32_from_bits(test_f32_make(right, right_exponent));
 
         CHECK(test_f32_bits(runtime_f32_remainder(dividend, divisor)) == expected);
     }
     return TRUE;
 }
 
-static TestFunction* const TESTS[] = {
+static test_function* const TESTS[] = {
     test_macros_check,
     test_compiler_macros_check,
     test_byte_order_check,
@@ -781,7 +781,7 @@ static TestFunction* const TESTS[] = {
     test_remainder_random_check,
 };
 
-i32 main(StringList args) {
+i32 main(string_list args) {
     UNUSED(args);
     return test_table_run(TESTS, ARRAY_COUNT(TESTS));
 }

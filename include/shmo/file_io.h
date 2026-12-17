@@ -28,24 +28,24 @@
  * ------------------------------------------------------------------------------------------ */
 
 /** An open file. A `NULL` handle shows that the file is not open. */
-typedef struct IoFile {
+typedef struct io_file {
     /** The value that the system gives for the open file. */
     void* handle;
-} IoFile;
+} io_file;
 
 /** The access that `io_open` gets for a file. */
-typedef enum IoFileMode {
+typedef enum io_file_mode {
     /** Read the bytes of a file that exists. */
     IO_FILE_MODE_READ,
     /** Make a file, or remove all bytes of a file that exists, and then write to it. */
     IO_FILE_MODE_WRITE
-} IoFileMode;
+} io_file_mode;
 
 /**
  * Opens a file.
  *
  * The function can fail with these error codes, in addition to the codes of a path.
- * The code `ERROR_CODE_ARGUMENT_INVALID` shows that `mode` is not an `IoFileMode`.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that `mode` is not an `io_file_mode`.
  * The code `ERROR_CODE_FILE_NOT_FOUND` shows that nothing has the path. The mode
  * `IO_FILE_MODE_READ` needs the file, and each mode needs the directory of the file.
  * The code `ERROR_CODE_FILE_ACCESS_DENIED` shows that the system does not permit the access.
@@ -55,7 +55,7 @@ typedef enum IoFileMode {
  * @param mode The access to get.
  * @return The open file, or a file that has a `NULL` handle on failure.
  */
-SHMO_API IoFile io_open(String path, IoFileMode mode);
+SHMO_API io_file io_open(string path, io_file_mode mode);
 
 /**
  * Closes a file that `io_open` opened. Do not close a standard stream.
@@ -64,7 +64,7 @@ SHMO_API IoFile io_open(String path, IoFileMode mode);
  * @return `TRUE` on success. `FALSE` on failure, with `ERROR_CODE_ARGUMENT_INVALID` for a
  *         `NULL` handle, and `ERROR_CODE_SYSTEM_FAILED` for an error of the system.
  */
-SHMO_API bool32 io_close(IoFile file);
+SHMO_API bool32 io_close(io_file file);
 
 /**
  * Gives the number of bytes from the position of a file to its end. This is the size of the
@@ -81,7 +81,7 @@ SHMO_API bool32 io_close(IoFile file);
  * @param file The open file.
  * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
  */
-SHMO_API usize io_read_size(IoFile file);
+SHMO_API usize io_read_size(io_file file);
 
 /**
  * Reads bytes from the position of a file with one read of the system, and moves the position
@@ -104,9 +104,9 @@ SHMO_API usize io_read_size(IoFile file);
  *
  * @param destination The block that receives the bytes.
  * @param file The open file.
- * @return The bytes, or a `String` that has `NULL` data on failure.
+ * @return The bytes, or a `string` that has `NULL` data on failure.
  */
-SHMO_API String io_read(Span destination, IoFile file);
+SHMO_API string io_read(span destination, io_file file);
 
 /**
  * Reads bytes from the position of a file until the destination is full or the file ends, and
@@ -119,9 +119,9 @@ SHMO_API String io_read(Span destination, IoFile file);
  *
  * @param destination The block that receives the bytes.
  * @param file The open file.
- * @return The bytes, or a `String` that has `NULL` data on failure.
+ * @return The bytes, or a `string` that has `NULL` data on failure.
  */
-SHMO_API String io_read_full(Span destination, IoFile file);
+SHMO_API string io_read_full(span destination, io_file file);
 
 /**
  * Writes all bytes to the position of a file, and moves the position after them.
@@ -140,7 +140,7 @@ SHMO_API String io_read_full(Span destination, IoFile file);
  * @param bytes The bytes to write.
  * @return `TRUE` if the file received all bytes, and `FALSE` on failure.
  */
-SHMO_API bool32 io_write(IoFile file, String bytes);
+SHMO_API bool32 io_write(io_file file, string bytes);
 
 /**
  * Removes a file.
@@ -153,34 +153,34 @@ SHMO_API bool32 io_write(IoFile file, String bytes);
  * @param path The path of the file.
  * @return `TRUE` on success, and `FALSE` on failure.
  */
-SHMO_API bool32 io_remove(String path);
+SHMO_API bool32 io_remove(string path);
 
 /* ---------------------------------------------------------------------------------------------
  * Standard streams
  * ------------------------------------------------------------------------------------------ */
 
 /** A standard stream of the process. The value of each stream is its file descriptor on POSIX. */
-typedef enum IoStream {
+typedef enum io_stream {
     /** The standard input stream. */
     IO_STREAM_INPUT,
     /** The standard output stream. */
     IO_STREAM_OUTPUT,
     /** The standard error stream. */
     IO_STREAM_ERROR
-} IoStream;
+} io_stream;
 
 /**
  * Gives a standard stream as an open file. Read from the input stream with `io_read`, and
  * write to the output streams with `io_write`. Do not close a stream.
  *
  * The function can fail with these error codes.
- * The code `ERROR_CODE_ARGUMENT_INVALID` shows that `stream` is not an `IoStream`.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that `stream` is not an `io_stream`.
  * The code `ERROR_CODE_STREAM_UNAVAILABLE` shows that the process does not have the stream.
  *
  * @param stream The stream.
  * @return The file of the stream, or a file that has a `NULL` handle on failure.
  */
-SHMO_API IoFile io_stream_get(IoStream stream);
+SHMO_API io_file io_stream_get(io_stream stream);
 
 /**
  * Writes all bytes to the standard output stream. This is `io_write` on the file that
@@ -191,7 +191,7 @@ SHMO_API IoFile io_stream_get(IoStream stream);
  * @param text The bytes to write.
  * @return `TRUE` if the stream received all bytes, and `FALSE` on failure.
  */
-SHMO_API bool32 io_print(String text);
+SHMO_API bool32 io_print(string text);
 
 /**
  * Reads bytes from the standard input stream into a destination. This is `io_read` on the
@@ -204,8 +204,8 @@ SHMO_API bool32 io_print(String text);
  * The function can fail with the error codes of `io_stream_get` and of `io_read`.
  *
  * @param destination The block that receives the bytes.
- * @return The bytes, or a `String` that has `NULL` data on failure.
+ * @return The bytes, or a `string` that has `NULL` data on failure.
  */
-SHMO_API String io_scan(Span destination);
+SHMO_API string io_scan(span destination);
 
 #endif

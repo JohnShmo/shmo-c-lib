@@ -42,7 +42,7 @@ ctest --preset clang-debug --parallel
 #include "shmo/start.h"
 #include "shmo/string_utilities.h"
 
-i32 main(StringList args) {
+i32 main(string_list args) {
     char digits[STRING_NUMBER_SIZE_MAX];
 
     io_print(STRING_LITERAL("arguments: "));
@@ -58,11 +58,11 @@ The build of this program uses `shmo_target_link`. Refer to [Build](docs/build.m
 
 | Document | Subject |
 | --- | --- |
-| [Interface rules](docs/interface-rules.md) | The rules that each function follows: the destination `Span`, the `_size` functions, and the error code of the thread |
+| [Interface rules](docs/interface-rules.md) | The rules that each function follows: the destination `span`, the `_size` functions, and the error code of the thread |
 | [Base layer](docs/base-layer.md) | Platform facts, primitive types, common macros, memory functions, collections, and the runtime library |
 | [Platform layer](docs/platform-layer.md) | The interface to the operating system, the start of a program, and the Linux and Windows details |
 | [File input and output](docs/file-io.md) | Files, the standard streams, `io_print`, and `io_scan` |
-| [String utilities](docs/string-utilities.md) | The `String` type, its collections, and the `string_*` functions |
+| [String utilities](docs/string-utilities.md) | The `string` type, its collections, and the `string_*` functions |
 | [Command line](docs/command-line.md) | The division of a Windows command line into arguments |
 | [JSON](docs/json.md) | The parse of a JSON text into values, the access to the values, and the writer |
 | [Build](docs/build.md) | The libraries, the use in a project, presets, build rules, tests, and the tool files |

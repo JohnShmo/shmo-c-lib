@@ -12,49 +12,49 @@
  * A block of bytes that a function can write. The caller of a function owns the block and
  * gives it to the function as a destination.
  */
-typedef struct Span {
+typedef struct span {
     /** The first byte. */
     void* data;
     /** The number of bytes. */
     usize size;
-} Span;
+} span;
 
-/** Gives a `Span` that contains all bytes of an array. The argument must not be a pointer. */
-#define SPAN_FROM_ARRAY(array) memory_span_make((array), sizeof(array))
+/** Gives a `span` that contains all bytes of an array. The argument must not be a pointer. */
+#define SPAN_FROM_ARRAY(Array) memory_span_make((Array), sizeof(Array))
 
 /**
- * Makes a `Span` from its parts.
+ * Makes a `span` from its parts.
  *
  * @param data The first byte of the block.
  * @param size The number of bytes.
- * @return The `Span`.
+ * @return The `span`.
  */
-static inline Span memory_span_make(void* data, usize size) {
-    Span span;
+static inline span memory_span_make(void* data, usize size) {
+    span result;
 
-    span.data = data;
-    span.size = size;
-    return span;
+    result.data = data;
+    result.size = size;
+    return result;
 }
 
 /**
  * Tells if two blocks have one or more bytes in common.
  *
  * @param left The first block.
- * @param leftSize The number of bytes in the first block.
+ * @param left_size The number of bytes in the first block.
  * @param right The second block.
- * @param rightSize The number of bytes in the second block.
+ * @param right_size The number of bytes in the second block.
  * @return `TRUE` if the blocks overlap, and `FALSE` if not. A block that has no bytes does not
  *         overlap a different block.
  */
-static inline bool32 memory_overlap(const void* left, usize leftSize, const void* right, usize rightSize) {
+static inline bool32 memory_overlap(const void* left, usize left_size, const void* right, usize right_size) {
     uptr first = (uptr)left;
     uptr second = (uptr)right;
 
-    if ((leftSize == 0) || (rightSize == 0)) {
+    if ((left_size == 0) || (right_size == 0)) {
         return FALSE;
     }
-    return (first < second) ? ((second - first) < leftSize) : ((first - second) < rightSize);
+    return (first < second) ? ((second - first) < left_size) : ((first - second) < right_size);
 }
 
 /**

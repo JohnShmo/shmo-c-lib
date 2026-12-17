@@ -32,11 +32,11 @@
 /* The number of digits of the longest number text: the magnitude of the smallest exponent of eight digits. */
 #define TEST_LONG_DIGITS 10000000
 
-/* A destination that starts at an address that a `JsonValue` permits. */
-typedef union TestBlock {
-    JsonValue values[TEST_VALUES_MAX];
-    u8 bytes[TEST_VALUES_MAX * sizeof(JsonValue)];
-} TestBlock;
+/* A destination that starts at an address that a `json_value` permits. */
+typedef union test_block {
+    json_value values[TEST_VALUES_MAX];
+    u8 bytes[TEST_VALUES_MAX * sizeof(json_value)];
+} test_block;
 
 /* ---------------------------------------------------------------------------------------------
  * Common operations
@@ -59,28 +59,28 @@ static u64 test_random_u64(u32* state) {
 }
 
 /* Parses a text into a block. The function examines that the size function agrees. */
-static JsonDocument test_parse(TestBlock* block, String text) {
+static json_document test_parse(test_block* block, string text) {
     usize size = json_parse_size(text);
-    JsonDocument document = json_parse(SPAN_FROM_ARRAY(block->bytes), text);
+    json_document document = json_parse(SPAN_FROM_ARRAY(block->bytes), text);
 
-    if ((document.values.data != NULL) && (size != (document.values.size * sizeof(JsonValue)))) {
+    if ((document.values.data != NULL) && (size != (document.values.size * sizeof(json_value)))) {
         document.values = json_value_list_make(NULL, 0);
     }
     return document;
 }
 
 /* Makes sure that a text has a defect at a position, and that the parse does not set the error code. */
-static bool32 test_defect_is(String text, JsonDefect defect, usize position) {
-    static TestBlock block;
-    JsonDocument document;
+static bool32 test_defect_is(string text, json_defect defect, usize position) {
+    static test_block block;
+    json_document document;
 
     error_code_set(ERROR_CODE_NONE);
     CHECK(json_parse_size(text) == 0);
     document = json_parse(memory_span_make(block.bytes, 0), text);
-    CHECK(document.values.data == (const JsonValue*)block.bytes);
+    CHECK(document.values.data == (const json_value*)block.bytes);
     CHECK(document.values.size == 0);
     CHECK(document.defect == defect);
-    CHECK(document.defectPosition == position);
+    CHECK(document.defect_position == position);
     CHECK(error_code_get() == ERROR_CODE_NONE);
     return TRUE;
 }
@@ -93,23 +93,23 @@ static bool32 test_guard_kept(const u8* bytes, usize size) {
 }
 
 /* Makes sure that a parse failed with a code, and that it did not write to the block. */
-static bool32 test_parse_failure_is(JsonDocument document, ErrorCode code, const TestBlock* block) {
+static bool32 test_parse_failure_is(json_document document, error_code code, const test_block* block) {
     CHECK(document.values.data == NULL);
     CHECK(error_code_get() == code);
     return test_guard_kept(block->bytes, sizeof(block->bytes));
 }
 
-static bool32 test_text_is(JsonDocument document, u32 value, String expected) {
-    String text = json_text_get(document, value);
+static bool32 test_text_is(json_document document, u32 value, string expected) {
+    string text = json_text_get(document, value);
 
     CHECK(text.data != NULL);
     return string_match(text, expected);
 }
 
-static bool32 test_decoded_is(JsonDocument document, u32 value, String expected) {
+static bool32 test_decoded_is(json_document document, u32 value, string expected) {
     char bytes[TEST_TEXT_SIZE];
     usize size = json_string_decode_size(document, value);
-    String text;
+    string text;
 
     CHECK(size == expected.size);
     text = json_string_decode(memory_span_make(bytes, size), document, value);
@@ -123,17 +123,17 @@ static bool32 test_decoded_is(JsonDocument document, u32 value, String expected)
  * ------------------------------------------------------------------------------------------ */
 
 static bool32 test_values_check(void) {
-    static TestBlock block;
-    static const JsonKind kinds[] = {
+    static test_block block;
+    static const json_kind KINDS[] = {
         JSON_KIND_OBJECT, JSON_KIND_STRING, JSON_KIND_ARRAY,  JSON_KIND_NUMBER, JSON_KIND_TRUE,
         JSON_KIND_NULL,   JSON_KIND_STRING, JSON_KIND_STRING, JSON_KIND_OBJECT, JSON_KIND_STRING,
         JSON_KIND_NUMBER, JSON_KIND_STRING, JSON_KIND_FALSE,
     };
-    static const u32 nexts[] = {
+    static const u32 NEXTS[] = {
         JSON_VALUE_NONE, 2, 7, 4, 5, 6, JSON_VALUE_NONE, 8, 11, 10, JSON_VALUE_NONE, 12, JSON_VALUE_NONE,
     };
-    static const u32 counts[] = {3, 0, 4, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0};
-    const String texts[] = {
+    static const u32 COUNTS[] = {3, 0, 4, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0};
+    const string TEXTS[] = {
         STRING_LITERAL("{\"a\": [1, true, null, \"x\"], \"b\": {\"c\": -2.5e3}, \"d\": false}"),
         STRING_LITERAL("\"a\""),
         STRING_LITERAL("[1, true, null, \"x\"]"),
@@ -148,20 +148,20 @@ static bool32 test_values_check(void) {
         STRING_LITERAL("\"d\""),
         STRING_LITERAL("false"),
     };
-    String text = STRING_LITERAL(" \t\r\n{\"a\": [1, true, null, \"x\"], \"b\": {\"c\": -2.5e3}, \"d\": false}\n ");
-    JsonDocument document = test_parse(&block, text);
+    string text = STRING_LITERAL(" \t\r\n{\"a\": [1, true, null, \"x\"], \"b\": {\"c\": -2.5e3}, \"d\": false}\n ");
+    json_document document = test_parse(&block, text);
 
     CHECK(document.values.data != NULL);
     CHECK(document.defect == JSON_DEFECT_NONE);
-    CHECK(document.values.size == ARRAY_COUNT(kinds));
+    CHECK(document.values.size == ARRAY_COUNT(KINDS));
     CHECK(string_match(document.text, text));
-    for (u32 index = 0; index < ARRAY_COUNT(kinds); index += 1) {
-        const JsonValue* value = &document.values.data[index];
-        CHECK(value->kind == (u8)kinds[index]);
-        CHECK(json_kind_get(document, index) == kinds[index]);
-        CHECK(value->next == nexts[index]);
-        CHECK(test_text_is(document, index, texts[index]));
-        CHECK(value->count == counts[index]);
+    for (u32 index = 0; index < ARRAY_COUNT(KINDS); index += 1) {
+        const json_value* value = &document.values.data[index];
+        CHECK(value->kind == (u8)KINDS[index]);
+        CHECK(json_kind_get(document, index) == KINDS[index]);
+        CHECK(value->next == NEXTS[index]);
+        CHECK(test_text_is(document, index, TEXTS[index]));
+        CHECK(value->count == COUNTS[index]);
     }
     CHECK(document.values.data[0].start == 4);
 
@@ -179,8 +179,8 @@ static bool32 test_values_check(void) {
 }
 
 static bool32 test_access_check(void) {
-    static TestBlock block;
-    JsonDocument document =
+    static test_block block;
+    json_document document =
         test_parse(&block, STRING_LITERAL("{\"name\": 1, \"n\\u0061me\": 2, \"list\": [true, false], \"a\\nb\": {}}"));
     u32 list;
 
@@ -216,12 +216,12 @@ static bool32 test_access_check(void) {
 }
 
 static bool32 test_strings_check(void) {
-    static TestBlock block;
-    static const char escaped[] =
+    static test_block block;
+    static const char ESCAPED[] =
         "[\"a\\\"b\\\\c\\/d\\b\\f\\n\\r\\t\\u0041\\u00e9\\u4E2D\\ud83d\\ude00\", \"\", "
         "\"\\ud800\", \"\\udc00x\", \"\\ud800\\u0041\", \"\\ud800\\ud800\\udc00\", "
         "\"a\\u0000b\", \"\xc3\xa9\xe4\xb8\xad\xf0\x9f\x98\x80\", \"\\ud83d\"]";
-    JsonDocument document = test_parse(&block, string_make(escaped, sizeof(escaped) - 1));
+    json_document document = test_parse(&block, string_make(ESCAPED, sizeof(ESCAPED) - 1));
     u32 item;
 
     CHECK(document.values.data != NULL);
@@ -259,9 +259,9 @@ static bool32 test_strings_check(void) {
 }
 
 static bool32 test_string_failures_check(void) {
-    static TestBlock block;
+    static test_block block;
     static char text[] = "[\"abcdef\", 1]";
-    JsonDocument document = test_parse(&block, string_make(text, sizeof(text) - 1));
+    json_document document = test_parse(&block, string_make(text, sizeof(text) - 1));
     char bytes[16];
 
     CHECK(document.values.data != NULL);
@@ -293,40 +293,40 @@ static bool32 test_string_failures_check(void) {
 }
 
 /* Makes sure that a number text gives an `i64` and a `u64`, or the failure for each. */
-static bool32 test_number_is(const char* text, bool32 signedPasses, i64 signedValue, bool32 unsignedPasses,
-                             u64 unsignedValue) {
-    static TestBlock block;
-    JsonDocument document = test_parse(&block, string_from_terminated(text));
-    i64 signedResult = 77;
-    u64 unsignedResult = 77;
+static bool32 test_number_is(const char* text, bool32 signed_passes, i64 signed_value, bool32 unsigned_passes,
+                             u64 unsigned_value) {
+    static test_block block;
+    json_document document = test_parse(&block, string_from_terminated(text));
+    i64 signed_result = 77;
+    u64 unsigned_result = 77;
 
     CHECK((document.values.data != NULL) && (document.values.size == 1));
     error_code_set(ERROR_CODE_NONE);
-    if (signedPasses) {
-        CHECK(json_number_to_i64(document, 0, &signedResult));
-        CHECK(signedResult == signedValue);
+    if (signed_passes) {
+        CHECK(json_number_to_i64(document, 0, &signed_result));
+        CHECK(signed_result == signed_value);
     } else {
-        CHECK(!json_number_to_i64(document, 0, &signedResult));
-        CHECK(signedResult == 77);
+        CHECK(!json_number_to_i64(document, 0, &signed_result));
+        CHECK(signed_result == 77);
         CHECK(error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE);
     }
     error_code_set(ERROR_CODE_NONE);
-    if (unsignedPasses) {
-        CHECK(json_number_to_u64(document, 0, &unsignedResult));
-        CHECK(unsignedResult == unsignedValue);
+    if (unsigned_passes) {
+        CHECK(json_number_to_u64(document, 0, &unsigned_result));
+        CHECK(unsigned_result == unsigned_value);
     } else {
-        CHECK(!json_number_to_u64(document, 0, &unsignedResult));
-        CHECK(unsignedResult == 77);
+        CHECK(!json_number_to_u64(document, 0, &unsigned_result));
+        CHECK(unsigned_result == 77);
         CHECK(error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE);
     }
     return TRUE;
 }
 
 static bool32 test_numbers_check(void) {
-    static TestBlock block;
-    JsonDocument document;
-    i64 signedResult = 0;
-    u64 unsignedResult = 0;
+    static test_block block;
+    json_document document;
+    i64 signed_result = 0;
+    u64 unsigned_result = 0;
 
     CHECK(test_number_is("0", TRUE, 0, TRUE, 0));
     CHECK(test_number_is("-0", TRUE, 0, TRUE, 0));
@@ -359,10 +359,10 @@ static bool32 test_numbers_check(void) {
     /* A value that is not a number, and a result pointer that is NULL. */
     document = test_parse(&block, STRING_LITERAL("[\"1\", 1]"));
     error_code_set(ERROR_CODE_NONE);
-    CHECK(!json_number_to_i64(document, 1, &signedResult));
+    CHECK(!json_number_to_i64(document, 1, &signed_result));
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
     error_code_set(ERROR_CODE_NONE);
-    CHECK(!json_number_to_u64(document, JSON_VALUE_NONE, &unsignedResult));
+    CHECK(!json_number_to_u64(document, JSON_VALUE_NONE, &unsigned_result));
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
     error_code_set(ERROR_CODE_NONE);
     CHECK(!json_number_to_i64(document, 2, NULL));
@@ -374,9 +374,9 @@ static bool32 test_numbers_check(void) {
 }
 
 /* Writes a number text: `head`, then the digit 0 `zeros` times, then `tail`. Gives the text. */
-static String test_long_number_make(char* bytes, const char* head, usize zeros, const char* tail) {
-    String first = string_from_terminated(head);
-    String last = string_from_terminated(tail);
+static string test_long_number_make(char* bytes, const char* head, usize zeros, const char* tail) {
+    string first = string_from_terminated(head);
+    string last = string_from_terminated(tail);
 
     memory_copy(bytes, first.data, first.size);
     memory_fill(bytes + first.size, '0', zeros);
@@ -385,23 +385,23 @@ static String test_long_number_make(char* bytes, const char* head, usize zeros, 
 }
 
 /* Makes sure that a number text gives the value 1 as an `i64` and as a `u64`, or the failure for each. */
-static bool32 test_long_number_is(String text, bool32 passes) {
-    static TestBlock block;
-    JsonDocument document = test_parse(&block, text);
-    i64 signedResult = 77;
-    u64 unsignedResult = 77;
+static bool32 test_long_number_is(string text, bool32 passes) {
+    static test_block block;
+    json_document document = test_parse(&block, text);
+    i64 signed_result = 77;
+    u64 unsigned_result = 77;
 
     CHECK((document.values.data != NULL) && (document.values.size == 1));
     error_code_set(ERROR_CODE_NONE);
     if (passes) {
-        CHECK(json_number_to_i64(document, 0, &signedResult) && (signedResult == 1));
-        CHECK(json_number_to_u64(document, 0, &unsignedResult) && (unsignedResult == 1));
+        CHECK(json_number_to_i64(document, 0, &signed_result) && (signed_result == 1));
+        CHECK(json_number_to_u64(document, 0, &unsigned_result) && (unsigned_result == 1));
         CHECK(error_code_get() == ERROR_CODE_NONE);
     } else {
-        CHECK(!json_number_to_i64(document, 0, &signedResult) && (signedResult == 77));
+        CHECK(!json_number_to_i64(document, 0, &signed_result) && (signed_result == 77));
         CHECK(error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE);
         error_code_set(ERROR_CODE_NONE);
-        CHECK(!json_number_to_u64(document, 0, &unsignedResult) && (unsignedResult == 77));
+        CHECK(!json_number_to_u64(document, 0, &unsigned_result) && (unsigned_result == 77));
         CHECK(error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE);
     }
     return TRUE;
@@ -489,7 +489,7 @@ static bool32 test_defects_check(void) {
     /* The deepest correct nesting, and one level more. */
     memory_fill(deep, '[', JSON_NESTING_MAX);
     memory_fill(deep + JSON_NESTING_MAX, ']', JSON_NESTING_MAX);
-    CHECK(json_parse_size(string_make(deep, JSON_NESTING_MAX * 2)) == (JSON_NESTING_MAX * sizeof(JsonValue)));
+    CHECK(json_parse_size(string_make(deep, JSON_NESTING_MAX * 2)) == (JSON_NESTING_MAX * sizeof(json_value)));
     memory_fill(deep, '[', JSON_NESTING_MAX + 1);
     memory_fill(deep + JSON_NESTING_MAX + 1, ']', JSON_NESTING_MAX + 1);
     CHECK(test_defect_is(string_make(deep, sizeof(deep)), JSON_DEFECT_NESTING_TOO_DEEP, JSON_NESTING_MAX));
@@ -499,11 +499,11 @@ static bool32 test_defects_check(void) {
 }
 
 static bool32 test_failures_check(void) {
-    static TestBlock block;
-    String text = STRING_LITERAL("[1, 2]");
+    static test_block block;
+    string text = STRING_LITERAL("[1, 2]");
     usize total = json_parse_size(text);
 
-    CHECK(total == (3 * sizeof(JsonValue)));
+    CHECK(total == (3 * sizeof(json_value)));
     memory_fill(block.bytes, TEST_GUARD, sizeof(block.bytes));
 
     error_code_set(ERROR_CODE_NONE);
@@ -534,7 +534,7 @@ static bool32 test_failures_check(void) {
                                 &block));
     error_code_set(ERROR_CODE_NONE);
     CHECK(test_parse_failure_is(json_parse(memory_span_make(block.bytes, 0), text), ERROR_CODE_SPAN_TOO_SMALL, &block));
-    for (usize offset = 1; offset < COMPILER_ALIGN_OF(JsonValue); offset += 1) {
+    for (usize offset = 1; offset < COMPILER_ALIGN_OF(json_value); offset += 1) {
         error_code_set(ERROR_CODE_NONE);
         CHECK(test_parse_failure_is(json_parse(memory_span_make(block.bytes + offset, total), text),
                                     ERROR_CODE_SPAN_MISALIGNED, &block));
@@ -543,10 +543,10 @@ static bool32 test_failures_check(void) {
 }
 
 static bool32 test_overlap_check(void) {
-    static TestBlock block;
+    static test_block block;
     usize total;
-    String text;
-    JsonDocument document;
+    string text;
+    json_document document;
 
     /* The text is at the start of the block. */
     memory_copy(block.bytes, "[1, 2]", 6);
@@ -569,20 +569,20 @@ static bool32 test_overlap_check(void) {
  * ------------------------------------------------------------------------------------------ */
 
 static bool32 test_writer_check(void) {
-    static u8 memory[TEST_ARENA_SIZE];
-    static TestBlock block;
-    Arena arena = arena_make(SPAN_FROM_ARRAY(memory));
-    JsonWriter writer = json_writer_start(&arena);
-    String expected = STRING_LITERAL(
+    static u8 storage[TEST_ARENA_SIZE];
+    static test_block block;
+    arena memory = arena_make(SPAN_FROM_ARRAY(storage));
+    json_writer writer = json_writer_start(&memory);
+    string expected = STRING_LITERAL(
         "{\"a\":[1,-2,true,false,null,\"s\",-9223372036854775808,18446744073709551615],"
         "\"b\":{},\"c\":[],\"\\\"q\\\"\":\"a\\u0001\\n\\t\\\\\\\"/\\u001f\\b\\f\\r\x7f\","
         "\"utf\":\"\xc3\xa9\xef\xbf\xbd"
         "b\xef\xbf\xbd\xef\xbf\xbd\","
         "\"raw\": {\"r\": [1]} ,\"empty\":\"\"}");
-    String text;
-    JsonDocument document;
+    string text;
+    json_document document;
 
-    CHECK(arena_mark_get(&arena) == 0);
+    CHECK(arena_mark_get(&memory) == 0);
     json_write_object_start(&writer);
     json_write_name(&writer, STRING_LITERAL("a"));
     json_write_array_start(&writer);
@@ -613,39 +613,39 @@ static bool32 test_writer_check(void) {
     json_write_object_end(&writer);
     text = json_writer_end(&writer);
 
-    CHECK(text.data == (const char*)memory);
+    CHECK(text.data == (const char*)storage);
     CHECK(string_match(text, expected));
-    CHECK(arena_mark_get(&arena) == text.size);
+    CHECK(arena_mark_get(&memory) == text.size);
     document = test_parse(&block, text);
     CHECK((document.values.data != NULL) && (document.defect == JSON_DEFECT_NONE));
 
     /* A root value of each kind. */
-    arena_reset(&arena, 0);
-    writer = json_writer_start(&arena);
+    arena_reset(&memory, 0);
+    writer = json_writer_start(&memory);
     json_write_string(&writer, STRING_LITERAL("x"));
     CHECK(string_match(json_writer_end(&writer), STRING_LITERAL("\"x\"")));
-    writer = json_writer_start(&arena);
+    writer = json_writer_start(&memory);
     json_write_u64(&writer, 0);
     CHECK(string_match(json_writer_end(&writer), STRING_LITERAL("0")));
-    writer = json_writer_start(&arena);
+    writer = json_writer_start(&memory);
     json_write_raw(&writer, STRING_LITERAL("null"));
     CHECK(string_match(json_writer_end(&writer), STRING_LITERAL("null")));
     return TRUE;
 }
 
 /* Makes sure that a writer failed with a code, and that the arena has its first mark. */
-static bool32 test_writer_failure_is(JsonWriter* writer, const Arena* arena, usize mark, ErrorCode code) {
+static bool32 test_writer_failure_is(json_writer* writer, const arena* memory, usize mark, error_code code) {
     error_code_set(ERROR_CODE_NONE);
     CHECK(json_writer_end(writer).data == NULL);
     CHECK(error_code_get() == code);
     CHECK(writer->failure == code);
-    return arena_mark_get(arena) == mark;
+    return arena_mark_get(memory) == mark;
 }
 
 static bool32 test_writer_failures_check(void) {
-    static u8 memory[TEST_ARENA_SIZE];
-    Arena arena = arena_make(SPAN_FROM_ARRAY(memory));
-    JsonWriter writer;
+    static u8 block[TEST_ARENA_SIZE];
+    arena memory = arena_make(SPAN_FROM_ARRAY(block));
+    json_writer writer;
     usize mark;
     usize size;
 
@@ -653,95 +653,95 @@ static bool32 test_writer_failures_check(void) {
     writer = json_writer_start(NULL);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
     json_write_null(&writer);
-    CHECK(test_writer_failure_is(&writer, &arena, 0, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_writer_failure_is(&writer, &memory, 0, ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
     CHECK(json_writer_end(NULL).data == NULL);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
 
     /* The writer starts at the mark of the arena, and a failure gives back only its own bytes. */
-    CHECK(arena_allocate(&arena, 3, 1) != NULL);
-    mark = arena_mark_get(&arena);
+    CHECK(arena_allocate(&memory, 3, 1) != NULL);
+    mark = arena_mark_get(&memory);
 
-    writer = json_writer_start(&arena);
+    writer = json_writer_start(&memory);
     error_code_set(ERROR_CODE_NONE);
     CHECK(json_writer_end(&writer).data == NULL);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
 
     /* A value in an object needs a name. */
-    writer = json_writer_start(&arena);
+    writer = json_writer_start(&memory);
     json_write_object_start(&writer);
     json_write_i64(&writer, 1);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
 
     /* A name needs an object, and one name waits for one value. */
-    writer = json_writer_start(&arena);
+    writer = json_writer_start(&memory);
     json_write_name(&writer, STRING_LITERAL("a"));
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     json_write_array_start(&writer);
     json_write_name(&writer, STRING_LITERAL("a"));
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     json_write_object_start(&writer);
     json_write_name(&writer, STRING_LITERAL("a"));
     json_write_name(&writer, STRING_LITERAL("b"));
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     json_write_object_start(&writer);
     json_write_name(&writer, STRING_LITERAL("a"));
     json_write_object_end(&writer);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     json_write_object_start(&writer);
     json_write_name(&writer, string_make(NULL, 1));
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
 
     /* One root value, and each array or object ends with its own call. */
-    writer = json_writer_start(&arena);
+    writer = json_writer_start(&memory);
     json_write_null(&writer);
     json_write_null(&writer);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     json_write_array_start(&writer);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     json_write_array_start(&writer);
     json_write_object_end(&writer);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     json_write_object_start(&writer);
     json_write_array_end(&writer);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     json_write_array_end(&writer);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     json_write_string(&writer, string_make(NULL, 1));
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
 
     /* A raw value must be one correct value. */
-    writer = json_writer_start(&arena);
+    writer = json_writer_start(&memory);
     json_write_raw(&writer, STRING_LITERAL("[1,]"));
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     json_write_raw(&writer, STRING_LITERAL("1 2"));
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     json_write_raw(&writer, string_make(NULL, 1));
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
 
     /* The deepest nesting, and one level more. */
-    writer = json_writer_start(&arena);
+    writer = json_writer_start(&memory);
     for (usize level = 0; level < JSON_NESTING_MAX; level += 1) {
         json_write_array_start(&writer);
     }
     CHECK(writer.failure == ERROR_CODE_NONE);
     json_write_object_start(&writer);
     CHECK(writer.failure == ERROR_CODE_ARGUMENT_INVALID);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
 
     /* The levels of a raw value count from the level of the writer. */
-    writer = json_writer_start(&arena);
+    writer = json_writer_start(&memory);
     for (usize level = 0; level < (JSON_NESTING_MAX - 1); level += 1) {
         json_write_array_start(&writer);
     }
@@ -750,8 +750,8 @@ static bool32 test_writer_failures_check(void) {
     CHECK(writer.failure == ERROR_CODE_NONE);
     json_write_raw(&writer, STRING_LITERAL("[[]]"));
     CHECK(writer.failure == ERROR_CODE_ARGUMENT_INVALID);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
-    writer = json_writer_start(&arena);
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
+    writer = json_writer_start(&memory);
     for (usize level = 0; level < JSON_NESTING_MAX; level += 1) {
         json_write_array_start(&writer);
     }
@@ -759,26 +759,26 @@ static bool32 test_writer_failures_check(void) {
     CHECK(writer.failure == ERROR_CODE_NONE);
     json_write_raw(&writer, STRING_LITERAL("{}"));
     CHECK(writer.failure == ERROR_CODE_ARGUMENT_INVALID);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
 
     /* A different part of the arena between two writes. */
-    writer = json_writer_start(&arena);
+    writer = json_writer_start(&memory);
     json_write_array_start(&writer);
-    CHECK(arena_allocate(&arena, 1, 1) != NULL);
+    CHECK(arena_allocate(&memory, 1, 1) != NULL);
     json_write_null(&writer);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
 
     /* The writer ignores each write after the failure. */
-    writer = json_writer_start(&arena);
+    writer = json_writer_start(&memory);
     json_write_name(&writer, STRING_LITERAL("a"));
     json_write_array_start(&writer);
     json_write_null(&writer);
     json_write_array_end(&writer);
-    CHECK(test_writer_failure_is(&writer, &arena, mark, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_writer_failure_is(&writer, &memory, mark, ERROR_CODE_ARGUMENT_INVALID));
 
     /* An arena that is one byte too small. */
-    arena = arena_make(SPAN_FROM_ARRAY(memory));
-    writer = json_writer_start(&arena);
+    memory = arena_make(SPAN_FROM_ARRAY(block));
+    writer = json_writer_start(&memory);
     json_write_array_start(&writer);
     json_write_string(&writer, STRING_LITERAL("a\n\x01"));
     json_write_i64(&writer, -5);
@@ -786,16 +786,16 @@ static bool32 test_writer_failures_check(void) {
     size = json_writer_end(&writer).size;
     CHECK(size == 16);
     for (usize limit = 0; limit <= size; limit += 1) {
-        String text;
+        string text;
 
-        arena = arena_make(memory_span_make(memory, limit));
-        writer = json_writer_start(&arena);
+        memory = arena_make(memory_span_make(block, limit));
+        writer = json_writer_start(&memory);
         json_write_array_start(&writer);
         json_write_string(&writer, STRING_LITERAL("a\n\x01"));
         json_write_i64(&writer, -5);
         json_write_array_end(&writer);
         if (limit < size) {
-            CHECK(test_writer_failure_is(&writer, &arena, 0, ERROR_CODE_ARENA_FULL));
+            CHECK(test_writer_failure_is(&writer, &memory, 0, ERROR_CODE_ARENA_FULL));
         } else {
             text = json_writer_end(&writer);
             CHECK(string_match(text, STRING_LITERAL("[\"a\\n\\u0001\",-5]")));
@@ -809,22 +809,22 @@ static bool32 test_writer_failures_check(void) {
  * ------------------------------------------------------------------------------------------ */
 
 /* The reference parse: a recursive examination with the rules of the documentation. */
-typedef struct TestReference {
+typedef struct test_reference_parser {
     const u8* bytes;
     usize size;
     usize position;
     usize count;
-    JsonDefect defect;
-    usize defectPosition;
-} TestReference;
+    json_defect defect;
+    usize defect_position;
+} test_reference_parser;
 
-static bool32 test_reference_fail(TestReference* reference, JsonDefect defect, usize position) {
+static bool32 test_reference_fail(test_reference_parser* reference, json_defect defect, usize position) {
     reference->defect = defect;
-    reference->defectPosition = position;
+    reference->defect_position = position;
     return FALSE;
 }
 
-static void test_reference_space_skip(TestReference* reference) {
+static void test_reference_space_skip(test_reference_parser* reference) {
     while (reference->position < reference->size) {
         u8 byte = reference->bytes[reference->position];
 
@@ -836,19 +836,19 @@ static void test_reference_space_skip(TestReference* reference) {
 }
 
 /* Gives TRUE if a byte is at the position. Records `END_UNEXPECTED` if not. */
-static bool32 test_reference_more(TestReference* reference) {
+static bool32 test_reference_more(test_reference_parser* reference) {
     if (reference->position == reference->size) {
         return test_reference_fail(reference, JSON_DEFECT_END_UNEXPECTED, reference->size);
     }
     return TRUE;
 }
 
-static bool32 test_reference_character(TestReference* reference) {
+static bool32 test_reference_character(test_reference_parser* reference) {
     usize at = reference->position;
     u8 first = reference->bytes[at];
-    static const u32 minimum[] = {0, 0, 0x80u, 0x800u, 0x10000u};
+    static const u32 MINIMUM[] = {0, 0, 0x80u, 0x800u, 0x10000u};
     usize size;
-    u32 codePoint;
+    u32 code_point;
 
     if (first >= 0xF8u) {
         return test_reference_fail(reference, JSON_DEFECT_UTF8_INVALID, at);
@@ -857,16 +857,17 @@ static bool32 test_reference_character(TestReference* reference) {
     if ((size == 0) || ((at + size) > reference->size)) {
         return test_reference_fail(reference, JSON_DEFECT_UTF8_INVALID, at);
     }
-    codePoint = first & (0x7Fu >> size);
+    code_point = first & (0x7Fu >> size);
     for (usize index = 1; index < size; index += 1) {
         u8 next = reference->bytes[at + index];
 
         if ((next & 0xC0u) != 0x80u) {
             return test_reference_fail(reference, JSON_DEFECT_UTF8_INVALID, at);
         }
-        codePoint = (codePoint << 6) | (next & 0x3Fu);
+        code_point = (code_point << 6) | (next & 0x3Fu);
     }
-    if ((codePoint < minimum[size]) || ((codePoint >= 0xD800u) && (codePoint <= 0xDFFFu)) || (codePoint > 0x10FFFFu)) {
+    if ((code_point < MINIMUM[size]) || ((code_point >= 0xD800u) && (code_point <= 0xDFFFu)) ||
+        (code_point > 0x10FFFFu)) {
         return test_reference_fail(reference, JSON_DEFECT_UTF8_INVALID, at);
     }
     reference->position += size;
@@ -877,8 +878,8 @@ static bool32 test_reference_is_hex(u8 byte) {
     return ((byte >= '0') && (byte <= '9')) || ((byte >= 'a') && (byte <= 'f')) || ((byte >= 'A') && (byte <= 'F'));
 }
 
-static bool32 test_reference_string(TestReference* reference) {
-    static const char simple[] = "\"\\/bfnrt";
+static bool32 test_reference_string(test_reference_parser* reference) {
+    static const char SIMPLE[] = "\"\\/bfnrt";
 
     reference->position += 1;
     for (;;) {
@@ -901,8 +902,8 @@ static bool32 test_reference_string(TestReference* reference) {
                 return test_reference_fail(reference, JSON_DEFECT_END_UNEXPECTED, reference->size);
             }
             kind = reference->bytes[at + 1];
-            for (usize index = 0; index < (sizeof(simple) - 1); index += 1) {
-                known = known || (kind == (u8)simple[index]);
+            for (usize index = 0; index < (sizeof(SIMPLE) - 1); index += 1) {
+                known = known || (kind == (u8)SIMPLE[index]);
             }
             if (known) {
                 reference->position += 2;
@@ -929,7 +930,7 @@ static bool32 test_reference_string(TestReference* reference) {
     }
 }
 
-static bool32 test_reference_digits(TestReference* reference) {
+static bool32 test_reference_digits(test_reference_parser* reference) {
     if (!test_reference_more(reference)) {
         return FALSE;
     }
@@ -943,7 +944,7 @@ static bool32 test_reference_digits(TestReference* reference) {
     return TRUE;
 }
 
-static bool32 test_reference_number(TestReference* reference) {
+static bool32 test_reference_number(test_reference_parser* reference) {
     usize first;
 
     if (reference->bytes[reference->position] == '-') {
@@ -976,7 +977,7 @@ static bool32 test_reference_number(TestReference* reference) {
     return TRUE;
 }
 
-static bool32 test_reference_word(TestReference* reference, const char* word) {
+static bool32 test_reference_word(test_reference_parser* reference, const char* word) {
     for (usize index = 0; word[index] != '\0'; index += 1) {
         if (!test_reference_more(reference)) {
             return FALSE;
@@ -989,9 +990,9 @@ static bool32 test_reference_word(TestReference* reference, const char* word) {
     return TRUE;
 }
 
-static bool32 test_reference_value(TestReference* reference, usize depth);
+static bool32 test_reference_value(test_reference_parser* reference, usize depth);
 
-static bool32 test_reference_list(TestReference* reference, usize depth, bool32 object) {
+static bool32 test_reference_list(test_reference_parser* reference, usize depth, bool32 object) {
     u8 close = object ? '}' : ']';
 
     if (depth == JSON_NESTING_MAX) {
@@ -1047,7 +1048,7 @@ static bool32 test_reference_list(TestReference* reference, usize depth, bool32 
     }
 }
 
-static bool32 test_reference_value(TestReference* reference, usize depth) {
+static bool32 test_reference_value(test_reference_parser* reference, usize depth) {
     u8 byte;
 
     test_reference_space_skip(reference);
@@ -1077,13 +1078,13 @@ static bool32 test_reference_value(TestReference* reference, usize depth) {
     return test_reference_fail(reference, JSON_DEFECT_CHARACTER_UNEXPECTED, reference->position);
 }
 
-static void test_reference_parse(TestReference* reference, String text) {
+static void test_reference_parse(test_reference_parser* reference, string text) {
     reference->bytes = (const u8*)text.data;
     reference->size = text.size;
     reference->position = 0;
     reference->count = 0;
     reference->defect = JSON_DEFECT_NONE;
-    reference->defectPosition = 0;
+    reference->defect_position = 0;
     if (!test_reference_value(reference, 0)) {
         return;
     }
@@ -1095,7 +1096,7 @@ static void test_reference_parse(TestReference* reference, String text) {
 
 /* Adds a random part to a text: a frequent token of the grammar, or one random byte. */
 static usize test_random_part(u32* state, char* text, usize size) {
-    static const char* const parts[] = {
+    static const char* const PARTS[] = {
         "{",       "}",           "[",
         "]",       ",",           ":",
         "\"a\"",   "\"\\u00e9\"", "1",
@@ -1105,13 +1106,13 @@ static usize test_random_part(u32* state, char* text, usize size) {
         "12",      "\"x",         "[[",
         "]]",      "{\"k\":",     "e5",
     };
-    static const u8 bytes[] = {'{', '}', '[', ']',  ',',   ':',   '"',   '\\',  '0',   '1',   '9',   '-',  '+',
+    static const u8 BYTES[] = {'{', '}', '[', ']',  ',',   ':',   '"',   '\\',  '0',   '1',   '9',   '-',  '+',
                                '.', 'e', 'E', 't',  'r',   'u',   'n',   'l',   'f',   'a',   's',   ' ',  '\n',
                                'x', 'b', '/', 0x00, 0x1Fu, 0x80u, 0xC3u, 0xA9u, 0xEDu, 0xA0u, 0xF0u, 0x9Fu};
     u32 choice = test_random_next(state) % 4;
 
     if (choice != 0) {
-        const char* part = parts[test_random_next(state) % ARRAY_COUNT(parts)];
+        const char* part = PARTS[test_random_next(state) % ARRAY_COUNT(PARTS)];
         usize length = 0;
 
         while (part[length] != '\0') {
@@ -1120,12 +1121,12 @@ static usize test_random_part(u32* state, char* text, usize size) {
         }
         return size + length;
     }
-    text[size] = (char)bytes[test_random_next(state) % ARRAY_COUNT(bytes)];
+    text[size] = (char)BYTES[test_random_next(state) % ARRAY_COUNT(BYTES)];
     return size + 1;
 }
 
 static bool32 test_fuzz_reference_check(void) {
-    static TestBlock block;
+    static test_block block;
     static char text[TEST_FUZZ_PARTS * 16];
     u32 state = 0x2545F491u;
     usize passed = 0;
@@ -1133,8 +1134,8 @@ static bool32 test_fuzz_reference_check(void) {
     for (usize round = 0; round < TEST_FUZZ_CASES; round += 1) {
         usize parts = test_random_next(&state) % (TEST_FUZZ_PARTS + 1);
         usize size = 0;
-        TestReference reference;
-        JsonDocument document;
+        test_reference_parser reference;
+        json_document document;
         usize total;
 
         for (usize part = 0; part < parts; part += 1) {
@@ -1146,10 +1147,10 @@ static bool32 test_fuzz_reference_check(void) {
 
         CHECK(document.values.data != NULL);
         CHECK(document.defect == reference.defect);
-        CHECK(document.defectPosition == reference.defectPosition);
+        CHECK(document.defect_position == reference.defect_position);
         if (reference.defect == JSON_DEFECT_NONE) {
             CHECK(document.values.size == reference.count);
-            CHECK(total == (reference.count * sizeof(JsonValue)));
+            CHECK(total == (reference.count * sizeof(json_value)));
             CHECK(document.values.data[0].size <= size);
             error_code_set(ERROR_CODE_NONE);
             CHECK(json_parse(memory_span_make(block.bytes, total - 1), string_make(text, size)).values.data == NULL);
@@ -1165,24 +1166,24 @@ static bool32 test_fuzz_reference_check(void) {
 }
 
 /* One value that the round-trip test wrote, in the sequence of the writes. */
-typedef struct TestWritten {
-    JsonKind kind;
+typedef struct test_written {
+    json_kind kind;
     u32 count;
-    bool32 isSigned;
+    bool32 is_signed;
     u64 number;
     char text[TEST_STRING_CHARACTERS * 4];
-    usize textSize;
-} TestWritten;
+    usize text_size;
+} test_written;
 
-typedef struct TestTree {
+typedef struct test_tree {
     u32* state;
-    JsonWriter* writer;
-    TestWritten written[TEST_VALUES_MAX];
+    json_writer* writer;
+    test_written written[TEST_VALUES_MAX];
     usize count;
-} TestTree;
+} test_tree;
 
-static TestWritten* test_tree_add(TestTree* tree, JsonKind kind) {
-    TestWritten* item = &tree->written[tree->count];
+static test_written* test_tree_add(test_tree* tree, json_kind kind) {
+    test_written* item = &tree->written[tree->count];
 
     memory_zero(item, sizeof(*item));
     item->kind = kind;
@@ -1191,49 +1192,49 @@ static TestWritten* test_tree_add(TestTree* tree, JsonKind kind) {
 }
 
 /* Writes a random string with the writer, and records its characters. */
-static void test_tree_string(TestTree* tree, bool32 name) {
-    static const u32 codePoints[] = {'a', '"', '\\', '/', 0x01, 0x1F, '\n', 0x7F, 0xE9, 0x4E2D, 0x1F600};
-    TestWritten* item = test_tree_add(tree, JSON_KIND_STRING);
+static void test_tree_string(test_tree* tree, bool32 name) {
+    static const u32 CODE_POINTS[] = {'a', '"', '\\', '/', 0x01, 0x1F, '\n', 0x7F, 0xE9, 0x4E2D, 0x1F600};
+    test_written* item = test_tree_add(tree, JSON_KIND_STRING);
     usize characters = test_random_next(tree->state) % (TEST_STRING_CHARACTERS + 1);
 
     for (usize index = 0; index < characters; index += 1) {
-        u32 codePoint = codePoints[test_random_next(tree->state) % ARRAY_COUNT(codePoints)];
-        u8* output = (u8*)item->text + item->textSize;
+        u32 code_point = CODE_POINTS[test_random_next(tree->state) % ARRAY_COUNT(CODE_POINTS)];
+        u8* output = (u8*)item->text + item->text_size;
 
-        if (codePoint < 0x80u) {
-            output[0] = (u8)codePoint;
-            item->textSize += 1;
-        } else if (codePoint < 0x800u) {
-            output[0] = (u8)(0xC0u | (codePoint >> 6));
-            output[1] = (u8)(0x80u | (codePoint & 0x3Fu));
-            item->textSize += 2;
-        } else if (codePoint < 0x10000u) {
-            output[0] = (u8)(0xE0u | (codePoint >> 12));
-            output[1] = (u8)(0x80u | ((codePoint >> 6) & 0x3Fu));
-            output[2] = (u8)(0x80u | (codePoint & 0x3Fu));
-            item->textSize += 3;
+        if (code_point < 0x80u) {
+            output[0] = (u8)code_point;
+            item->text_size += 1;
+        } else if (code_point < 0x800u) {
+            output[0] = (u8)(0xC0u | (code_point >> 6));
+            output[1] = (u8)(0x80u | (code_point & 0x3Fu));
+            item->text_size += 2;
+        } else if (code_point < 0x10000u) {
+            output[0] = (u8)(0xE0u | (code_point >> 12));
+            output[1] = (u8)(0x80u | ((code_point >> 6) & 0x3Fu));
+            output[2] = (u8)(0x80u | (code_point & 0x3Fu));
+            item->text_size += 3;
         } else {
-            output[0] = (u8)(0xF0u | (codePoint >> 18));
-            output[1] = (u8)(0x80u | ((codePoint >> 12) & 0x3Fu));
-            output[2] = (u8)(0x80u | ((codePoint >> 6) & 0x3Fu));
-            output[3] = (u8)(0x80u | (codePoint & 0x3Fu));
-            item->textSize += 4;
+            output[0] = (u8)(0xF0u | (code_point >> 18));
+            output[1] = (u8)(0x80u | ((code_point >> 12) & 0x3Fu));
+            output[2] = (u8)(0x80u | ((code_point >> 6) & 0x3Fu));
+            output[3] = (u8)(0x80u | (code_point & 0x3Fu));
+            item->text_size += 4;
         }
     }
     if (name) {
-        json_write_name(tree->writer, string_make(item->text, item->textSize));
+        json_write_name(tree->writer, string_make(item->text, item->text_size));
     } else {
-        json_write_string(tree->writer, string_make(item->text, item->textSize));
+        json_write_string(tree->writer, string_make(item->text, item->text_size));
     }
 }
 
-static void test_tree_value(TestTree* tree, usize depth) {
+static void test_tree_value(test_tree* tree, usize depth) {
     u32 choice = test_random_next(tree->state) % ((depth < TEST_TREE_DEPTH) ? 8 : 6);
-    TestWritten* item;
+    test_written* item;
 
     if (choice == 0) {
         item = test_tree_add(tree, JSON_KIND_NUMBER);
-        item->isSigned = TRUE;
+        item->is_signed = TRUE;
         item->number = test_random_u64(tree->state);
         if ((test_random_next(tree->state) % 4) == 0) {
             item->number >>= (test_random_next(tree->state) % 64);
@@ -1281,29 +1282,29 @@ static void test_tree_value(TestTree* tree, usize depth) {
 }
 
 /* Compares the number of a value with the number that the test wrote. */
-static bool32 test_tree_number_is(JsonDocument document, u32 index, const TestWritten* item) {
-    i64 signedValue;
-    u64 unsignedValue;
+static bool32 test_tree_number_is(json_document document, u32 index, const test_written* item) {
+    i64 signed_value;
+    u64 unsigned_value;
 
-    if (item->isSigned && (item->number >= ((u64)1 << 63))) {
-        CHECK(json_number_to_i64(document, index, &signedValue));
-        return ((u64)(signedValue + I64_MAX) + 1u) == (item->number - ((u64)1 << 63));
+    if (item->is_signed && (item->number >= ((u64)1 << 63))) {
+        CHECK(json_number_to_i64(document, index, &signed_value));
+        return ((u64)(signed_value + I64_MAX) + 1u) == (item->number - ((u64)1 << 63));
     }
-    CHECK(json_number_to_u64(document, index, &unsignedValue));
-    return unsignedValue == item->number;
+    CHECK(json_number_to_u64(document, index, &unsigned_value));
+    return unsigned_value == item->number;
 }
 
 static bool32 test_fuzz_round_trip_check(void) {
-    static u8 memory[TEST_ARENA_SIZE];
-    static TestBlock block;
-    static TestTree tree;
+    static u8 storage[TEST_ARENA_SIZE];
+    static test_block block;
+    static test_tree tree;
     u32 state = 0x9E3779B9u;
 
     for (usize round = 0; round < (TEST_FUZZ_CASES / 4); round += 1) {
-        Arena arena = arena_make(SPAN_FROM_ARRAY(memory));
-        JsonWriter writer = json_writer_start(&arena);
-        JsonDocument document;
-        String text;
+        arena memory = arena_make(SPAN_FROM_ARRAY(storage));
+        json_writer writer = json_writer_start(&memory);
+        json_document document;
+        string text;
 
         tree.state = &state;
         tree.writer = &writer;
@@ -1316,13 +1317,13 @@ static bool32 test_fuzz_round_trip_check(void) {
         CHECK(document.values.data != NULL);
         CHECK(document.values.size == tree.count);
         for (u32 index = 0; index < tree.count; index += 1) {
-            const TestWritten* item = &tree.written[index];
+            const test_written* item = &tree.written[index];
 
             CHECK(json_kind_get(document, index) == item->kind);
             if ((item->kind == JSON_KIND_ARRAY) || (item->kind == JSON_KIND_OBJECT)) {
                 CHECK(document.values.data[index].count == item->count);
             } else if (item->kind == JSON_KIND_STRING) {
-                CHECK(test_decoded_is(document, index, string_make(item->text, item->textSize)));
+                CHECK(test_decoded_is(document, index, string_make(item->text, item->text_size)));
             } else if (item->kind == JSON_KIND_NUMBER) {
                 CHECK(test_tree_number_is(document, index, item));
             }
@@ -1331,14 +1332,14 @@ static bool32 test_fuzz_round_trip_check(void) {
     return TRUE;
 }
 
-static TestFunction* const TESTS[] = {
+static test_function* const TESTS[] = {
     test_values_check,          test_access_check,       test_strings_check,         test_string_failures_check,
     test_numbers_check,         test_long_numbers_check, test_defects_check,         test_failures_check,
     test_overlap_check,         test_writer_check,       test_writer_failures_check, test_fuzz_reference_check,
     test_fuzz_round_trip_check,
 };
 
-i32 main(StringList args) {
+i32 main(string_list args) {
     UNUSED(args);
     return test_table_run(TESTS, ARRAY_COUNT(TESTS));
 }

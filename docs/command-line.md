@@ -26,15 +26,15 @@ The functions call no function of an operating system. Thus the build compiles t
 
 Each function gets the command line as a pointer to 16-bit units and a number of units. The number does not include a terminator. A zero unit in the text is a usual character.
 
-`command_line_split` gives a `StringList`. Refer to [String utilities](string-utilities.md). The first string is the name of the program. Thus the list always has one or more strings.
+`command_line_split` gives a `string_list`. Refer to [String utilities](string-utilities.md). The first string is the name of the program. Thus the list always has one or more strings.
 
 The three functions examine the command line with the same code. Thus the size function gives exactly the size that `command_line_split` writes.
 
 This example divides a command line in a block on the stack.
 
 ```c
-String block[64];
-StringList arguments = command_line_split(SPAN_FROM_ARRAY(block), text, size);
+string block[64];
+string_list arguments = command_line_split(SPAN_FROM_ARRAY(block), text, size);
 
 if (arguments.data == NULL) {
     return error_code_get();
@@ -43,11 +43,11 @@ if (arguments.data == NULL) {
 
 ### Destination
 
-The destination holds two parts. The first part is one `String` for each argument. The second part is the bytes of the arguments in UTF-8, one argument after the other. The strings refer to these bytes.
+The destination holds two parts. The first part is one `string` for each argument. The second part is the bytes of the arguments in UTF-8, one argument after the other. The strings refer to these bytes.
 
-A zero byte follows the bytes of each argument. Thus each argument is also a C string. The size of a `String` does not include the zero byte. The size function includes it.
+A zero byte follows the bytes of each argument. Thus each argument is also a C string. The size of a `string` does not include the zero byte. The size function includes it.
 
-The destination must start at an address that a `String` permits. An array of `String` objects always does.
+The destination must start at an address that a `string` permits. An array of `string` objects always does.
 
 ### Failures
 
@@ -58,7 +58,7 @@ On failure, the data of the list is `NULL`, and the function does not write to t
 | `ERROR_CODE_ARGUMENT_INVALID` | The data of the destination is `NULL`, or the text is `NULL` and has units. |
 | `ERROR_CODE_SIZE_OVERFLOW` | The command line is too large. The size of its result can be too large for a `usize`. |
 | `ERROR_CODE_SPAN_TOO_SMALL` | The destination has fewer bytes than the result. |
-| `ERROR_CODE_SPAN_MISALIGNED` | The destination does not start at an address that a `String` permits. |
+| `ERROR_CODE_SPAN_MISALIGNED` | The destination does not start at an address that a `string` permits. |
 | `ERROR_CODE_SPAN_OVERLAP` | The command line has bytes where the function writes. |
 
 ## Rules

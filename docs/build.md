@@ -37,7 +37,7 @@ An image is an executable or a shared library. An image that uses shmo has one o
 
 | Form | Libraries | Start of an executable |
 | --- | --- | --- |
-| Without the C runtime library | `shmo`, `shmo_runtime`, `shmo_start` | `platform_process_start`. It calls `i32 main(StringList args)`. |
+| Without the C runtime library | `shmo`, `shmo_runtime`, `shmo_start` | `platform_process_start`. It calls `i32 main(string_list args)`. |
 | With the C runtime library | `shmo` | The start code of the C runtime library. It calls the C function `main`. |
 
 An image with the C runtime library does not link `shmo_start` and does not include `shmo/start.h`. The C runtime library then supplies the memory functions and the helper functions to the code of that image. Thus the two libraries do not have objects with the same names in one image.
@@ -202,7 +202,7 @@ The build applies these rules to each image of shmo and to each image of `shmo_t
 - On Windows, a function that has a stack frame of one page or more calls the stack probe function of `shmo_runtime`. Thus the stack can grow one page at a time.
 - On Linux, an executable has a fixed address, and a shared library has code that can go to each address. The system dynamic loader starts the executable and loads its libraries.
 - The entry point of an executable is the function `platform_process_start`. That function calls the function `main` of the program through `platform_process_run`.
-- Each executable defines `main` with the parameter `StringList args`. `shmo/start.h` declares it.
+- Each executable defines `main` with the parameter `string_list args`. `shmo/start.h` declares it.
 - The image links only the system libraries that the build names.
 
 ## Build for 32-bit x86 on Windows
@@ -309,7 +309,7 @@ The file `.clang-tidy` contains the naming rules for C source code. Each preset 
 clang-tidy -p build/clang-debug src/string_utilities.c
 ```
 
-The rule for a type name is `PascalCase`. The primitive types of the base layer, such as `i32` and `usize`, are an exception. The option `TypedefIgnoredRegexp` in `.clang-tidy` lists the names that the exception permits.
+The naming rules are in [Base layer](base-layer.md#names). The option `GlobalVariableIgnoredRegexp` in `.clang-tidy` permits the global names that the Microsoft linker needs.
 
 The check examines each header that is not a system header. The headers of the system and of the C compiler are system headers.
 

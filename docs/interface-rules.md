@@ -9,25 +9,25 @@ The rules have four subjects:
 - The report of a failure
 - The mark of a function of the interface
 
-A function gets the memory for its result in one of two forms: a destination `Span` with a size function, or an arena.
+A function gets the memory for its result in one of two forms: a destination `span` with a size function, or an arena.
 
 ## Memory for a result
 
 A function does not give memory that it allocated to its caller. The only exception is a function that is an allocator. `platform_memory_allocate` is an example. Refer to [Platform layer](platform-layer.md).
 
-A function that needs memory for its result gets that memory from its caller. The caller gives a `Span` as the destination. `memory_utilities.h` defines the type.
+A function that needs memory for its result gets that memory from its caller. The caller gives a `span` as the destination. `memory_utilities.h` defines the type.
 
 | Member | Contents |
 | --- | --- |
 | `data` | The first byte of the block |
 | `size` | The number of bytes in the block |
 
-`SPAN_FROM_ARRAY(array)` gives a `Span` for an array. `memory_span_make(data, size)` gives a `Span` for all other blocks.
+`SPAN_FROM_ARRAY(array)` gives a `span` for an array. `memory_span_make(data, size)` gives a `span` for all other blocks.
 
 These rules apply to the result:
 
 - The result refers to the bytes that the function wrote into the destination.
-- The result can have a type that is not `Span`. A `String`, a `StringList`, and a `char *` are examples.
+- The result can have a type that is not `span`. A `string`, a `string_list`, and a `char *` are examples.
 - If the result contains objects that are not bytes, the destination must start at an address that these objects permit.
 - A result that is `NULL` shows a failure. If the result is a struct, its pointer member is `NULL`.
 - A function that fails does not write to the destination. Thus the function examines all its arguments before it writes.
@@ -46,7 +46,7 @@ This example joins strings in a block on the stack.
 ```c
 char block[256];
 usize size = string_join_size(parts, count, separator);
-String joined;
+string joined;
 
 if (size > sizeof(block)) {
     return FALSE;
@@ -60,11 +60,11 @@ The size of a result is not always known before the call. A file can grow after 
 
 Some functions cannot know the size of their result before they do the work. A function that makes a tree of objects from a text is an example. A size function for such a function must do all of the work two times. Thus such a function gets its memory from an arena, and it has no size function.
 
-An arena is a block of memory that gives its bytes in parts, from the start to the end. The caller owns the block. `arena.h` defines the type `Arena`. Refer to [Base layer](base-layer.md).
+An arena is a block of memory that gives its bytes in parts, from the start to the end. The caller owns the block. `arena.h` defines the type `arena`. Refer to [Base layer](base-layer.md).
 
 These rules apply to a function that gets an arena:
 
-- The first parameter is the arena. Its type is `Arena*`.
+- The first parameter is the arena. Its type is `arena*`.
 - The function takes the memory for its result from the arena. It can also take memory for its work.
 - The result stays correct until the caller resets the arena to a mark before the result.
 - On each failure, the function sets the error code and gives a `NULL` result. It also resets the arena to the mark at the start of the call. The free bytes of the arena can then have different values.
@@ -74,7 +74,7 @@ In this example, `document_format` is a function of a program. It gets an arena.
 
 ```c
 usize mark = arena_mark_get(arena);
-String text = document_format(arena, document);
+string text = document_format(arena, document);
 
 if (text.data == NULL) {
     return error_code_get();
@@ -83,7 +83,7 @@ io_print(text);
 arena_reset(arena, mark);
 ```
 
-Use a `Span` and a size function when the size function is fast. `command_line_split` is an example: `command_line_split_size` counts the bytes of the arguments with the same code that writes them. Refer to [Command line](command-line.md). Use an arena when the size function must make the full result.
+Use a `span` and a size function when the size function is fast. `command_line_split` is an example: `command_line_split_size` counts the bytes of the arguments with the same code that writes them. Refer to [Command line](command-line.md). Use an arena when the size function must make the full result.
 
 ## Functions of the interface
 
@@ -107,7 +107,7 @@ Each thread has one error code. A library function that fails sets the error cod
 A function that succeeds does not change the error code. Thus read the error code only after a result shows a failure.
 
 ```c
-String copy = string_copy(destination, text);
+string copy = string_copy(destination, text);
 
 if (copy.data == NULL) {
     return error_code_get();
@@ -167,7 +167,7 @@ Some functions have no result that can show a failure. A function that compares 
 The macro `THREAD_LOCAL` in `base.h` marks an object that has one copy for each thread. Put the macro after `static` or `extern`.
 
 ```c
-static THREAD_LOCAL ErrorCode errorCodeCurrent = ERROR_CODE_NONE;
+static THREAD_LOCAL error_code error_code_current = ERROR_CODE_NONE;
 ```
 
 The loader of the operating system prepares the thread-local objects of the first thread before `main` starts. Refer to [Platform layer](platform-layer.md).
@@ -176,7 +176,7 @@ With a C compiler that `compiler.h` does not know, `THREAD_LOCAL` is empty. All 
 
 ## How to add a library function that has a destination
 
-1. Make the destination the first parameter. Its type is `Span`.
+1. Make the destination the first parameter. Its type is `span`.
 2. Add the size function. Make the two functions calculate the size with the same code.
 3. Mark the declarations of the two functions in the header with `SHMO_API`.
 4. In the function, examine each argument before the function writes to the destination.
@@ -187,7 +187,7 @@ With a C compiler that `compiler.h` does not know, `THREAD_LOCAL` is empty. All 
 
 ## How to add a library function that gets an arena
 
-1. Make the arena the first parameter. Its type is `Arena*`.
+1. Make the arena the first parameter. Its type is `arena*`.
 2. Mark the declaration in the header with `SHMO_API`.
 3. At the start of the function, get the mark of the arena with `arena_mark_get`.
 4. On each failure, reset the arena to that mark, set the error code, and give a `NULL` result.

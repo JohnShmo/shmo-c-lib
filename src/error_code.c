@@ -1,7 +1,7 @@
 #include "shmo/error_code.h"
 
-static THREAD_LOCAL ErrorCode errorCodeCurrent = ERROR_CODE_NONE;
+static THREAD_LOCAL error_code error_code_current = ERROR_CODE_NONE;
 
-ErrorCode error_code_get(void) { return errorCodeCurrent; }
+error_code error_code_get(void) { return error_code_current; }
 
-void error_code_set(ErrorCode code) { errorCodeCurrent = code; }
+void error_code_set(error_code code) { error_code_current = code; }

@@ -14,15 +14,15 @@
 #include "shmo/start.h"
 
 /** Returns `FALSE` from a test function if the condition is false. */
-#define CHECK(condition)    \
+#define CHECK(Condition)    \
     do {                    \
-        if (!(condition)) { \
+        if (!(Condition)) { \
             return FALSE;   \
         }                   \
     } while (0)
 
 /** A function that does one test. It returns `TRUE` if the test passes. */
-typedef bool32 TestFunction(void);
+typedef bool32 test_function(void);
 
 /**
  * Runs the test functions of a table in sequence, and stops at the first test that fails.
@@ -32,7 +32,7 @@ typedef bool32 TestFunction(void);
  * @return The exit status of the test program. Zero shows that all tests pass. A different
  *         number is the position of the test that fails. The first test has the position 1.
  */
-static inline i32 test_table_run(TestFunction* const* tests, usize count) {
+static inline i32 test_table_run(test_function* const* tests, usize count) {
     for (usize index = 0; index < count; index += 1) {
         if (!tests[index]()) {
             return (i32)(index + 1);

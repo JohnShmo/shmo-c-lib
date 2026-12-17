@@ -13,9 +13,9 @@ In this document, "the compiler" is the C compiler.
 | `include/shmo/compiler.h` | The facts about the C compiler and the platform, one macro name for each compiler extension, and the declarations of the four runtime functions |
 | `include/shmo/base.h` | The primitive types, the constants, the utility macros, the mark `SHMO_API`, and the assertions |
 | `src/base.c` | Build-time checks of the facts and of the primitive types |
-| `include/shmo/memory_utilities.h` | Operations on blocks of bytes, and the `Span` type |
+| `include/shmo/memory_utilities.h` | Operations on blocks of bytes, and the `span` type |
 | `include/shmo/arena.h`, `src/arena.c` | The arena: a block of memory that gives its bytes in parts |
-| `include/shmo/collection.h` | The macro that defines the `List` type and the `Array` type of one item type, and the collections of `u8`, `u32`, and `u64` values |
+| `include/shmo/collection.h` | The macro that defines the `list` type and the `array` type of one item type, and the collections of `u8`, `u32`, and `u64` values |
 | `include/shmo/error_code.h` | The error codes, and the access to the error code of the current thread |
 | `src/error_code.c` | The object that holds the error code of each thread |
 | `include/shmo/runtime.h` | Operations on 64-bit integers that use only 32-bit instructions, the remainder of a floating-point division, and the mark `SHMO_RUNTIME_API` |
@@ -133,7 +133,16 @@ The data model changes the result for some types.
 
 ### Names
 
-The rule of the library for a type name is `PascalCase`. The primitive types are an exception to this rule. The option `TypedefIgnoredRegexp` in `.clang-tidy` lists the names that the exception permits.
+| Kind of name | Form | Example |
+| --- | --- | --- |
+| Function, type, variable, parameter, and field of a struct or a union | `snake_case` | `string_find`, `string_list`, `item_count` |
+| Field that is private by convention | `_` and then `snake_case` | `_next` |
+| Macro, constant, and member of an enumeration | `SCREAMING_SNAKE_CASE` | `ARRAY_COUNT`, `ERROR_CODE_NONE` |
+| Parameter of a function-like macro | `PascalCase` | `Type`, `Count` |
+
+A primitive type, such as `i32` or `usize`, obeys the rule of the types. A parameter or a local variable does not have the name of its type, because the type already tells what it is. The subject of the functions of a module has the name `self`, as in `arena_allocate(arena* self, ...)`. The other parameters have the names of their roles, as `memory` for the arena of the results.
+
+The option `GlobalVariableIgnoredRegexp` in `.clang-tidy` permits the global names that the Microsoft linker needs. These are `_fltused`, and the names of the thread storage that start with `_tls_`.
 
 ### `usize` and the size type of the C compiler
 
@@ -248,18 +257,18 @@ Only the objects of a Windows image use `COMPILER_SECTION`. Only the platform la
 
 The header defines each function as `static inline`. A function calls a runtime function through a macro of `compiler.h`. In an image that uses the C runtime library, the C runtime library supplies that runtime function.
 
-### The `Span` type
+### The `span` type
 
-A `Span` is a block of bytes that a function can write. It has the members `data` and `size`. A caller gives a `Span` to a function that needs memory for its result.
+A `span` is a block of bytes that a function can write. It has the members `data` and `size`. A caller gives a `span` to a function that needs memory for its result.
 
 | Macro or function | Result |
 | --- | --- |
-| `SPAN_FROM_ARRAY(array)` | A `Span` that contains all bytes of an array |
-| `memory_span_make(data, size)` | A `Span` for a pointer and a number of bytes |
+| `SPAN_FROM_ARRAY(array)` | A `span` that contains all bytes of an array |
+| `memory_span_make(data, size)` | A `span` for a pointer and a number of bytes |
 
 ## Arena
 
-An arena is a block of memory that gives its bytes in parts, from the start to the end. The caller owns the block, and gives it to `arena_make` or `arena_make_reserved` as a `Span`. A function that cannot know the size of its result gets an `Arena*`. Refer to [Interface rules](interface-rules.md).
+An arena is a block of memory that gives its bytes in parts, from the start to the end. The caller owns the block, and gives it to `arena_make` or `arena_make_reserved` as a `span`. A function that cannot know the size of its result gets an `arena*`. Refer to [Interface rules](interface-rules.md).
 
 | Member | Contents |
 | --- | --- |
@@ -287,7 +296,7 @@ These rules apply:
 - Each byte of a part is zero. The arena sets the bytes when it gives the part. Thus a part after `arena_reset` is also zero.
 - A part from `arena_allocate_uninitialized` or `arena_allocate_array_uninitialized` does not get zero bytes. A byte can hold a value from an earlier part after `arena_reset`. Use these functions only for a part whose bytes the caller writes before it reads them. They do the same work as the other two functions, but they do not write the part.
 - A part starts at the first free address that its alignment permits. The alignment must be a power of two. The padding comes from the address, so that the block itself can start at each address.
-- Two parts that have the alignment 1 and that follow each other are adjacent. Thus a function can write a text in parts, and the parts make one `String`. This rule also applies to a reserved arena, because its block is one range of addresses.
+- Two parts that have the alignment 1 and that follow each other are adjacent. Thus a function can write a text in parts, and the parts make one `string`. This rule also applies to a reserved arena, because its block is one range of addresses.
 - A part of zero bytes gives an address, and takes no bytes.
 - An arena does not call the system. A full arena is a failure with the code `ERROR_CODE_ARENA_FULL`. On failure, the arena does not change.
 - `arena_allocate_array` fails with `ERROR_CODE_SIZE_OVERFLOW` if the size of the part is too large for a `usize`.
@@ -299,12 +308,12 @@ An arena from `arena_make` can use each byte of its block. Its member `size` is 
 
 A reserved block has addresses, but the system gives memory only to its usable bytes. `platform_memory_reserve` gives such a block, and `platform_memory_commit` makes its first bytes usable. Refer to [Platform layer](platform-layer.md#memory). Thus a reserved block can be much larger than the memory that its arena uses.
 
-`arena_make_reserved` gets the block and a commit function. The function has the type `ArenaCommitFunction`. It makes the first `size` bytes of the block usable, and it gives `FALSE` on failure. `platform_memory_commit` has this type. A test can give its own function.
+`arena_make_reserved` gets the block and a commit function. The function has the type `arena_commit_function`. It makes the first `size` bytes of the block usable, and it gives `FALSE` on failure. `platform_memory_commit` has this type. A test can give its own function.
 
 The member `reserved` of the arena has the size of the block. The member `size` has the number of usable bytes, and it starts at zero.
 
 ```c
-typedef bool32 (*ArenaCommitFunction)(Span block, usize size);
+typedef bool32 (*arena_commit_function)(span block, usize size);
 ```
 
 When a part needs bytes after the usable bytes, the arena calls the function:
@@ -327,34 +336,34 @@ A collection is a sequence of items of one type. It refers to memory that it doe
 
 | Name | Items | Members |
 | --- | --- | --- |
-| `<Item>List` | A function can read the items but cannot change them. | `const <Item> *data`, `usize size` |
-| `<Item>Array` | A function can change the items. | `<Item> *data`, `usize size` |
+| `<item>_list` | A function can read the items but cannot change them. | `const <item> *data`, `usize size` |
+| `<item>_array` | A function can change the items. | `<item> *data`, `usize size` |
 
 The member `size` is the number of items, and not the number of bytes. To pass a collection to a function, copy the struct.
 
-Use a `List` for a parameter if the function only reads the items. Use an `Array` only if the function changes them.
+Use a list for a parameter if the function only reads the items. Use an array only if the function changes them.
 
-The macro `COLLECTION_TYPEDEF(type, typeName, functionName)` in `collection.h` defines the two types of one item type. It also defines three functions. Use the macro at file scope, and put a semicolon after it.
+The macro `COLLECTION_TYPEDEF(Type, Name)` in `collection.h` defines the two types of one item type. It also defines three functions. Use the macro at file scope, and put a semicolon after it.
 
 ```c
-COLLECTION_TYPEDEF(String, String, string);
+COLLECTION_TYPEDEF(string, string);
 ```
 
 | Function | Result |
 | --- | --- |
-| `<item>_list_make(data, size)` | A `List` for a pointer and a number of items |
-| `<item>_array_make(data, size)` | An `Array` for a pointer and a number of items |
-| `<item>_list_from_array(array)` | The items of an `Array` as a `List` |
+| `<item>_list_make(data, size)` | A list for a pointer and a number of items |
+| `<item>_array_make(data, size)` | An array for a pointer and a number of items |
+| `<item>_list_from_array(array)` | The items of an array as a list |
 
-The argument `typeName` is the start of the type names. The argument `functionName` is the start of the function names. For the example, the macro defines `StringList`, `StringArray`, `string_list_make`, `string_array_make`, and `string_list_from_array`.
+The argument `Type` is the type of one item. The argument `Name` is the start of each type name and of each function name. For the example, the macro defines `string_list`, `string_array`, `string_list_make`, `string_array_make`, and `string_list_from_array`.
 
-`collection.h` also defines the collections of three primitive types, because many modules use them: `U8List`, `U32List`, and `U64List`, with their `Array` types and functions.
+`collection.h` also defines the collections of three primitive types, because many modules use them: `u8_list`, `u32_list`, and `u64_list`, with their `Array` types and functions.
 
-C changes no `Array` into a `List` automatically. Use `<item>_list_from_array`.
+C changes no array into a list automatically. Use `<item>_list_from_array`.
 
 ## Error code
 
-Each thread has one error code. A library function that fails sets it. `error_code.h` declares the type `ErrorCode` and the functions `error_code_get` and `error_code_set`.
+Each thread has one error code. A library function that fails sets it. `error_code.h` declares the type `error_code` and the functions `error_code_get` and `error_code_set`.
 
 The object that holds the error code is a thread-local object in `error_code.c`. The document [Interface rules](interface-rules.md) lists the codes and gives the rules for them.
 
@@ -486,7 +495,7 @@ The tests of the remainder functions use known results of `fmod`, and the specia
 The tests also examine these subjects:
 
 - The utility macros, the compiler extension macros, and the byte order
-- The memory functions and the `Span` type
+- The memory functions and the `span` type
 - The copy of a large struct. The C compiler can call a runtime function for it.
 - A function that has a stack frame of 64 kilobytes. On Windows, that function calls the stack probe function.
 - The thread-local objects. The tests read the initial values and the alignment, and then they change the values.
@@ -505,7 +514,7 @@ The program `shmo_arena_test` examines the arena. The CMake test `arena_function
 
 The program `shmo_c_runtime_test` uses the C runtime library and its start code. The CMake test `c_runtime_program_passes` runs it. `tests/c_runtime_test.c` includes `<string.h>` together with the headers of the library. The program links only `shmo`. It uses the memory functions of the C runtime library, an arena, a number as text, an environment variable, and the standard output stream. A build for a different system does not make this program, because that build has no C runtime library for the other system.
 
-`tests/test.h` contains the macro `CHECK` and the function `test_table_run`. `test.h` includes `start.h`. Each test program that includes `test.h` defines the function `i32 main(StringList args)`, and gives its table of test functions to `test_table_run`.
+`tests/test.h` contains the macro `CHECK` and the function `test_table_run`. `test.h` includes `start.h`. Each test program that includes `test.h` defines the function `i32 main(string_list args)`, and gives its table of test functions to `test_table_run`.
 
 The tests of the collection types are in `tests/string_test.c`. They use the collections of strings, and they define the collections of a second item type.
 

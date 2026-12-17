@@ -23,50 +23,50 @@
 
 /* The largest number of units for which the size of the result is always a valid size.
  * A command line cannot have more arguments than its number of units plus 1. Each argument
- * has a `String` and a zero byte after its bytes. */
+ * has a `string` and a zero byte after its bytes. */
 #define COMMAND_LINE_UNITS_MAX \
-    ((COMMAND_LINE_SIZE_INVALID - 2 - sizeof(String)) / (sizeof(String) + 1 + COMMAND_LINE_UNIT_BYTES_MAX))
+    ((COMMAND_LINE_SIZE_INVALID - 2 - sizeof(string)) / (sizeof(string) + 1 + COMMAND_LINE_UNIT_BYTES_MAX))
 
 /* The arguments that the examination found. If the two pointers are NULL, it only counts.
  * The member `pending` is the first surrogate of a pair that waits for its partner, or zero. */
-typedef struct CommandLineOutput {
-    String* strings;
+typedef struct command_line_output {
+    string* strings;
     char* bytes;
     usize count;
     usize size;
     u32 pending;
-} CommandLineOutput;
+} command_line_output;
 
 static bool32 command_line_unit_is_space(u16 unit) { return (unit == ' ') || (unit == '\t'); }
 
-static void command_line_byte_write(CommandLineOutput* output, u32 byte) {
+static void command_line_byte_write(command_line_output* output, u32 byte) {
     if (output->bytes != NULL) {
         output->bytes[output->size] = (char)(u8)byte;
     }
     output->size += 1;
 }
 
-static void command_line_code_point_write(CommandLineOutput* output, u32 codePoint) {
-    if (codePoint < 0x80u) {
-        command_line_byte_write(output, codePoint);
-    } else if (codePoint < 0x800u) {
-        command_line_byte_write(output, 0xC0u | (codePoint >> 6));
-        command_line_byte_write(output, 0x80u | (codePoint & 0x3Fu));
-    } else if (codePoint < 0x10000u) {
-        command_line_byte_write(output, 0xE0u | (codePoint >> 12));
-        command_line_byte_write(output, 0x80u | ((codePoint >> 6) & 0x3Fu));
-        command_line_byte_write(output, 0x80u | (codePoint & 0x3Fu));
+static void command_line_code_point_write(command_line_output* output, u32 code_point) {
+    if (code_point < 0x80u) {
+        command_line_byte_write(output, code_point);
+    } else if (code_point < 0x800u) {
+        command_line_byte_write(output, 0xC0u | (code_point >> 6));
+        command_line_byte_write(output, 0x80u | (code_point & 0x3Fu));
+    } else if (code_point < 0x10000u) {
+        command_line_byte_write(output, 0xE0u | (code_point >> 12));
+        command_line_byte_write(output, 0x80u | ((code_point >> 6) & 0x3Fu));
+        command_line_byte_write(output, 0x80u | (code_point & 0x3Fu));
     } else {
-        command_line_byte_write(output, 0xF0u | (codePoint >> 18));
-        command_line_byte_write(output, 0x80u | ((codePoint >> 12) & 0x3Fu));
-        command_line_byte_write(output, 0x80u | ((codePoint >> 6) & 0x3Fu));
-        command_line_byte_write(output, 0x80u | (codePoint & 0x3Fu));
+        command_line_byte_write(output, 0xF0u | (code_point >> 18));
+        command_line_byte_write(output, 0x80u | ((code_point >> 12) & 0x3Fu));
+        command_line_byte_write(output, 0x80u | ((code_point >> 6) & 0x3Fu));
+        command_line_byte_write(output, 0x80u | (code_point & 0x3Fu));
     }
 }
 
 /* Adds one unit of UTF-16 to the argument. A surrogate that has no partner gives the
  * replacement character. */
-static void command_line_unit_write(CommandLineOutput* output, u32 unit) {
+static void command_line_unit_write(command_line_output* output, u32 unit) {
     u32 pending = output->pending;
     bool32 second = (unit >= 0xDC00u) && (unit <= 0xDFFFu);
 
@@ -87,7 +87,7 @@ static void command_line_unit_write(CommandLineOutput* output, u32 unit) {
 
 /* Completes the argument that has its first byte at the offset `start`. A zero byte follows the
  * bytes of the argument. The size of the argument does not include it. */
-static void command_line_argument_end(CommandLineOutput* output, usize start) {
+static void command_line_argument_end(command_line_output* output, usize start) {
     if (output->pending != 0) {
         output->pending = 0;
         command_line_code_point_write(output, COMMAND_LINE_REPLACEMENT);
@@ -99,7 +99,7 @@ static void command_line_argument_end(CommandLineOutput* output, usize start) {
     command_line_byte_write(output, 0);
 }
 
-static void command_line_examine(CommandLineOutput* output, const u16* text, usize size) {
+static void command_line_examine(command_line_output* output, const u16* text, usize size) {
     usize position = 0;
     usize start = 0;
     bool32 quoted = FALSE;
@@ -163,7 +163,7 @@ static void command_line_examine(CommandLineOutput* output, const u16* text, usi
 }
 
 /* Counts the arguments and their bytes. Gives FALSE if the command line is not permitted. */
-static bool32 command_line_measure(CommandLineOutput* output, const u16* text, usize size) {
+static bool32 command_line_measure(command_line_output* output, const u16* text, usize size) {
     output->strings = NULL;
     output->bytes = NULL;
     output->count = 0;
@@ -182,13 +182,13 @@ static bool32 command_line_measure(CommandLineOutput* output, const u16* text, u
     return TRUE;
 }
 
-static StringList command_line_fail(ErrorCode code) {
+static string_list command_line_fail(error_code code) {
     error_code_set(code);
     return string_list_make(NULL, 0);
 }
 
 usize command_line_split_count(const u16* text, usize size) {
-    CommandLineOutput output;
+    command_line_output output;
 
     if (!command_line_measure(&output, text, size)) {
         return COMMAND_LINE_SIZE_INVALID;
@@ -197,24 +197,24 @@ usize command_line_split_count(const u16* text, usize size) {
 }
 
 usize command_line_split_size(const u16* text, usize size) {
-    CommandLineOutput output;
+    command_line_output output;
 
     if (!command_line_measure(&output, text, size)) {
         return COMMAND_LINE_SIZE_INVALID;
     }
-    return (output.count * sizeof(String)) + output.size;
+    return (output.count * sizeof(string)) + output.size;
 }
 
-StringList command_line_split(Span destination, const u16* text, usize size) {
-    CommandLineOutput output;
-    usize stringsSize;
+string_list command_line_split(span destination, const u16* text, usize size) {
+    command_line_output output;
+    usize strings_size;
     usize total;
 
     if (!command_line_measure(&output, text, size)) {
         return string_list_make(NULL, 0);
     }
-    stringsSize = output.count * sizeof(String);
-    total = stringsSize + output.size;
+    strings_size = output.count * sizeof(string);
+    total = strings_size + output.size;
 
     if (destination.data == NULL) {
         return command_line_fail(ERROR_CODE_ARGUMENT_INVALID);
@@ -222,15 +222,15 @@ StringList command_line_split(Span destination, const u16* text, usize size) {
     if (destination.size < total) {
         return command_line_fail(ERROR_CODE_SPAN_TOO_SMALL);
     }
-    if (((uptr)destination.data % COMPILER_ALIGN_OF(String)) != 0) {
+    if (((uptr)destination.data % COMPILER_ALIGN_OF(string)) != 0) {
         return command_line_fail(ERROR_CODE_SPAN_MISALIGNED);
     }
     if (memory_overlap(text, size * sizeof(text[0]), destination.data, total)) {
         return command_line_fail(ERROR_CODE_SPAN_OVERLAP);
     }
 
-    output.strings = (String*)destination.data;
-    output.bytes = (char*)destination.data + stringsSize;
+    output.strings = (string*)destination.data;
+    output.bytes = (char*)destination.data + strings_size;
     output.count = 0;
     output.size = 0;
     command_line_examine(&output, text, size);
@@ -242,19 +242,19 @@ StringList command_line_split(Span destination, const u16* text, usize size) {
  * ------------------------------------------------------------------------------------------ */
 
 /* The units of a command line that the join writes. If `units` is NULL, it only counts. */
-typedef struct CommandLineJoin {
+typedef struct command_line_join_output {
     u16* units;
     usize count;
-} CommandLineJoin;
+} command_line_join_output;
 
-static void command_line_join_unit(CommandLineJoin* join, u32 unit) {
+static void command_line_join_unit(command_line_join_output* join, u32 unit) {
     if (join->units != NULL) {
         join->units[join->count] = (u16)unit;
     }
     join->count += 1;
 }
 
-static void command_line_join_repeat(CommandLineJoin* join, u32 unit, usize count) {
+static void command_line_join_repeat(command_line_join_output* join, u32 unit, usize count) {
     for (usize index = 0; index < count; index += 1) {
         command_line_join_unit(join, unit);
     }
@@ -264,7 +264,7 @@ static bool32 command_line_byte_is_continuation(u8 byte) { return (byte & 0xC0u)
 
 /* Reads the code point of UTF-8 at the position, and moves the position after it. Gives FALSE
  * for bytes that are not correct UTF-8: an overlong form, a surrogate, or a value above U+10FFFF. */
-static bool32 command_line_code_point_read(String text, usize* position, u32* codePoint) {
+static bool32 command_line_code_point_read(string text, usize* position, u32* code_point) {
     const u8* bytes = (const u8*)text.data + *position;
     usize left = text.size - *position;
     u8 first = bytes[0];
@@ -274,7 +274,7 @@ static bool32 command_line_code_point_read(String text, usize* position, u32* co
     u32 value;
 
     if (first < 0x80u) {
-        *codePoint = first;
+        *code_point = first;
         *position += 1;
         return TRUE;
     }
@@ -306,24 +306,24 @@ static bool32 command_line_code_point_read(String text, usize* position, u32* co
         }
         value = (value << 6) | (bytes[index] & 0x3Fu);
     }
-    *codePoint = value;
+    *code_point = value;
     *position += count;
     return TRUE;
 }
 
 /* Writes one code point in UTF-16. */
-static void command_line_join_code_point(CommandLineJoin* join, u32 codePoint) {
-    if (codePoint >= 0x10000u) {
-        command_line_join_unit(join, 0xD800u + ((codePoint - 0x10000u) >> 10));
-        command_line_join_unit(join, 0xDC00u + ((codePoint - 0x10000u) & 0x3FFu));
+static void command_line_join_code_point(command_line_join_output* join, u32 code_point) {
+    if (code_point >= 0x10000u) {
+        command_line_join_unit(join, 0xD800u + ((code_point - 0x10000u) >> 10));
+        command_line_join_unit(join, 0xDC00u + ((code_point - 0x10000u) & 0x3FFu));
     } else {
-        command_line_join_unit(join, codePoint);
+        command_line_join_unit(join, code_point);
     }
 }
 
 /* Tells if an argument needs quotation marks. The name of the program cannot contain a
  * quotation mark, thus the same test applies to it. */
-static bool32 command_line_argument_needs_quotes(String argument) {
+static bool32 command_line_argument_needs_quotes(string argument) {
     if (argument.size == 0) {
         return TRUE;
     }
@@ -339,7 +339,7 @@ static bool32 command_line_argument_needs_quotes(String argument) {
 
 /* Writes the name of the program. A backslash is a usual character in the name, and the name
  * cannot hold a quotation mark. Gives FALSE if the name is not permitted. */
-static bool32 command_line_join_name(CommandLineJoin* join, String name) {
+static bool32 command_line_join_name(command_line_join_output* join, string name) {
     bool32 quoted = command_line_argument_needs_quotes(name);
     usize position = 0;
 
@@ -347,12 +347,12 @@ static bool32 command_line_join_name(CommandLineJoin* join, String name) {
         command_line_join_unit(join, '"');
     }
     while (position < name.size) {
-        u32 codePoint;
+        u32 code_point;
 
-        if (!command_line_code_point_read(name, &position, &codePoint) || (codePoint == 0) || (codePoint == '"')) {
+        if (!command_line_code_point_read(name, &position, &code_point) || (code_point == 0) || (code_point == '"')) {
             return FALSE;
         }
-        command_line_join_code_point(join, codePoint);
+        command_line_join_code_point(join, code_point);
     }
     if (quoted) {
         command_line_join_unit(join, '"');
@@ -363,7 +363,7 @@ static bool32 command_line_join_name(CommandLineJoin* join, String name) {
 /* Writes one argument after the name. In a quoted argument, each backslash before a quotation
  * mark or before the closing quotation mark doubles, and a quotation mark gets a backslash.
  * Gives FALSE if the argument is not permitted. */
-static bool32 command_line_join_argument(CommandLineJoin* join, String argument) {
+static bool32 command_line_join_argument(command_line_join_output* join, string argument) {
     bool32 quoted = command_line_argument_needs_quotes(argument);
     usize position = 0;
     usize backslashes = 0;
@@ -372,22 +372,22 @@ static bool32 command_line_join_argument(CommandLineJoin* join, String argument)
         command_line_join_unit(join, '"');
     }
     while (position < argument.size) {
-        u32 codePoint;
+        u32 code_point;
 
-        if (!command_line_code_point_read(argument, &position, &codePoint) || (codePoint == 0)) {
+        if (!command_line_code_point_read(argument, &position, &code_point) || (code_point == 0)) {
             return FALSE;
         }
-        if (codePoint == '\\') {
+        if (code_point == '\\') {
             backslashes += 1;
             continue;
         }
-        if (quoted && (codePoint == '"')) {
+        if (quoted && (code_point == '"')) {
             command_line_join_repeat(join, '\\', (backslashes * 2) + 1);
         } else {
             command_line_join_repeat(join, '\\', backslashes);
         }
         backslashes = 0;
-        command_line_join_code_point(join, codePoint);
+        command_line_join_code_point(join, code_point);
     }
     command_line_join_repeat(join, '\\', quoted ? (backslashes * 2) : backslashes);
     if (quoted) {
@@ -399,7 +399,7 @@ static bool32 command_line_join_argument(CommandLineJoin* join, String argument)
 /* Adds the bound of one argument to the bound. Gives FALSE with the error code if the argument
  * is not permitted or if the bound is too large. The bound stays at `USIZE_MAX / 4` or below, thus
  * the size of the units in bytes fits in a `usize`. */
-static bool32 command_line_join_bound_add(usize* bound, String argument) {
+static bool32 command_line_join_bound_add(usize* bound, string argument) {
     usize limit = (USIZE_MAX / 4) - 3;
 
     if ((argument.data == NULL) && (argument.size > 0)) {
@@ -417,7 +417,7 @@ static bool32 command_line_join_bound_add(usize* bound, String argument) {
 /* Examines the arguments, and makes sure that the number of units fits in a `usize`. One byte of
  * UTF-8 gives no more than one unit. A backslash can double, and each argument gets a space and
  * two quotation marks. Gives FALSE with the error code if the arguments are not permitted. */
-static bool32 command_line_join_examine(String name, StringList arguments) {
+static bool32 command_line_join_examine(string name, string_list arguments) {
     usize bound = 1;
 
     if ((arguments.data == NULL) && (arguments.size > 0)) {
@@ -437,7 +437,7 @@ static bool32 command_line_join_examine(String name, StringList arguments) {
 
 /* Writes or counts the command line. Gives FALSE with the error code if an argument is not
  * permitted. */
-static bool32 command_line_join_write(CommandLineJoin* join, String name, StringList arguments) {
+static bool32 command_line_join_write(command_line_join_output* join, string name, string_list arguments) {
     if (!command_line_join_name(join, name)) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return FALSE;
@@ -453,8 +453,8 @@ static bool32 command_line_join_write(CommandLineJoin* join, String name, String
     return TRUE;
 }
 
-usize command_line_join_size(String name, StringList arguments) {
-    CommandLineJoin join;
+usize command_line_join_size(string name, string_list arguments) {
+    command_line_join_output join;
 
     if (!command_line_join_examine(name, arguments)) {
         return COMMAND_LINE_SIZE_INVALID;
@@ -467,12 +467,12 @@ usize command_line_join_size(String name, StringList arguments) {
     return join.count * sizeof(u16);
 }
 
-static bool32 command_line_join_overlaps(Span destination, usize size, String text) {
+static bool32 command_line_join_overlaps(span destination, usize size, string text) {
     return (text.size > 0) && memory_overlap(text.data, text.size, destination.data, size);
 }
 
-const u16* command_line_join(Span destination, String name, StringList arguments) {
-    CommandLineJoin join;
+const u16* command_line_join(span destination, string name, string_list arguments) {
+    command_line_join_output join;
     usize size;
 
     if (destination.data == NULL) {
@@ -493,7 +493,7 @@ const u16* command_line_join(Span destination, String name, StringList arguments
     }
     if (command_line_join_overlaps(destination, size, name) ||
         ((arguments.size > 0) &&
-         memory_overlap(arguments.data, arguments.size * sizeof(String), destination.data, size))) {
+         memory_overlap(arguments.data, arguments.size * sizeof(string), destination.data, size))) {
         error_code_set(ERROR_CODE_SPAN_OVERLAP);
         return NULL;
     }

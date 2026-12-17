@@ -54,7 +54,7 @@ static bool32 test_digit_read(char digit, u32 base, u32* value) {
     return number < base;
 }
 
-static bool32 test_number_read(String text, usize* number) {
+static bool32 test_number_read(string text, usize* number) {
     usize total = 0;
 
     if (text.size == 0) {
@@ -73,7 +73,7 @@ static bool32 test_number_read(String text, usize* number) {
 }
 
 /* Compares an argument with an expected value. Gives zero if they are equal. */
-static i32 test_argument_compare(String expected, String argument) {
+static i32 test_argument_compare(string expected, string argument) {
     if ((expected.size == 0) || (expected.data[0] != 'x') || ((expected.size % 2) != 1)) {
         return TEST_EXIT_FORM_INVALID;
     }
@@ -95,9 +95,9 @@ static i32 test_argument_compare(String expected, String argument) {
     return 0;
 }
 
-i32 main(StringList args) {
+i32 main(string_list args) {
     usize separator = 1;
-    usize expectedCount;
+    usize expected_count;
 
     if (args.data == NULL) {
         return (error_code_get() == ERROR_CODE_ARGUMENTS_TOO_MANY) ? PLATFORM_EXIT_ARGUMENTS_REFUSED
@@ -124,11 +124,11 @@ i32 main(StringList args) {
     if (separator >= args.size) {
         return TEST_EXIT_FORM_INVALID;
     }
-    expectedCount = separator - 1;
-    if ((args.size - separator - 1) != expectedCount) {
+    expected_count = separator - 1;
+    if ((args.size - separator - 1) != expected_count) {
         return TEST_EXIT_COUNT_DIFFERENT;
     }
-    for (usize index = 0; index < expectedCount; index += 1) {
+    for (usize index = 0; index < expected_count; index += 1) {
         i32 status = test_argument_compare(args.data[1 + index], args.data[separator + 1 + index]);
 
         if (status != 0) {

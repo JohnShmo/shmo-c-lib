@@ -6,7 +6,7 @@
  * The arena: a block of memory that gives its bytes in parts, from the start to the end.
  *
  * The caller owns the block, and gives it to `arena_make`. A function that cannot know the
- * size of its result before it does the work gets an `Arena*` as its first parameter. It takes
+ * size of its result before it does the work gets an `arena*` as its first parameter. It takes
  * the memory for its result from the arena. Refer to docs/interface-rules.md.
  *
  * A reserved block can also make an arena. `arena_make_reserved` gets the block and a function
@@ -33,7 +33,7 @@
  * @param size The number of bytes from the start of the block that must be usable.
  * @return `TRUE` on success. `FALSE` on failure.
  */
-typedef bool32 (*ArenaCommitFunction)(Span block, usize size);
+typedef bool32 (*arena_commit_function)(span block, usize size);
 
 /**
  * A block of memory that gives its bytes in parts.
@@ -41,7 +41,7 @@ typedef bool32 (*ArenaCommitFunction)(Span block, usize size);
  * An arena that has no commit function uses only its `size` bytes. Thus an arena that has its
  * `data` and its `size`, and zero in each other member, is equal to an arena from `arena_make`.
  */
-typedef struct Arena {
+typedef struct arena {
     /** The first byte of the block. */
     u8* data;
     /** The number of usable bytes at the start of the block. */
@@ -51,19 +51,19 @@ typedef struct Arena {
     /** The number of bytes in a reserved block. Zero for an arena from `arena_make`. */
     usize reserved;
     /** The function that makes more bytes of a reserved block usable, or `NULL`. */
-    ArenaCommitFunction commit;
-} Arena;
+    arena_commit_function commit;
+} arena;
 
 /** Gives a part for one object of a type, or `NULL` on failure. */
-#define ARENA_ALLOCATE(arena, type) ((type*)arena_allocate((arena), sizeof(type), COMPILER_ALIGN_OF(type)))
+#define ARENA_ALLOCATE(Arena, Type) ((Type*)arena_allocate((Arena), sizeof(Type), COMPILER_ALIGN_OF(Type)))
 
-/** Gives a part for `count` objects of a type, or `NULL` on failure. */
-#define ARENA_ALLOCATE_ARRAY(arena, type, count) \
-    ((type*)arena_allocate_array((arena), (count), sizeof(type), COMPILER_ALIGN_OF(type)))
+/** Gives a part for `Count` objects of a type, or `NULL` on failure. */
+#define ARENA_ALLOCATE_ARRAY(Arena, Type, Count) \
+    ((Type*)arena_allocate_array((Arena), (Count), sizeof(Type), COMPILER_ALIGN_OF(Type)))
 
-/** Gives a part for `count` objects of a type whose bytes the caller writes, or `NULL` on failure. */
-#define ARENA_ALLOCATE_ARRAY_UNINITIALIZED(arena, type, count) \
-    ((type*)arena_allocate_array_uninitialized((arena), (count), sizeof(type), COMPILER_ALIGN_OF(type)))
+/** Gives a part for `Count` objects of a type whose bytes the caller writes, or `NULL` on failure. */
+#define ARENA_ALLOCATE_ARRAY_UNINITIALIZED(Arena, Type, Count) \
+    ((Type*)arena_allocate_array_uninitialized((Arena), (Count), sizeof(Type), COMPILER_ALIGN_OF(Type)))
 
 /**
  * Makes an arena from a block. All bytes of the block are free and usable. The arena has no
@@ -72,7 +72,7 @@ typedef struct Arena {
  * @param block The block. The caller keeps it until it stops the use of the arena.
  * @return The arena.
  */
-SHMO_API Arena arena_make(Span block);
+SHMO_API arena arena_make(span block);
 
 /**
  * Makes an arena from a reserved block. All bytes of the block are free, and no byte is usable.
@@ -89,7 +89,7 @@ SHMO_API Arena arena_make(Span block);
  *        cannot make bytes usable.
  * @return The arena.
  */
-SHMO_API Arena arena_make_reserved(Span block, ArenaCommitFunction commit);
+SHMO_API arena arena_make_reserved(span block, arena_commit_function commit);
 
 /**
  * Takes a part from the free bytes of an arena. Each byte of the part is zero.
@@ -108,7 +108,7 @@ SHMO_API Arena arena_make_reserved(Span block, ArenaCommitFunction commit);
  * @param alignment The alignment of the part in bytes. It must be a power of two.
  * @return The first byte of the part, or `NULL` on failure. On failure, the arena does not change.
  */
-SHMO_API void* arena_allocate(Arena* arena, usize size, usize alignment);
+SHMO_API void* arena_allocate(arena* self, usize size, usize alignment);
 
 /**
  * Takes a part for a number of objects from the free bytes of an arena.
@@ -122,7 +122,7 @@ SHMO_API void* arena_allocate(Arena* arena, usize size, usize alignment);
  * @param alignment The alignment of one object in bytes. It must be a power of two.
  * @return The first byte of the part, or `NULL` on failure. On failure, the arena does not change.
  */
-SHMO_API void* arena_allocate_array(Arena* arena, usize count, usize size, usize alignment);
+SHMO_API void* arena_allocate_array(arena* self, usize count, usize size, usize alignment);
 
 /**
  * Takes a part from the free bytes of an arena, as `arena_allocate` does, but does not set its bytes. A byte of the
@@ -136,7 +136,7 @@ SHMO_API void* arena_allocate_array(Arena* arena, usize count, usize size, usize
  * @param alignment The alignment of the part in bytes. It must be a power of two.
  * @return The first byte of the part, or `NULL` on failure. On failure, the arena does not change.
  */
-SHMO_API void* arena_allocate_uninitialized(Arena* arena, usize size, usize alignment);
+SHMO_API void* arena_allocate_uninitialized(arena* self, usize size, usize alignment);
 
 /**
  * Takes a part for a number of objects from the free bytes of an arena, as `arena_allocate_array` does, but does not
@@ -150,7 +150,7 @@ SHMO_API void* arena_allocate_uninitialized(Arena* arena, usize size, usize alig
  * @param alignment The alignment of one object in bytes. It must be a power of two.
  * @return The first byte of the part, or `NULL` on failure. On failure, the arena does not change.
  */
-SHMO_API void* arena_allocate_array_uninitialized(Arena* arena, usize count, usize size, usize alignment);
+SHMO_API void* arena_allocate_array_uninitialized(arena* self, usize count, usize size, usize alignment);
 
 /**
  * Gives the mark of the free bytes of an arena. `arena_reset` with the mark makes free each
@@ -159,7 +159,7 @@ SHMO_API void* arena_allocate_array_uninitialized(Arena* arena, usize count, usi
  * @param arena The arena.
  * @return The mark.
  */
-SHMO_API usize arena_mark_get(const Arena* arena);
+SHMO_API usize arena_mark_get(const arena* self);
 
 /**
  * Makes free each part that an arena gave after a mark.
@@ -168,6 +168,6 @@ SHMO_API usize arena_mark_get(const Arena* arena);
  * @param mark A mark that `arena_mark_get` gave for this arena. It must not be after the
  *        mark of the free bytes.
  */
-SHMO_API void arena_reset(Arena* arena, usize mark);
+SHMO_API void arena_reset(arena* self, usize mark);
 
 #endif

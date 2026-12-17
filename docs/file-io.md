@@ -28,10 +28,10 @@ The functions are in the shared library `shmo`. Refer to [Build](build.md).
 | `io_read_size` | Gives the number of bytes from the position of a file to its end |
 | `io_read` | Reads bytes from a file into a destination with one read of the system |
 | `io_read_full` | Reads bytes from a file until the destination is full or the file ends |
-| `io_write` | Writes all bytes of a `String` to a file |
+| `io_write` | Writes all bytes of a `string` to a file |
 | `io_remove` | Removes a file |
 | `io_stream_get` | Gives a standard stream as an open file |
-| `io_print` | Writes all bytes of a `String` to the standard output stream |
+| `io_print` | Writes all bytes of a `string` to the standard output stream |
 | `io_scan` | Reads bytes from the standard input stream into a destination |
 
 Each function that fails sets the error code of the thread. Each function examines its arguments before it calls the system. A size function that fails gives `PLATFORM_SIZE_INVALID` of `platform.h`.
@@ -40,7 +40,7 @@ A path follows the rules of the platform layer. Refer to [Paths](platform-layer.
 
 ## Open files
 
-`IoFile` is an open file. Its member `handle` holds the value of the system. A `NULL` handle shows that the file is not open. Thus a function that gives an `IoFile` shows a failure with a `NULL` handle.
+`io_file` is an open file. Its member `handle` holds the value of the system. A `NULL` handle shows that the file is not open. Thus a function that gives an `io_file` shows a failure with a `NULL` handle.
 
 | Mode | Operation of `io_open` |
 | --- | --- |
@@ -52,7 +52,7 @@ The directory of the file must exist for each mode. A path that names a director
 | Failure of `io_open` | Error code |
 | --- | --- |
 | The path is not correct. | The error codes of a path |
-| The mode is not an `IoFileMode`. | `ERROR_CODE_ARGUMENT_INVALID` |
+| The mode is not an `io_file_mode`. | `ERROR_CODE_ARGUMENT_INVALID` |
 | Nothing has the path, and the mode is `IO_FILE_MODE_READ`. Or the directory of the file does not exist. | `ERROR_CODE_FILE_NOT_FOUND` |
 | The system does not permit the access. | `ERROR_CODE_FILE_ACCESS_DENIED` |
 | The path names a directory. | `ERROR_CODE_FILE_IS_DIRECTORY` |
@@ -83,9 +83,9 @@ A pipe, a console, and a terminal have no size. Thus `io_read_size` gives `ERROR
 This example reads a full file.
 
 ```c
-IoFile file = io_open(path, IO_FILE_MODE_READ);
+io_file file = io_open(path, IO_FILE_MODE_READ);
 usize size;
-String bytes;
+string bytes;
 
 if (file.handle == NULL) {
     return error_code_get();
@@ -110,7 +110,7 @@ io_close(file);
 
 ## Write
 
-`io_write` writes all bytes to the position of a file, or it fails. Then it moves the position after the bytes. A `String` with no bytes gives success, and the function does not call the system. The system transfers a maximum number of bytes for each write. Thus the function calls the system again until the file has all bytes.
+`io_write` writes all bytes to the position of a file, or it fails. Then it moves the position after the bytes. A `string` with no bytes gives success, and the function does not call the system. The system transfers a maximum number of bytes for each write. Thus the function calls the system again until the file has all bytes.
 
 | Failure of `io_write` | Error code |
 | --- | --- |
@@ -123,7 +123,7 @@ A failure of the system in `io_read_full` or in `io_write` can occur after a par
 
 ## Standard streams
 
-`io_stream_get` gives a standard stream of the process as an `IoFile`. Read the input stream with `io_read` or `io_read_full`. Write to the output streams with `io_write`. Do not close a stream.
+`io_stream_get` gives a standard stream of the process as an `io_file`. Read the input stream with `io_read` or `io_read_full`. Write to the output streams with `io_write`. Do not close a stream.
 
 | Stream | Value | Use |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ The value of each stream is its file descriptor on POSIX.
 
 | Failure of `io_stream_get` | Error code |
 | --- | --- |
-| The stream is not an `IoStream`. | `ERROR_CODE_ARGUMENT_INVALID` |
+| The stream is not an `io_stream`. | `ERROR_CODE_ARGUMENT_INVALID` |
 | On Windows, the process does not have the stream. | `ERROR_CODE_STREAM_UNAVAILABLE` |
 
 `io_print` is `io_write` on the standard output stream. `io_scan` is `io_read` on the standard input stream. The two functions get the stream with `io_stream_get` at each call. Thus they can fail with the error codes of `io_stream_get`, and of the read or the write.
@@ -152,7 +152,7 @@ This example writes each part of the standard input stream to the standard outpu
 u8 block[256];
 
 while (TRUE) {
-    String part = io_scan(SPAN_FROM_ARRAY(block));
+    string part = io_scan(SPAN_FROM_ARRAY(block));
 
     if (part.data == NULL) {
         return error_code_get();
@@ -200,7 +200,7 @@ The code calls the functions of the system library `kernel32`.
 | Streams and consoles | `GetStdHandle`, `GetConsoleMode`, `ReadConsoleW`, `WriteConsoleW` |
 | Text | `MultiByteToWideChar`, `WideCharToMultiByte` |
 
-`IoFile` holds the `HANDLE` of the file.
+`io_file` holds the `HANDLE` of the file.
 
 A file that `io_open` opens for a read permits other processes to read, write, and remove it. A file that it opens for a write permits other processes to read and remove it.
 
@@ -216,7 +216,7 @@ A file that `io_open` opens for a read permits other processes to read, write, a
 
 Each function calls the kernel through `linux_system_call`. Refer to [System calls on Linux](platform-layer.md#system-calls-on-linux).
 
-The handle of an `IoFile` is the file descriptor plus 1. Thus the standard input stream, which has the descriptor 0, has a handle that is not `NULL`.
+The handle of an `io_file` is the file descriptor plus 1. Thus the standard input stream, which has the descriptor 0, has a handle that is not `NULL`.
 
 `io_open` uses `openat`. For a read, it gives the flag read. For a write, it gives the flags write, create, and truncate. A file that `io_open` makes gets the access rights `0666`, before the mask of the process.
 
@@ -255,9 +255,9 @@ The test `platform_functions_pass` does these tests of the io module:
 | Files | A read in parts with a small destination, and the size function after the first part |
 | Files | A second write that removes the old bytes. Writes of 0, 1, and 2 bytes to one file. A remove, and an open and a remove after the remove. |
 | Files | A read of each file in `fixture`. The names include characters that are not ASCII. |
-| Failures of files | Each error code of a path and of an open. A directory as a file, for each mode and for a remove. A mode that is not an `IoFileMode`. A path that is not UTF-8. |
+| Failures of files | Each error code of a path and of an open. A directory as a file, for each mode and for a remove. A mode that is not an `io_file_mode`. A path that is not UTF-8. |
 | Failures of files | A read or a write in the incorrect mode. A `NULL` handle. A destination or bytes with `NULL` data. A function that fails does not change the destination. |
-| Streams | The output and error streams are open files, and they are different. A write of no bytes with `io_write` and with `io_print`. A stream that is not an `IoStream`. |
+| Streams | The output and error streams are open files, and they are different. A write of no bytes with `io_write` and with `io_print`. A stream that is not an `io_stream`. |
 
 The test `platform_streams_match` keeps the standard output and error streams in files. The script compares each file byte for byte with the expected bytes. The bytes include characters that are not ASCII, no CR, and 64 KiB in one write.
 

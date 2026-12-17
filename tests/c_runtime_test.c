@@ -21,11 +21,11 @@ int main(int argc, char** argv) {
     char digits[STRING_NUMBER_SIZE_MAX];
     char block[64];
     const char* text = "c runtime\n";
-    String number = string_from_i64(SPAN_FROM_ARRAY(digits), -42);
-    Arena arena = arena_make(SPAN_FROM_ARRAY(block));
-    char* part = ARENA_ALLOCATE_ARRAY(&arena, char, 8);
+    string number = string_from_i64(SPAN_FROM_ARRAY(digits), -42);
+    arena memory = arena_make(SPAN_FROM_ARRAY(block));
+    char* part = ARENA_ALLOCATE_ARRAY(&memory, char, 8);
     usize size;
-    StringList args = platform_process_arguments_make(argc, (const char* const*)argv);
+    string_list args = platform_process_arguments_make(argc, (const char* const*)argv);
 
     if (!string_match(number, STRING_LITERAL("-42")) || (strlen(text) != 10) || (part == NULL)) {
         return 1;
