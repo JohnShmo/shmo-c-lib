@@ -70,10 +70,10 @@ The functions follow the interface rules. Refer to [Interface rules](interface-r
 | `PLATFORM_NAME_SIZE_MAX` | 765 | The largest number of bytes in the name of one entry of a directory |
 | `PLATFORM_SIZE_INVALID` | `USIZE_MAX` | The result of a size function that fails. The io module also uses this value. |
 
-`PlatformMainFunction` is the type of the function of a program. `main` has this type.
+`platform_main_function` is the type of the function of a program. `main` has this type.
 
 ```c
-typedef i32 (*PlatformMainFunction)(StringList args);
+typedef i32 (*platform_main_function)(string_list args);
 ```
 
 ## Start of a program
@@ -82,7 +82,7 @@ A program has one of two forms.
 
 | Form | Entry point | Function of the program | Source of the arguments |
 | --- | --- | --- | --- |
-| Without the C runtime library | `platform_process_start` in the start library | `i32 main(StringList args)` | The platform layer |
+| Without the C runtime library | `platform_process_start` in the start library | `i32 main(string_list args)` | The platform layer |
 | With the C runtime library | The start code of the C runtime library | The C function `main` | The C runtime library |
 
 A program without the C runtime library links `shmo`, `shmo_runtime`, and `shmo_start`. It includes `shmo/start.h`. A program with the C runtime library links only `shmo`. It does not include `shmo/start.h`. Refer to [Build](build.md).
@@ -103,12 +103,12 @@ Only the start code calls `platform_process_run`. The function does not return.
 ## The function `main`
 
 ```c
-i32 main(StringList args);
+i32 main(string_list args);
 ```
 
 `main` is the entry point of a program without the C runtime library. `start.h` declares it, and each such program defines it. Each test program of the library defines its own `main`.
 
-The parameter `args` is a `StringList`. Refer to [String utilities](string-utilities.md). Each string is one argument of the command line in UTF-8. The first string is usually the name of the program. The list and the bytes of its strings stay in memory until the process stops.
+The parameter `args` is a `string_list`. Refer to [String utilities](string-utilities.md). Each string is one argument of the command line in UTF-8. The first string is usually the name of the program. The list and the bytes of its strings stay in memory until the process stops.
 
 On Linux, a program can start a process without arguments. The list is then empty. Linux does not examine the bytes of an argument, thus an argument can contain bytes that are not UTF-8.
 
@@ -135,7 +135,7 @@ If a process has more arguments than the limit, `platform_process_run` sets the 
 - A program that reads its arguments examines the list first. If the list has `NULL` data, the program usually stops with the exit status `PLATFORM_EXIT_ARGUMENTS_REFUSED`.
 
 ```c
-i32 main(StringList args) {
+i32 main(string_list args) {
     if (args.data == NULL) {
         return PLATFORM_EXIT_ARGUMENTS_REFUSED;
     }
@@ -178,9 +178,9 @@ The functions of the io module use the same rules for a path. Refer to [File inp
 
 `platform_memory_commit` makes the first bytes of a reserved block usable. The system gives memory to those bytes. Each byte that becomes usable is zero. A byte that was usable before keeps its value. Thus a program can reserve a large block, and make its bytes usable when it needs them.
 
-The type of `platform_memory_commit` is `ArenaCommitFunction`, thus an arena can use it. Refer to [Base layer](base-layer.md#reserved-arena).
+The type of `platform_memory_commit` is `arena_commit_function`, thus an arena can use it. Refer to [Base layer](base-layer.md#reserved-arena).
 
-`platform_memory_release` gives the block back to the system. Give it the `Span` that `platform_memory_allocate` or `platform_memory_reserve` gave, with the same data and the same size.
+`platform_memory_release` gives the block back to the system. Give it the `span` that `platform_memory_allocate` or `platform_memory_reserve` gave, with the same data and the same size.
 
 | Failure | Error code |
 | --- | --- |
@@ -201,7 +201,7 @@ The type of `platform_memory_commit` is `ArenaCommitFunction`, thus an arena can
 | `PLATFORM_PATH_KIND_FILE` | A thing that is not a directory |
 | `PLATFORM_PATH_KIND_DIRECTORY` | A directory |
 
-`PlatformDirectory` is an open directory. Its state is in the destination of `platform_directory_open`. Thus keep that destination until the call of `platform_directory_close`. The destination must start at an address that a pointer permits.
+`platform_directory` is an open directory. Its state is in the destination of `platform_directory_open`. Thus keep that destination until the call of `platform_directory_close`. The destination must start at an address that a pointer permits.
 
 `platform_directory_read` gives one name for each call. It does not give the names `.` and `..`. The sequence of the names comes from the system. After the last name, the result is empty and has the data of the destination.
 
@@ -211,7 +211,7 @@ This example reads all names of a directory.
 
 ```c
 usize size = platform_directory_open_size(path);
-PlatformDirectory directory;
+platform_directory directory;
 
 /* Get a destination `state` of `size` bytes or more, then open. */
 directory = platform_directory_open(state, path);
@@ -219,7 +219,7 @@ if (directory.handle == NULL) {
     return error_code_get();
 }
 while (TRUE) {
-    String name = platform_directory_read(SPAN_FROM_ARRAY(nameBytes), directory);
+    string name = platform_directory_read(SPAN_FROM_ARRAY(nameBytes), directory);
 
     if ((name.data == NULL) || (name.size == 0)) {
         break;
@@ -248,11 +248,11 @@ On Windows, the case of a letter in the name has no effect. On Linux, the case h
 
 ### Arguments of a program with the C runtime library
 
-In a program with the C runtime library, `platform_process_run` does not run. The C function `main` gets the arguments from the C runtime library. It gives its two parameters to `platform_process_arguments_make`. That function gives the arguments as a `StringList` in UTF-8, with the limit of `platform_process_run`.
+In a program with the C runtime library, `platform_process_run` does not run. The C function `main` gets the arguments from the C runtime library. It gives its two parameters to `platform_process_arguments_make`. That function gives the arguments as a `string_list` in UTF-8, with the limit of `platform_process_run`.
 
 ```c
 int main(int argc, char** argv) {
-    StringList args = platform_process_arguments_make(argc, (const char* const*)argv);
+    string_list args = platform_process_arguments_make(argc, (const char* const*)argv);
 
     if (args.data == NULL) {
         return PLATFORM_EXIT_ARGUMENTS_REFUSED;
@@ -279,8 +279,8 @@ A program can start a different program in a new process, the child. These steps
 ```c
 char path[PLATFORM_PATH_SIZE_MAX];
 void* block[512];
-String found = platform_program_find(SPAN_FROM_ARRAY(path), STRING_LITERAL("clang"));
-PlatformChild child;
+string found = platform_program_find(SPAN_FROM_ARRAY(path), STRING_LITERAL("clang"));
+platform_child child;
 i32 status;
 
 if (found.data == NULL) {

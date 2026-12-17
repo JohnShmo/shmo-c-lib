@@ -23,33 +23,33 @@
 #define TEST_CHILD_FAILS 9
 
 /* The arguments that the child examines. They need the quotation rules of Windows. */
-static const String TEST_CHILD_ARGUMENTS[] = {
+static const string TEST_CHILD_ARGUMENTS[] = {
     {"--child", 7}, {"a b", 3},      {"", 0},          {"q\"x", 3}, {"back\\\\", 6},
     {"\\\"", 2},    {"\xC3\xA9", 2}, {"tab\there", 8}, {"-o", 2},   {"\xF0\x9F\x98\x80", 4},
 };
 
 /* A destination that starts at an address that a pointer permits. */
-typedef union TestBlock {
+typedef union test_block {
     void* pointers[1024];
     char bytes[1024 * sizeof(void*)];
-} TestBlock;
+} test_block;
 
-static TestBlock testBlock;
+static test_block test_memory;
 
 /* The path of this program. `main` sets it. */
-static char testPathBytes[PLATFORM_PATH_SIZE_MAX];
-static String testPath;
+static char test_path_bytes[PLATFORM_PATH_SIZE_MAX];
+static string test_path;
 
 /* Starts this program with the arguments, and gives the exit status, or -1 on failure. */
-static i32 test_child_run(StringList arguments) {
-    PlatformChild child;
+static i32 test_child_run(string_list arguments) {
+    platform_child child;
     i32 status = -1;
-    usize size = platform_child_start_size(testPath, arguments);
+    usize size = platform_child_start_size(test_path, arguments);
 
-    if ((size == PLATFORM_SIZE_INVALID) || (size > sizeof(testBlock))) {
+    if ((size == PLATFORM_SIZE_INVALID) || (size > sizeof(test_memory))) {
         return -1;
     }
-    child = platform_child_start(SPAN_FROM_ARRAY(testBlock.bytes), testPath, arguments);
+    child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), test_path, arguments);
     if (child.handle == NULL) {
         return -1;
     }
@@ -65,11 +65,11 @@ static i32 test_child_run(StringList arguments) {
 
 static bool32 test_find_path_check(void) {
     static char bytes[PLATFORM_PATH_SIZE_MAX];
-    String found;
+    string found;
 
-    CHECK(platform_program_find_size(testPath) == testPath.size);
-    found = platform_program_find(SPAN_FROM_ARRAY(bytes), testPath);
-    CHECK(string_match(found, testPath));
+    CHECK(platform_program_find_size(test_path) == test_path.size);
+    found = platform_program_find(SPAN_FROM_ARRAY(bytes), test_path);
+    CHECK(string_match(found, test_path));
 
     error_code_set(ERROR_CODE_NONE);
     CHECK(platform_program_find_size(STRING_LITERAL("missing/directory/tool")) == PLATFORM_SIZE_INVALID);
@@ -79,10 +79,10 @@ static bool32 test_find_path_check(void) {
     CHECK((found.data == NULL) && (error_code_get() == ERROR_CODE_FILE_NOT_FOUND));
 
     error_code_set(ERROR_CODE_NONE);
-    found = platform_program_find(memory_span_make(NULL, sizeof(bytes)), testPath);
+    found = platform_program_find(memory_span_make(NULL, sizeof(bytes)), test_path);
     CHECK((found.data == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
-    found = platform_program_find(memory_span_make(bytes, testPath.size - 1), testPath);
+    found = platform_program_find(memory_span_make(bytes, test_path.size - 1), test_path);
     CHECK((found.data == NULL) && (error_code_get() == ERROR_CODE_SPAN_TOO_SMALL));
     error_code_set(ERROR_CODE_NONE);
     found = platform_program_find(SPAN_FROM_ARRAY(bytes), STRING_LITERAL(""));
@@ -93,7 +93,7 @@ static bool32 test_find_path_check(void) {
 /* A program that each system has in a directory of PATH. */
 static bool32 test_find_search_check(void) {
     static char bytes[PLATFORM_PATH_SIZE_MAX];
-    String found;
+    string found;
 
 #if PLATFORM_OS_WINDOWS
     found = platform_program_find(SPAN_FROM_ARRAY(bytes), STRING_LITERAL("cmd"));
@@ -118,44 +118,44 @@ static bool32 test_child_arguments_check(void) {
 }
 
 static bool32 test_child_status_check(void) {
-    static const String exitArguments[] = {{"--exit", 6}};
+    static const string EXIT_ARGUMENTS[] = {{"--exit", 6}};
 
-    CHECK(test_child_run(string_list_make(exitArguments, 1)) == TEST_EXIT_STATUS);
+    CHECK(test_child_run(string_list_make(EXIT_ARGUMENTS, 1)) == TEST_EXIT_STATUS);
     return TRUE;
 }
 
 static bool32 test_child_failures_check(void) {
-    static const String zero[] = {{"a\0b", 3}};
-    StringList none = string_list_make(NULL, 0);
-    usize size = platform_child_start_size(testPath, none);
-    PlatformChild child;
+    static const string ZERO[] = {{"a\0b", 3}};
+    string_list none = string_list_make(NULL, 0);
+    usize size = platform_child_start_size(test_path, none);
+    platform_child child;
     i32 status = 0;
 
-    CHECK((size != PLATFORM_SIZE_INVALID) && (size <= sizeof(testBlock)));
+    CHECK((size != PLATFORM_SIZE_INVALID) && (size <= sizeof(test_memory)));
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(platform_child_start_size(testPath, string_list_make(zero, 1)) == PLATFORM_SIZE_INVALID);
+    CHECK(platform_child_start_size(test_path, string_list_make(ZERO, 1)) == PLATFORM_SIZE_INVALID);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
     error_code_set(ERROR_CODE_NONE);
-    CHECK(platform_child_start_size(testPath, string_list_make(NULL, 1)) == PLATFORM_SIZE_INVALID);
+    CHECK(platform_child_start_size(test_path, string_list_make(NULL, 1)) == PLATFORM_SIZE_INVALID);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
 
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(memory_span_make(NULL, size), testPath, none);
+    child = platform_child_start(memory_span_make(NULL, size), test_path, none);
     CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(memory_span_make(testBlock.bytes, size - 1), testPath, none);
+    child = platform_child_start(memory_span_make(test_memory.bytes, size - 1), test_path, none);
     CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SPAN_TOO_SMALL));
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(memory_span_make(testBlock.bytes + 1, size), testPath, none);
+    child = platform_child_start(memory_span_make(test_memory.bytes + 1, size), test_path, none);
     CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SPAN_MISALIGNED));
 
     /* A file that does not exist, and a directory. */
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(SPAN_FROM_ARRAY(testBlock.bytes), STRING_LITERAL("missing/directory/tool"), none);
+    child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), STRING_LITERAL("missing/directory/tool"), none);
     CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_FILE_NOT_FOUND));
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(SPAN_FROM_ARRAY(testBlock.bytes), STRING_LITERAL("."), none);
+    child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), STRING_LITERAL("."), none);
     CHECK((child.handle == NULL) && (error_code_get() != ERROR_CODE_NONE));
 
     error_code_set(ERROR_CODE_NONE);
@@ -172,17 +172,17 @@ static bool32 test_child_failures_check(void) {
 static bool32 test_child_batch_check(void) {
     static const char* const BATCH[] = {"tool.bat", "TOOL.CMD", "dir/tool.Bat", "tool.cmd.", "tool.bat .. "};
     static const char* const OTHER[] = {"tool.bat.exe", "bat", "tool.bats", "cmd"};
-    StringList none = string_list_make(NULL, 0);
+    string_list none = string_list_make(NULL, 0);
 
     for (usize index = 0; index < ARRAY_COUNT(BATCH); index += 1) {
-        String path = string_from_terminated(BATCH[index]);
-        PlatformChild child;
+        string path = string_from_terminated(BATCH[index]);
+        platform_child child;
 
         error_code_set(ERROR_CODE_NONE);
         CHECK(platform_child_start_size(path, none) == PLATFORM_SIZE_INVALID);
         CHECK(error_code_get() == ERROR_CODE_SYSTEM_FAILED);
         error_code_set(ERROR_CODE_NONE);
-        child = platform_child_start(SPAN_FROM_ARRAY(testBlock.bytes), path, none);
+        child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), path, none);
         CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SYSTEM_FAILED));
     }
     for (usize index = 0; index < ARRAY_COUNT(OTHER); index += 1) {
@@ -192,43 +192,43 @@ static bool32 test_child_batch_check(void) {
 }
 #endif
 
-static StringList testArguments;
+static string_list test_child_arguments;
 
 static bool32 test_arguments_make_check(void) {
-    StringList made;
+    string_list made;
 
-    CHECK(testArguments.size >= 1);
+    CHECK(test_child_arguments.size >= 1);
     error_code_set(ERROR_CODE_NONE);
     made = platform_process_arguments_make(-1, NULL);
     CHECK((made.data == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
 #if PLATFORM_OS_WINDOWS
     /* Windows divides the command line of the process. */
     made = platform_process_arguments_make(0, NULL);
-    CHECK(made.size == testArguments.size);
+    CHECK(made.size == test_child_arguments.size);
     for (usize index = 0; index < made.size; index += 1) {
-        CHECK(string_match(made.data[index], testArguments.data[index]));
+        CHECK(string_match(made.data[index], test_child_arguments.data[index]));
     }
 #else
     {
-        static const char* const texts[] = {"tool", "a b", "", "\xC3\xA9"};
+        static const char* const TEXTS[] = {"tool", "a b", "", "\xC3\xA9"};
 
-        made = platform_process_arguments_make(ARRAY_COUNT(texts), texts);
-        CHECK(made.size == ARRAY_COUNT(texts));
+        made = platform_process_arguments_make(ARRAY_COUNT(TEXTS), TEXTS);
+        CHECK(made.size == ARRAY_COUNT(TEXTS));
         for (usize index = 0; index < made.size; index += 1) {
-            CHECK(string_match(made.data[index], string_from_terminated(texts[index])));
+            CHECK(string_match(made.data[index], string_from_terminated(TEXTS[index])));
         }
         error_code_set(ERROR_CODE_NONE);
         made = platform_process_arguments_make(1, NULL);
         CHECK((made.data == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
         error_code_set(ERROR_CODE_NONE);
-        made = platform_process_arguments_make(PLATFORM_ARGUMENT_COUNT_MAX + 1, texts);
+        made = platform_process_arguments_make(PLATFORM_ARGUMENT_COUNT_MAX + 1, TEXTS);
         CHECK((made.data == NULL) && (error_code_get() == ERROR_CODE_ARGUMENTS_TOO_MANY));
     }
 #endif
     return TRUE;
 }
 
-static TestFunction* const TESTS[] = {
+static test_function* const TESTS[] = {
     test_find_path_check,    test_find_search_check,    test_child_arguments_check,
     test_child_status_check, test_child_failures_check, test_arguments_make_check,
 #if PLATFORM_OS_WINDOWS
@@ -240,7 +240,7 @@ static TestFunction* const TESTS[] = {
  * Work of a child
  * ------------------------------------------------------------------------------------------ */
 
-static i32 test_child_examine(StringList args) {
+static i32 test_child_examine(string_list args) {
     if (args.size != (ARRAY_COUNT(TEST_CHILD_ARGUMENTS) + 1)) {
         return TEST_CHILD_FAILS;
     }
@@ -252,15 +252,15 @@ static i32 test_child_examine(StringList args) {
     return TEST_CHILD_PASSES;
 }
 
-i32 main(StringList args) {
-    static const String print[] = {{"--print", 7}};
+i32 main(string_list args) {
+    static const string PRINT[] = {{"--print", 7}};
 
     if (args.data == NULL) {
         return PLATFORM_EXIT_ARGUMENTS_REFUSED;
     }
-    testArguments = args;
+    test_child_arguments = args;
     if (args.size > 1) {
-        String work = args.data[1];
+        string work = args.data[1];
 
         if (string_match(work, STRING_LITERAL("--child"))) {
             return test_child_examine(args);
@@ -272,12 +272,12 @@ i32 main(StringList args) {
             return io_print(STRING_LITERAL("the child writes this line\n")) ? 0 : 1;
         }
     }
-    testPath = platform_process_path_get(SPAN_FROM_ARRAY(testPathBytes));
-    if (testPath.data == NULL) {
+    test_path = platform_process_path_get(SPAN_FROM_ARRAY(test_path_bytes));
+    if (test_path.data == NULL) {
         return (i32)ARRAY_COUNT(TESTS) + 1;
     }
     if ((args.size > 1) && string_match(args.data[1], STRING_LITERAL("--print-child"))) {
-        return test_child_run(string_list_make(print, 1));
+        return test_child_run(string_list_make(PRINT, 1));
     }
     return test_table_run(TESTS, ARRAY_COUNT(TESTS));
 }

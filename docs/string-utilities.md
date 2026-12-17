@@ -8,24 +8,24 @@ The functions obey the [Interface rules](interface-rules.md).
 
 | File | Contents |
 | --- | --- |
-| `include/shmo/string_utilities.h` | The `String` type and the declarations of the functions |
+| `include/shmo/string_utilities.h` | The `string` type and the declarations of the functions |
 | `src/string_utilities.c` | The functions |
 | `tests/string_test.c` | The test program |
 
-## The `String` type
+## The `string` type
 
-A `String` is a sequence of bytes that a function can read but cannot change.
+A `string` is a sequence of bytes that a function can read but cannot change.
 
 | Member | Type | Contents |
 | --- | --- | --- |
 | `data` | `const char *` | The first byte |
 | `size` | `usize` | The number of bytes |
 
-- A `String` has no terminator. A zero byte in the sequence is a byte of the string.
-- A `String` does not own its bytes. It is correct only while the bytes stay in memory.
-- No function changes the bytes of a `String` that it gets as an input.
+- A `string` has no terminator. A zero byte in the sequence is a byte of the string.
+- A `string` does not own its bytes. It is correct only while the bytes stay in memory.
+- No function changes the bytes of a `string` that it gets as an input.
 - The member `data` can be `NULL` only if `size` is zero.
-- To pass a `String` to a function, copy the struct. Do not use a pointer.
+- To pass a `string` to a function, copy the struct. Do not use a pointer.
 
 ## Collections of strings
 
@@ -33,39 +33,39 @@ A `String` is a sequence of bytes that a function can read but cannot change.
 
 | Type | Contents |
 | --- | --- |
-| `StringList` | A sequence of strings that a function can read but cannot change |
-| `StringArray` | A sequence of strings that a function can change |
+| `string_list` | A sequence of strings that a function can read but cannot change |
+| `string_array` | A sequence of strings that a function can change |
 
 Each type has the members `data` and `size`. The member `size` is the number of strings.
 
 | Function | Result |
 | --- | --- |
-| `string_list_make(data, size)` | A `StringList` for a pointer and a number of strings |
-| `string_array_make(data, size)` | A `StringArray` for a pointer and a number of strings |
-| `string_list_from_array(array)` | The strings of a `StringArray` as a `StringList` |
+| `string_list_make(data, size)` | A `string_list` for a pointer and a number of strings |
+| `string_array_make(data, size)` | A `string_array` for a pointer and a number of strings |
+| `string_list_from_array(array)` | The strings of a `string_array` as a `string_list` |
 
-A function that changes a `StringArray` changes which bytes each string refers to. It does not change the bytes.
+A function that changes a `string_array` changes which bytes each string refers to. It does not change the bytes.
 
-## How to make a `String`
+## How to make a `string`
 
 | Macro or function | Use |
 | --- | --- |
-| `STRING_LITERAL(literal)` | Gives a `String` for a string literal. It is an expression. |
-| `STRING_INITIALIZER(literal)` | Gives the initial value of a `String` object for a string literal |
-| `string_make(data, size)` | Makes a `String` from a pointer and a size |
-| `string_from_terminated(text)` | Makes a `String` from a C string. The result does not include the zero byte. |
+| `STRING_LITERAL(literal)` | Gives a `string` for a string literal. It is an expression. |
+| `STRING_INITIALIZER(literal)` | Gives the initial value of a `string` object for a string literal |
+| `string_make(data, size)` | Makes a `string` from a pointer and a size |
+| `string_from_terminated(text)` | Makes a `string` from a C string. The result does not include the zero byte. |
 
 ```c
-static const String OPTION_HELP = STRING_INITIALIZER("--help");
+static const string OPTION_HELP = STRING_INITIALIZER("--help");
 
-bool32 option_is_help(String option) {
+bool32 option_is_help(string option) {
     return string_match(option, OPTION_HELP) || string_match(option, STRING_LITERAL("-h"));
 }
 ```
 
 ## Functions that use the bytes of their inputs
 
-These functions have no destination. A `String` result refers to the bytes of an input.
+These functions have no destination. A `string` result refers to the bytes of an input.
 
 | Function | Operation |
 | --- | --- |
@@ -91,10 +91,10 @@ White space is a space, a tab, a line feed, a vertical tab, a form feed, or a ca
 `string_cut` gives the part before the separator and the part after it. This example reads each item of a list.
 
 ```c
-String rest = STRING_LITERAL("a,b,c");
+string rest = STRING_LITERAL("a,b,c");
 
 while (rest.size > 0) {
-    String item;
+    string item;
 
     string_cut(rest, STRING_LITERAL(","), &item, &rest);
     item_use(item);
@@ -149,7 +149,7 @@ The text has 1 to `STRING_NUMBER_SIZE_MAX` bytes. `STRING_NUMBER_SIZE_MAX` is 20
 
 ```c
 char digits[STRING_NUMBER_SIZE_MAX];
-String count = string_from_u64(SPAN_FROM_ARRAY(digits), args.size);
+string count = string_from_u64(SPAN_FROM_ARRAY(digits), args.size);
 ```
 
 On failure, the data of the result is `NULL`, and the function does not write to the destination.
@@ -163,9 +163,9 @@ On failure, the data of the result is `NULL`, and the function does not write to
 
 | Function | Size function | Result |
 | --- | --- | --- |
-| `string_list_from_terminated` | `string_list_from_terminated_size` | A `StringList` for an array of C strings |
+| `string_list_from_terminated` | `string_list_from_terminated_size` | A `string_list` for an array of C strings |
 
-`string_list_from_terminated` writes one `String` for each C string into the destination. It does not copy the bytes of the C strings. Thus the list is correct only while the C strings stay in memory. An element that is `NULL` gives an empty string.
+`string_list_from_terminated` writes one `string` for each C string into the destination. It does not copy the bytes of the C strings. Thus the list is correct only while the C strings stay in memory. An element that is `NULL` gives an empty string.
 
 On failure, the data of the list is `NULL`. A list that has no strings is not a failure. Such a list has the data of the destination.
 
@@ -173,7 +173,7 @@ The function can fail with the codes of the functions that write into a destinat
 
 | Code | Cause |
 | --- | --- |
-| `ERROR_CODE_SPAN_MISALIGNED` | The destination does not start at an address that a `String` permits. |
+| `ERROR_CODE_SPAN_MISALIGNED` | The destination does not start at an address that a `string` permits. |
 | `ERROR_CODE_SPAN_OVERLAP` | The array of C strings or one of the C strings has bytes where the function writes. |
 
 The platform layer for Linux makes the arguments of `main` with this function. Refer to [Platform layer](platform-layer.md).
@@ -203,7 +203,7 @@ Each string has a position in the result. These rules tell which sequence is saf
 Thus a string at the start of the destination can get a suffix or a prefix. This example adds the two.
 
 ```c
-String name = string_copy(destination, STRING_LITERAL("module"));
+string name = string_copy(destination, STRING_LITERAL("module"));
 
 name = string_concatenate(destination, name, STRING_LITERAL(".c"));
 name = string_concatenate(destination, STRING_LITERAL("src/"), name);
@@ -225,7 +225,7 @@ The function fails with `ERROR_CODE_SPAN_OVERLAP` in two conditions:
 This example replaces text in its position.
 
 ```c
-String path = string_copy(destination, STRING_LITERAL("a/b/c"));
+string path = string_copy(destination, STRING_LITERAL("a/b/c"));
 
 path = string_replace(destination, path, STRING_LITERAL("/"), STRING_LITERAL("::"));
 ```

@@ -198,39 +198,39 @@ typedef double f64;
  * ------------------------------------------------------------------------------------------ */
 
 /** Gives the number of elements in an array. The argument must be an array and not a pointer. */
-#define ARRAY_COUNT(array) (sizeof(array) / sizeof((array)[0]))
+#define ARRAY_COUNT(Array) (sizeof(Array) / sizeof((Array)[0]))
 
 /** Gives the smaller of two values. The macro can evaluate an argument two times. */
-#define MIN(left, right) (((left) < (right)) ? (left) : (right))
+#define MIN(Left, Right) (((Left) < (Right)) ? (Left) : (Right))
 
 /** Gives the larger of two values. The macro can evaluate an argument two times. */
-#define MAX(left, right) (((left) > (right)) ? (left) : (right))
+#define MAX(Left, Right) (((Left) > (Right)) ? (Left) : (Right))
 
-/** Keeps a value between `low` and `high`. The macro can evaluate an argument three times. */
-#define CLAMP(value, low, high) (((value) < (low)) ? (low) : (((value) > (high)) ? (high) : (value)))
+/** Keeps a value between `Low` and `High`. The macro can evaluate an argument three times. */
+#define CLAMP(Value, Low, High) (((Value) < (Low)) ? (Low) : (((Value) > (High)) ? (High) : (Value)))
 
-/** Gives the number of bytes in `count` kilobytes, megabytes, or gigabytes as a `usize`. */
-#define KILOBYTES(count) ((usize)(count) << 10)
-#define MEGABYTES(count) ((usize)(count) << 20)
-#define GIGABYTES(count) ((usize)(count) << 30)
+/** Gives the number of bytes in `Count` kilobytes, megabytes, or gigabytes as a `usize`. */
+#define KILOBYTES(Count) ((usize)(Count) << 10)
+#define MEGABYTES(Count) ((usize)(Count) << 20)
+#define GIGABYTES(Count) ((usize)(Count) << 30)
 
 /**
  * Gives 1 if the value is a power of two, and 0 if not. Zero is not a power of two. The macro can evaluate its
  * argument three times.
  */
-#define IS_POWER_OF_TWO(value) (((value) != 0) && (((value) & ((value) - 1)) == 0))
+#define IS_POWER_OF_TWO(Value) (((Value) != 0) && (((Value) & ((Value) - 1)) == 0))
 
-/** Decreases a value to a multiple of `alignment`, which must be a power of two. Gives a `usize`. */
-#define ALIGN_DOWN(value, alignment) ((usize)(value) & ~((usize)(alignment) - 1))
+/** Decreases a value to a multiple of `Alignment`, which must be a power of two. Gives a `usize`. */
+#define ALIGN_DOWN(Value, Alignment) ((usize)(Value) & ~((usize)(Alignment) - 1))
 
 /**
- * Increases a value to a multiple of `alignment`, which must be a power of two. Gives a `usize`. The macro
+ * Increases a value to a multiple of `Alignment`, which must be a power of two. Gives a `usize`. The macro
  * evaluates the alignment two times.
  */
-#define ALIGN_UP(value, alignment) (((usize)(value) + ((usize)(alignment) - 1)) & ~((usize)(alignment) - 1))
+#define ALIGN_UP(Value, Alignment) (((usize)(Value) + ((usize)(Alignment) - 1)) & ~((usize)(Alignment) - 1))
 
 /** Shows that the code does not read a parameter or a variable on purpose. */
-#define UNUSED(value) ((void)(value))
+#define UNUSED(Value) ((void)(Value))
 
 /**
  * Marks an object that has one copy for each thread. Put it after `static` or `extern`.
@@ -240,16 +240,16 @@ typedef double f64;
 #define THREAD_LOCAL COMPILER_THREAD_LOCAL
 
 /** Makes a string literal from the argument. A macro in the argument expands first. */
-#define STRINGIFY(text) STRINGIFY_DIRECT(text)
+#define STRINGIFY(Text) STRINGIFY_DIRECT(Text)
 
 /** Makes a string literal from the argument. A macro in the argument does not expand. */
-#define STRINGIFY_DIRECT(text) #text
+#define STRINGIFY_DIRECT(Text) #Text
 
 /** Joins two tokens into one token. A macro in an argument expands first. */
-#define CONCAT(left, right) CONCAT_DIRECT(left, right)
+#define CONCAT(Left, Right) CONCAT_DIRECT(Left, Right)
 
 /** Joins two tokens into one token. A macro in an argument does not expand. */
-#define CONCAT_DIRECT(left, right) left##right
+#define CONCAT_DIRECT(Left, Right) Left##Right
 
 /* ---------------------------------------------------------------------------------------------
  * Interface of the library
@@ -274,20 +274,20 @@ typedef double f64;
  * Stops the build if a constant condition is false. Use it at file scope or in a function, and
  * put a semicolon after it.
  *
- * @param condition An integer constant expression.
- * @param name An identifier that tells what the assertion examines. It must be unique in its scope.
+ * @param Condition An integer constant expression.
+ * @param Name An identifier that tells what the assertion examines. It must be unique in its scope.
  */
-#define STATIC_ASSERT(condition, name) enum { static_assert_##name = sizeof(char[(condition) ? 1 : -1]) }
+#define STATIC_ASSERT(Condition, Name) enum { static_assert_##Name = sizeof(char[(Condition) ? 1 : -1]) }
 
 /** Stops the program if the condition is false. All builds keep this check. */
-#define ASSERT_ALWAYS(condition) ((condition) ? (void)0 : COMPILER_TRAP())
+#define ASSERT_ALWAYS(Condition) ((Condition) ? (void)0 : COMPILER_TRAP())
 
 #if BUILD_DEBUG
 /** Stops the program if the condition is false. Only a debug build keeps this check. */
-#define ASSERT(condition) ASSERT_ALWAYS(condition)
+#define ASSERT(Condition) ASSERT_ALWAYS(Condition)
 #else
 /** Does nothing. A build without the debug checks does not evaluate the condition. */
-#define ASSERT(condition) ((void)sizeof(!(condition)))
+#define ASSERT(Condition) ((void)sizeof(!(Condition)))
 #endif
 
 /** Stops the program. Put it at a point that a correct program cannot get to. */

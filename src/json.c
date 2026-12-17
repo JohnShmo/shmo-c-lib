@@ -26,7 +26,7 @@ static const u8 JSON_REPLACEMENT[] = {0xEFu, 0xBFu, 0xBDu};
 #define JSON_EXPONENT_LIMIT ((i64)10000000000)
 
 /* The part of the grammar that comes next. */
-typedef enum JsonState {
+typedef enum json_state {
     /* A value must come. */
     JSON_STATE_VALUE,
     /* After `[`: a value or `]`. */
@@ -43,40 +43,40 @@ typedef enum JsonState {
     JSON_STATE_MEMBER_AFTER,
     /* After the root value: only white space. */
     JSON_STATE_END
-} JsonState;
+} json_state;
 
 /* An open array or object. */
-typedef struct JsonLevel {
+typedef struct json_level {
     u32 container;
     u32 last;
     bool32 object;
-} JsonLevel;
+} json_level;
 
 /* The examination of a text. If `values` is NULL, the examination only counts. */
-typedef struct JsonParse {
+typedef struct json_parse_state {
     const u8* bytes;
     usize size;
-    JsonValue* values;
+    json_value* values;
     usize count;
     /* The deepest level of an array or an object of the text. */
     usize depth;
-    JsonDefect defect;
-    usize defectPosition;
-} JsonParse;
+    json_defect defect;
+    usize defect_position;
+} json_parse_state;
 
-static bool32 json_fail(ErrorCode code) {
+static bool32 json_fail(error_code code) {
     error_code_set(code);
     return FALSE;
 }
 
-static JsonDocument json_document_fail(String text, ErrorCode code) {
-    JsonDocument document;
+static json_document json_document_fail(string text, error_code code) {
+    json_document document;
 
     error_code_set(code);
     document.text = text;
     document.values = json_value_list_make(NULL, 0);
     document.defect = JSON_DEFECT_NONE;
-    document.defectPosition = 0;
+    document.defect_position = 0;
     return document;
 }
 
@@ -137,26 +137,26 @@ static usize json_utf8_size(const u8* bytes, usize remaining) {
 }
 
 /* Writes a code point in UTF-8 at `output`. Gives the number of bytes. */
-static usize json_code_point_write(u8* output, u32 codePoint) {
-    if (codePoint < 0x80u) {
-        output[0] = (u8)codePoint;
+static usize json_code_point_write(u8* output, u32 code_point) {
+    if (code_point < 0x80u) {
+        output[0] = (u8)code_point;
         return 1;
     }
-    if (codePoint < 0x800u) {
-        output[0] = (u8)(0xC0u | (codePoint >> 6));
-        output[1] = (u8)(0x80u | (codePoint & 0x3Fu));
+    if (code_point < 0x800u) {
+        output[0] = (u8)(0xC0u | (code_point >> 6));
+        output[1] = (u8)(0x80u | (code_point & 0x3Fu));
         return 2;
     }
-    if (codePoint < 0x10000u) {
-        output[0] = (u8)(0xE0u | (codePoint >> 12));
-        output[1] = (u8)(0x80u | ((codePoint >> 6) & 0x3Fu));
-        output[2] = (u8)(0x80u | (codePoint & 0x3Fu));
+    if (code_point < 0x10000u) {
+        output[0] = (u8)(0xE0u | (code_point >> 12));
+        output[1] = (u8)(0x80u | ((code_point >> 6) & 0x3Fu));
+        output[2] = (u8)(0x80u | (code_point & 0x3Fu));
         return 3;
     }
-    output[0] = (u8)(0xF0u | (codePoint >> 18));
-    output[1] = (u8)(0x80u | ((codePoint >> 12) & 0x3Fu));
-    output[2] = (u8)(0x80u | ((codePoint >> 6) & 0x3Fu));
-    output[3] = (u8)(0x80u | (codePoint & 0x3Fu));
+    output[0] = (u8)(0xF0u | (code_point >> 18));
+    output[1] = (u8)(0x80u | ((code_point >> 12) & 0x3Fu));
+    output[2] = (u8)(0x80u | ((code_point >> 6) & 0x3Fu));
+    output[3] = (u8)(0x80u | (code_point & 0x3Fu));
     return 4;
 }
 
@@ -164,16 +164,16 @@ static usize json_code_point_write(u8* output, u32 codePoint) {
  * Examination of a text
  */
 
-static void json_defect_set(JsonParse* parse, JsonDefect defect, usize position) {
+static void json_defect_set(json_parse_state* parse, json_defect defect, usize position) {
     parse->defect = defect;
-    parse->defectPosition = position;
+    parse->defect_position = position;
 }
 
 /*
  * Examines a string that starts with the quotation mark at `start`. Gives the position after its
  * last quotation mark, or zero for a defect.
  */
-static usize json_string_scan(JsonParse* parse, usize start) {
+static usize json_string_scan(json_parse_state* parse, usize start) {
     const u8* bytes = parse->bytes;
     usize size = parse->size;
     usize position = start + 1;
@@ -214,13 +214,13 @@ static usize json_string_scan(JsonParse* parse, usize start) {
             json_defect_set(parse, JSON_DEFECT_CONTROL_CHARACTER, position);
             return 0;
         } else {
-            usize characterSize = json_utf8_size(bytes + position, size - position);
+            usize character_size = json_utf8_size(bytes + position, size - position);
 
-            if (characterSize == 0) {
+            if (character_size == 0) {
                 json_defect_set(parse, JSON_DEFECT_UTF8_INVALID, position);
                 return 0;
             }
-            position += characterSize;
+            position += character_size;
         }
     }
     json_defect_set(parse, JSON_DEFECT_END_UNEXPECTED, size);
@@ -228,7 +228,7 @@ static usize json_string_scan(JsonParse* parse, usize start) {
 }
 
 /* Makes sure that a digit is at `position`. Records the defect if not. */
-static bool32 json_digit_require(JsonParse* parse, usize position) {
+static bool32 json_digit_require(json_parse_state* parse, usize position) {
     if (position == parse->size) {
         json_defect_set(parse, JSON_DEFECT_END_UNEXPECTED, position);
         return FALSE;
@@ -240,7 +240,7 @@ static bool32 json_digit_require(JsonParse* parse, usize position) {
     return TRUE;
 }
 
-static usize json_digits_skip(const JsonParse* parse, usize position) {
+static usize json_digits_skip(const json_parse_state* parse, usize position) {
     while ((position < parse->size) && json_is_digit(parse->bytes[position])) {
         position += 1;
     }
@@ -248,7 +248,7 @@ static usize json_digits_skip(const JsonParse* parse, usize position) {
 }
 
 /* Examines a number that starts at `start`. Gives the position after its last byte, or zero for a defect. */
-static usize json_number_scan(JsonParse* parse, usize start) {
+static usize json_number_scan(json_parse_state* parse, usize start) {
     const u8* bytes = parse->bytes;
     usize position = start;
 
@@ -288,7 +288,7 @@ static usize json_number_scan(JsonParse* parse, usize start) {
 }
 
 /* Examines a literal that starts at `start`. Gives the position after its last byte, or zero for a defect. */
-static usize json_literal_scan(JsonParse* parse, usize start, String literal) {
+static usize json_literal_scan(json_parse_state* parse, usize start, string literal) {
     for (usize index = 0; index < literal.size; index += 1) {
         usize at = start + index;
 
@@ -309,11 +309,12 @@ static usize json_literal_scan(JsonParse* parse, usize start, String literal) {
  * `counted` is true, the number of items or members of the level increases by one. Gives the
  * index of the value.
  */
-static u32 json_value_add(JsonParse* parse, JsonLevel* level, JsonKind kind, usize start, usize size, bool32 counted) {
+static u32 json_value_add(json_parse_state* parse, json_level* level, json_kind kind, usize start, usize size,
+                          bool32 counted) {
     u32 index = (u32)parse->count;
 
     if (parse->values != NULL) {
-        JsonValue* value = &parse->values[index];
+        json_value* value = &parse->values[index];
 
         value->start = (u32)start;
         value->size = (u32)size;
@@ -337,7 +338,7 @@ static u32 json_value_add(JsonParse* parse, JsonLevel* level, JsonKind kind, usi
 }
 
 /* Gives the state after a complete value at the given depth. */
-static JsonState json_state_after(const JsonLevel* levels, usize depth) {
+static json_state json_state_after(const json_level* levels, usize depth) {
     if (depth == 0) {
         return JSON_STATE_END;
     }
@@ -345,7 +346,7 @@ static JsonState json_state_after(const JsonLevel* levels, usize depth) {
 }
 
 /* Gives the closing bracket of the level a state waits for, or zero. */
-static u8 json_state_close_get(JsonState state) {
+static u8 json_state_close_get(json_state state) {
     if ((state == JSON_STATE_ITEM_FIRST) || (state == JSON_STATE_ITEM_AFTER)) {
         return ']';
     }
@@ -356,18 +357,18 @@ static u8 json_state_close_get(JsonState state) {
 }
 
 /* Examines a text. Records the first defect, or counts and writes each value. */
-static void json_examine(JsonParse* parse) {
-    static const String LITERAL_TRUE = STRING_INITIALIZER("true");
-    static const String LITERAL_FALSE = STRING_INITIALIZER("false");
-    static const String LITERAL_NULL = STRING_INITIALIZER("null");
-    JsonLevel levels[JSON_NESTING_MAX];
-    JsonState state = JSON_STATE_VALUE;
+static void json_examine(json_parse_state* parse) {
+    static const string LITERAL_TRUE = STRING_INITIALIZER("true");
+    static const string LITERAL_FALSE = STRING_INITIALIZER("false");
+    static const string LITERAL_NULL = STRING_INITIALIZER("null");
+    json_level levels[JSON_NESTING_MAX];
+    json_state state = JSON_STATE_VALUE;
     usize position = 0;
     usize depth = 0;
 
     for (;;) {
-        JsonLevel* level = (depth > 0) ? &levels[depth - 1] : NULL;
-        JsonKind kind;
+        json_level* level = (depth > 0) ? &levels[depth - 1] : NULL;
+        json_kind kind;
         usize end;
         u8 close;
         u8 byte;
@@ -386,7 +387,7 @@ static void json_examine(JsonParse* parse) {
 
         if ((close != 0) && (byte == close)) {
             if (parse->values != NULL) {
-                JsonValue* container = &parse->values[level->container];
+                json_value* container = &parse->values[level->container];
 
                 container->size = (u32)((position + 1) - container->start);
             }
@@ -471,7 +472,7 @@ static void json_examine(JsonParse* parse) {
 }
 
 /* Examines the arguments and the text, and counts the values. */
-static bool32 json_measure(JsonParse* parse, String text) {
+static bool32 json_measure(json_parse_state* parse, string text) {
     if ((text.data == NULL) && (text.size != 0)) {
         return json_fail(ERROR_CODE_ARGUMENT_INVALID);
     }
@@ -486,42 +487,42 @@ static bool32 json_measure(JsonParse* parse, String text) {
     parse->count = 0;
     parse->depth = 0;
     parse->defect = JSON_DEFECT_NONE;
-    parse->defectPosition = 0;
+    parse->defect_position = 0;
     json_examine(parse);
     if (parse->defect != JSON_DEFECT_NONE) {
         parse->count = 0;
     }
-    if (parse->count > (USIZE_MAX / sizeof(JsonValue))) {
+    if (parse->count > (USIZE_MAX / sizeof(json_value))) {
         return json_fail(ERROR_CODE_SIZE_OVERFLOW);
     }
     return TRUE;
 }
 
-usize json_parse_size(String text) {
-    JsonParse parse;
+usize json_parse_size(string text) {
+    json_parse_state parse;
 
     if (!json_measure(&parse, text)) {
         return JSON_SIZE_INVALID;
     }
-    return parse.count * sizeof(JsonValue);
+    return parse.count * sizeof(json_value);
 }
 
-JsonDocument json_parse(Span destination, String text) {
-    JsonDocument document;
-    JsonParse parse;
+json_document json_parse(span destination, string text) {
+    json_document document;
+    json_parse_state parse;
     usize size;
 
     if (!json_measure(&parse, text)) {
         return json_document_fail(text, error_code_get());
     }
-    size = parse.count * sizeof(JsonValue);
+    size = parse.count * sizeof(json_value);
     if (destination.data == NULL) {
         return json_document_fail(text, ERROR_CODE_ARGUMENT_INVALID);
     }
     if (destination.size < size) {
         return json_document_fail(text, ERROR_CODE_SPAN_TOO_SMALL);
     }
-    if (((uptr)destination.data % COMPILER_ALIGN_OF(JsonValue)) != 0) {
+    if (((uptr)destination.data % COMPILER_ALIGN_OF(json_value)) != 0) {
         return json_document_fail(text, ERROR_CODE_SPAN_MISALIGNED);
     }
     if (memory_overlap(text.data, text.size, destination.data, size)) {
@@ -529,14 +530,14 @@ JsonDocument json_parse(Span destination, String text) {
     }
 
     if (parse.defect == JSON_DEFECT_NONE) {
-        parse.values = (JsonValue*)destination.data;
+        parse.values = (json_value*)destination.data;
         parse.count = 0;
         json_examine(&parse);
     }
     document.text = text;
-    document.values = json_value_list_make((const JsonValue*)destination.data, parse.count);
+    document.values = json_value_list_make((const json_value*)destination.data, parse.count);
     document.defect = parse.defect;
-    document.defectPosition = parse.defectPosition;
+    document.defect_position = parse.defect_position;
     return document;
 }
 
@@ -544,20 +545,20 @@ JsonDocument json_parse(Span destination, String text) {
  * Access to the values
  */
 
-static const JsonValue* json_value_at(JsonDocument document, u32 value) {
+static const json_value* json_value_at(json_document document, u32 value) {
     ASSERT((document.values.data != NULL) && (value < document.values.size));
     return &document.values.data[value];
 }
 
-JsonKind json_kind_get(JsonDocument document, u32 value) {
+json_kind json_kind_get(json_document document, u32 value) {
     if (value == JSON_VALUE_NONE) {
         return JSON_KIND_NONE;
     }
-    return (JsonKind)json_value_at(document, value)->kind;
+    return (json_kind)json_value_at(document, value)->kind;
 }
 
-u32 json_child_first(JsonDocument document, u32 value) {
-    const JsonValue* item;
+u32 json_child_first(json_document document, u32 value) {
+    const json_value* item;
 
     if (value == JSON_VALUE_NONE) {
         return JSON_VALUE_NONE;
@@ -569,14 +570,14 @@ u32 json_child_first(JsonDocument document, u32 value) {
     return value + 1;
 }
 
-u32 json_child_next(JsonDocument document, u32 value) {
+u32 json_child_next(json_document document, u32 value) {
     if (value == JSON_VALUE_NONE) {
         return JSON_VALUE_NONE;
     }
     return json_value_at(document, value)->next;
 }
 
-u32 json_member_find(JsonDocument document, u32 object, String name) {
+u32 json_member_find(json_document document, u32 object, string name) {
     u32 key;
 
     if (json_kind_get(document, object) != JSON_KIND_OBJECT) {
@@ -594,8 +595,8 @@ u32 json_member_find(JsonDocument document, u32 object, String name) {
     return JSON_VALUE_NONE;
 }
 
-String json_text_get(JsonDocument document, u32 value) {
-    const JsonValue* item;
+string json_text_get(json_document document, u32 value) {
+    const json_value* item;
 
     if (value == JSON_VALUE_NONE) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -613,7 +614,7 @@ String json_text_get(JsonDocument document, u32 value) {
  */
 static usize json_character_next(const u8* bytes, usize size, usize* position, u8* character) {
     usize at = *position;
-    u32 codePoint;
+    u32 code_point;
 
     if (bytes[at] != '\\') {
         character[0] = bytes[at];
@@ -637,12 +638,12 @@ static usize json_character_next(const u8* bytes, usize size, usize* position, u
             character[0] = '\t';
             break;
         case 'u':
-            codePoint = 0;
+            code_point = 0;
             for (usize digit = 0; digit < 4; digit += 1) {
-                codePoint = (codePoint << 4) | json_hex_value(bytes[at + 2 + digit]);
+                code_point = (code_point << 4) | json_hex_value(bytes[at + 2 + digit]);
             }
             at += 6;
-            if ((codePoint >= 0xD800u) && (codePoint <= 0xDBFFu) && ((at + 6) <= size) && (bytes[at] == '\\') &&
+            if ((code_point >= 0xD800u) && (code_point <= 0xDBFFu) && ((at + 6) <= size) && (bytes[at] == '\\') &&
                 (bytes[at + 1] == 'u')) {
                 u32 low = 0;
 
@@ -650,16 +651,16 @@ static usize json_character_next(const u8* bytes, usize size, usize* position, u
                     low = (low << 4) | json_hex_value(bytes[at + 2 + digit]);
                 }
                 if ((low >= 0xDC00u) && (low <= 0xDFFFu)) {
-                    codePoint = 0x10000u + ((codePoint - 0xD800u) << 10) + (low - 0xDC00u);
+                    code_point = 0x10000u + ((code_point - 0xD800u) << 10) + (low - 0xDC00u);
                     at += 6;
                 }
             }
             *position = at;
-            if ((codePoint >= 0xD800u) && (codePoint <= 0xDFFFu)) {
+            if ((code_point >= 0xD800u) && (code_point <= 0xDFFFu)) {
                 memory_copy(character, JSON_REPLACEMENT, sizeof(JSON_REPLACEMENT));
                 return sizeof(JSON_REPLACEMENT);
             }
-            return json_code_point_write(character, codePoint);
+            return json_code_point_write(character, code_point);
         default:
             character[0] = bytes[at + 1];
             break;
@@ -669,8 +670,8 @@ static usize json_character_next(const u8* bytes, usize size, usize* position, u
 }
 
 /* Gives the bytes between the quotation marks of a string value, or `NULL` data if the value is not a string. */
-static String json_string_content_get(JsonDocument document, u32 value) {
-    const JsonValue* item;
+static string json_string_content_get(json_document document, u32 value) {
+    const json_value* item;
 
     if (json_kind_get(document, value) != JSON_KIND_STRING) {
         return string_make(NULL, 0);
@@ -680,7 +681,7 @@ static String json_string_content_get(JsonDocument document, u32 value) {
 }
 
 /* Decodes the characters of a string. Writes them if `output` is not NULL. Gives the number of bytes. */
-static usize json_string_characters(String content, u8* output) {
+static usize json_string_characters(string content, u8* output) {
     const u8* bytes = (const u8*)content.data;
     usize position = 0;
     usize total = 0;
@@ -697,8 +698,8 @@ static usize json_string_characters(String content, u8* output) {
     return total;
 }
 
-bool32 json_string_match(JsonDocument document, u32 value, String expected) {
-    String content = json_string_content_get(document, value);
+bool32 json_string_match(json_document document, u32 value, string expected) {
+    string content = json_string_content_get(document, value);
     const u8* bytes = (const u8*)content.data;
     usize position = 0;
     usize matched = 0;
@@ -718,8 +719,8 @@ bool32 json_string_match(JsonDocument document, u32 value, String expected) {
     return matched == expected.size;
 }
 
-usize json_string_decode_size(JsonDocument document, u32 value) {
-    String content = json_string_content_get(document, value);
+usize json_string_decode_size(json_document document, u32 value) {
+    string content = json_string_content_get(document, value);
 
     if (content.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -728,8 +729,8 @@ usize json_string_decode_size(JsonDocument document, u32 value) {
     return json_string_characters(content, NULL);
 }
 
-String json_string_decode(Span destination, JsonDocument document, u32 value) {
-    String content = json_string_content_get(document, value);
+string json_string_decode(span destination, json_document document, u32 value) {
+    string content = json_string_content_get(document, value);
     usize size;
 
     if (content.data == NULL) {
@@ -757,9 +758,9 @@ String json_string_decode(Span destination, JsonDocument document, u32 value) {
  * Gives the digit at a position of the significant digits of a number: the digits of the integer
  * part, then the digits of the fraction.
  */
-static u32 json_significant_digit_get(const u8* bytes, usize integerStart, usize integerCount, usize fractionStart,
+static u32 json_significant_digit_get(const u8* bytes, usize integer_start, usize integer_count, usize fraction_start,
                                       usize index) {
-    usize at = (index < integerCount) ? (integerStart + index) : (fractionStart + (index - integerCount));
+    usize at = (index < integer_count) ? (integer_start + index) : (fraction_start + (index - integer_count));
 
     return (u32)(bytes[at] - '0');
 }
@@ -769,13 +770,13 @@ static u32 json_significant_digit_get(const u8* bytes, usize integerStart, usize
  * power of ten. The function removes the zeros at the start and at the end of the digits. If a
  * negative power then stays, the number is not an integer.
  */
-static bool32 json_number_magnitude_get(JsonDocument document, u32 value, bool32* negative, u64* magnitude) {
-    const JsonValue* item;
+static bool32 json_number_magnitude_get(json_document document, u32 value, bool32* negative, u64* magnitude) {
+    const json_value* item;
     const u8* bytes;
-    usize integerStart;
-    usize integerCount;
-    usize fractionStart;
-    usize fractionCount = 0;
+    usize integer_start;
+    usize integer_count;
+    usize fraction_start;
+    usize fraction_count = 0;
     usize position = 0;
     usize first;
     usize last;
@@ -791,25 +792,25 @@ static bool32 json_number_magnitude_get(JsonDocument document, u32 value, bool32
 
     *negative = (bytes[0] == '-');
     position = *negative ? 1 : 0;
-    integerStart = position;
+    integer_start = position;
     while ((position < item->size) && json_is_digit(bytes[position])) {
         position += 1;
     }
-    integerCount = position - integerStart;
-    fractionStart = position;
+    integer_count = position - integer_start;
+    fraction_start = position;
     if ((position < item->size) && (bytes[position] == '.')) {
         position += 1;
-        fractionStart = position;
+        fraction_start = position;
         while ((position < item->size) && json_is_digit(bytes[position])) {
             position += 1;
         }
-        fractionCount = position - fractionStart;
+        fraction_count = position - fraction_start;
     }
     if (position < item->size) {
-        bool32 exponentNegative;
+        bool32 exponent_negative;
 
         position += 1;
-        exponentNegative = (bytes[position] == '-');
+        exponent_negative = (bytes[position] == '-');
         if ((bytes[position] == '-') || (bytes[position] == '+')) {
             position += 1;
         }
@@ -819,21 +820,21 @@ static bool32 json_number_magnitude_get(JsonDocument document, u32 value, bool32
             }
             position += 1;
         }
-        exponent = exponentNegative ? -exponent : exponent;
+        exponent = exponent_negative ? -exponent : exponent;
     }
 
     first = 0;
-    last = integerCount + fractionCount;
+    last = integer_count + fraction_count;
     while ((first < last) &&
-           (json_significant_digit_get(bytes, integerStart, integerCount, fractionStart, first) == 0)) {
+           (json_significant_digit_get(bytes, integer_start, integer_count, fraction_start, first) == 0)) {
         first += 1;
     }
     if (first == last) {
         *magnitude = 0;
         return TRUE;
     }
-    scale = exponent - (i64)fractionCount;
-    while (json_significant_digit_get(bytes, integerStart, integerCount, fractionStart, last - 1) == 0) {
+    scale = exponent - (i64)fraction_count;
+    while (json_significant_digit_get(bytes, integer_start, integer_count, fraction_start, last - 1) == 0) {
         last -= 1;
         scale += 1;
     }
@@ -841,7 +842,7 @@ static bool32 json_number_magnitude_get(JsonDocument document, u32 value, bool32
         return json_fail(ERROR_CODE_NUMBER_OUT_OF_RANGE);
     }
     for (usize index = first; index < last; index += 1) {
-        u32 digit = json_significant_digit_get(bytes, integerStart, integerCount, fractionStart, index);
+        u32 digit = json_significant_digit_get(bytes, integer_start, integer_count, fraction_start, index);
 
         if (result > ((U64_MAX - digit) / 10u)) {
             return json_fail(ERROR_CODE_NUMBER_OUT_OF_RANGE);
@@ -858,7 +859,7 @@ static bool32 json_number_magnitude_get(JsonDocument document, u32 value, bool32
     return TRUE;
 }
 
-bool32 json_number_to_i64(JsonDocument document, u32 value, i64* result) {
+bool32 json_number_to_i64(json_document document, u32 value, i64* result) {
     bool32 negative;
     u64 magnitude;
 
@@ -882,7 +883,7 @@ bool32 json_number_to_i64(JsonDocument document, u32 value, i64* result) {
     return TRUE;
 }
 
-bool32 json_number_to_u64(JsonDocument document, u32 value, u64* result) {
+bool32 json_number_to_u64(json_document document, u32 value, u64* result) {
     bool32 negative;
     u64 magnitude;
 
@@ -912,7 +913,7 @@ static void json_bit_set(u8* bits, u32 level, bool32 on) {
 }
 
 /* Records the first failure, sets the error code, and gives back the memory of the text. */
-static void json_writer_fail(JsonWriter* writer, ErrorCode code) {
+static void json_writer_fail(json_writer* writer, error_code code) {
     if (writer->failure != ERROR_CODE_NONE) {
         return;
     }
@@ -926,7 +927,7 @@ static void json_writer_fail(JsonWriter* writer, ErrorCode code) {
 }
 
 /* Takes the next bytes of the text from the arena. Gives NULL after a failure. */
-static u8* json_writer_reserve(JsonWriter* writer, usize size) {
+static u8* json_writer_reserve(json_writer* writer, usize size) {
     u8* part;
 
     if (writer->failure != ERROR_CODE_NONE) {
@@ -947,7 +948,7 @@ static u8* json_writer_reserve(JsonWriter* writer, usize size) {
     return part;
 }
 
-static void json_writer_append(JsonWriter* writer, String bytes) {
+static void json_writer_append(json_writer* writer, string bytes) {
     u8* part = json_writer_reserve(writer, bytes.size);
 
     if (part != NULL) {
@@ -959,7 +960,7 @@ static void json_writer_append(JsonWriter* writer, String bytes) {
  * Prepares the position of a value: a comma before an item that is not the first item. Gives
  * FALSE if the writer failed, or if the position does not permit a value.
  */
-static bool32 json_value_begin(JsonWriter* writer) {
+static bool32 json_value_begin(json_writer* writer) {
     u32 level;
 
     if (writer->failure != ERROR_CODE_NONE) {
@@ -989,7 +990,7 @@ static bool32 json_value_begin(JsonWriter* writer) {
 }
 
 /* Marks a complete value. At depth zero, the root value is then complete. */
-static void json_value_finish(JsonWriter* writer) {
+static void json_value_finish(json_writer* writer) {
     if ((writer->failure == ERROR_CODE_NONE) && (writer->depth == 0)) {
         writer->pending = TRUE;
     }
@@ -998,7 +999,7 @@ static void json_value_finish(JsonWriter* writer) {
 /* Gives the number of bytes of the escape sequence or of the character at `position`, and of its replacement. */
 static usize json_escaped_character_size(const u8* bytes, usize size, usize position, usize* consumed) {
     u8 byte = bytes[position];
-    usize characterSize;
+    usize character_size;
 
     *consumed = 1;
     if ((byte == '"') || (byte == '\\') || (byte == '\b') || (byte == '\f') || (byte == '\n') || (byte == '\r') ||
@@ -1008,16 +1009,16 @@ static usize json_escaped_character_size(const u8* bytes, usize size, usize posi
     if (byte < 0x20u) {
         return 6;
     }
-    characterSize = json_utf8_size(bytes + position, size - position);
-    if (characterSize == 0) {
+    character_size = json_utf8_size(bytes + position, size - position);
+    if (character_size == 0) {
         return sizeof(JSON_REPLACEMENT);
     }
-    *consumed = characterSize;
-    return characterSize;
+    *consumed = character_size;
+    return character_size;
 }
 
 /* Writes a text as a JSON string with its quotation marks. */
-static void json_writer_string_append(JsonWriter* writer, String text) {
+static void json_writer_string_append(json_writer* writer, string text) {
     static const char HEX[] = "0123456789abcdef";
     const u8* bytes = (const u8*)text.data;
     usize total = 2;
@@ -1089,22 +1090,22 @@ static void json_writer_string_append(JsonWriter* writer, String text) {
     *output = '"';
 }
 
-JsonWriter json_writer_start(Arena* arena) {
-    JsonWriter writer;
+json_writer json_writer_start(arena* memory) {
+    json_writer writer;
 
     memory_zero(&writer, sizeof(writer));
-    writer.arena = arena;
+    writer.arena = memory;
     writer.failure = ERROR_CODE_NONE;
-    if (arena == NULL) {
+    if (memory == NULL) {
         json_writer_fail(&writer, ERROR_CODE_ARGUMENT_INVALID);
         return writer;
     }
-    writer.mark = arena_mark_get(arena);
+    writer.mark = arena_mark_get(memory);
     return writer;
 }
 
 /* Starts an array or an object. */
-static void json_level_open(JsonWriter* writer, bool32 object) {
+static void json_level_open(json_writer* writer, bool32 object) {
     if (writer->failure != ERROR_CODE_NONE) {
         return;
     }
@@ -1123,7 +1124,7 @@ static void json_level_open(JsonWriter* writer, bool32 object) {
 }
 
 /* Ends the innermost array or object. */
-static void json_level_close(JsonWriter* writer, bool32 object) {
+static void json_level_close(json_writer* writer, bool32 object) {
     if (writer->failure != ERROR_CODE_NONE) {
         return;
     }
@@ -1137,15 +1138,15 @@ static void json_level_close(JsonWriter* writer, bool32 object) {
     json_value_finish(writer);
 }
 
-void json_write_object_start(JsonWriter* writer) { json_level_open(writer, TRUE); }
+void json_write_object_start(json_writer* writer) { json_level_open(writer, TRUE); }
 
-void json_write_object_end(JsonWriter* writer) { json_level_close(writer, TRUE); }
+void json_write_object_end(json_writer* writer) { json_level_close(writer, TRUE); }
 
-void json_write_array_start(JsonWriter* writer) { json_level_open(writer, FALSE); }
+void json_write_array_start(json_writer* writer) { json_level_open(writer, FALSE); }
 
-void json_write_array_end(JsonWriter* writer) { json_level_close(writer, FALSE); }
+void json_write_array_end(json_writer* writer) { json_level_close(writer, FALSE); }
 
-void json_write_name(JsonWriter* writer, String name) {
+void json_write_name(json_writer* writer, string name) {
     u32 level;
 
     if (writer->failure != ERROR_CODE_NONE) {
@@ -1166,7 +1167,7 @@ void json_write_name(JsonWriter* writer, String name) {
     writer->pending = (writer->failure == ERROR_CODE_NONE);
 }
 
-void json_write_string(JsonWriter* writer, String text) {
+void json_write_string(json_writer* writer, string text) {
     if (writer->failure != ERROR_CODE_NONE) {
         return;
     }
@@ -1181,7 +1182,7 @@ void json_write_string(JsonWriter* writer, String text) {
     json_value_finish(writer);
 }
 
-void json_write_i64(JsonWriter* writer, i64 value) {
+void json_write_i64(json_writer* writer, i64 value) {
     char digits[STRING_NUMBER_SIZE_MAX];
 
     if (!json_value_begin(writer)) {
@@ -1191,7 +1192,7 @@ void json_write_i64(JsonWriter* writer, i64 value) {
     json_value_finish(writer);
 }
 
-void json_write_u64(JsonWriter* writer, u64 value) {
+void json_write_u64(json_writer* writer, u64 value) {
     char digits[STRING_NUMBER_SIZE_MAX];
 
     if (!json_value_begin(writer)) {
@@ -1201,7 +1202,7 @@ void json_write_u64(JsonWriter* writer, u64 value) {
     json_value_finish(writer);
 }
 
-void json_write_bool(JsonWriter* writer, bool32 value) {
+void json_write_bool(json_writer* writer, bool32 value) {
     if (!json_value_begin(writer)) {
         return;
     }
@@ -1209,7 +1210,7 @@ void json_write_bool(JsonWriter* writer, bool32 value) {
     json_value_finish(writer);
 }
 
-void json_write_null(JsonWriter* writer) {
+void json_write_null(json_writer* writer) {
     if (!json_value_begin(writer)) {
         return;
     }
@@ -1217,8 +1218,8 @@ void json_write_null(JsonWriter* writer) {
     json_value_finish(writer);
 }
 
-void json_write_raw(JsonWriter* writer, String value) {
-    JsonParse parse;
+void json_write_raw(json_writer* writer, string value) {
+    json_parse_state parse;
 
     if (writer->failure != ERROR_CODE_NONE) {
         return;
@@ -1239,7 +1240,7 @@ void json_write_raw(JsonWriter* writer, String value) {
     json_value_finish(writer);
 }
 
-String json_writer_end(JsonWriter* writer) {
+string json_writer_end(json_writer* writer) {
     if (writer == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_make(NULL, 0);

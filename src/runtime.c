@@ -200,27 +200,27 @@ COMPILER_RUNTIME_END
 
 /* A union gives the two words without a 64-bit shift. Some compilers call a helper function
  * for each 64-bit shift. */
-typedef union RuntimeWords {
+typedef union runtime_words {
     u64 value;
     u32 words[2];
-} RuntimeWords;
+} runtime_words;
 
 static u32 runtime_word_low_read(u64 value) {
-    RuntimeWords parts;
+    runtime_words parts;
 
     parts.value = value;
     return parts.words[RUNTIME_WORD_LOW];
 }
 
 static u32 runtime_word_high_read(u64 value) {
-    RuntimeWords parts;
+    runtime_words parts;
 
     parts.value = value;
     return parts.words[RUNTIME_WORD_HIGH];
 }
 
 static u64 runtime_words_join(u32 high, u32 low) {
-    RuntimeWords parts;
+    runtime_words parts;
 
     parts.words[RUNTIME_WORD_LOW] = low;
     parts.words[RUNTIME_WORD_HIGH] = high;
@@ -266,39 +266,39 @@ i32 runtime_i32_divide(i32 dividend, i32 divisor, i32* remainder) {
 }
 
 u64 runtime_u64_divide(u64 dividend, u64 divisor, u64* remainder) {
-    u32 dividendHigh = runtime_word_high_read(dividend);
-    u32 dividendLow = runtime_word_low_read(dividend);
-    u32 divisorHigh = runtime_word_high_read(divisor);
-    u32 divisorLow = runtime_word_low_read(divisor);
-    u32 quotientHigh = 0;
-    u32 quotientLow = 0;
-    u32 restHigh = 0;
-    u32 restLow = 0;
+    u32 dividend_high = runtime_word_high_read(dividend);
+    u32 dividend_low = runtime_word_low_read(dividend);
+    u32 divisor_high = runtime_word_high_read(divisor);
+    u32 divisor_low = runtime_word_low_read(divisor);
+    u32 quotient_high = 0;
+    u32 quotient_low = 0;
+    u32 rest_high = 0;
+    u32 rest_low = 0;
 
-    ASSERT_ALWAYS((divisorHigh | divisorLow) != 0);
-    if ((dividendHigh | divisorHigh) == 0) {
-        quotientLow = runtime_u32_divide(dividendLow, divisorLow, &restLow);
+    ASSERT_ALWAYS((divisor_high | divisor_low) != 0);
+    if ((dividend_high | divisor_high) == 0) {
+        quotient_low = runtime_u32_divide(dividend_low, divisor_low, &rest_low);
     } else {
         for (u32 index = 0; index < 64; index += 1) {
-            restHigh = (restHigh << 1) | (restLow >> 31);
-            restLow = (restLow << 1) | (dividendHigh >> 31);
-            dividendHigh = (dividendHigh << 1) | (dividendLow >> 31);
-            dividendLow <<= 1;
-            quotientHigh = (quotientHigh << 1) | (quotientLow >> 31);
-            quotientLow <<= 1;
-            if ((restHigh > divisorHigh) || ((restHigh == divisorHigh) && (restLow >= divisorLow))) {
-                u32 borrow = (restLow < divisorLow) ? 1u : 0u;
+            rest_high = (rest_high << 1) | (rest_low >> 31);
+            rest_low = (rest_low << 1) | (dividend_high >> 31);
+            dividend_high = (dividend_high << 1) | (dividend_low >> 31);
+            dividend_low <<= 1;
+            quotient_high = (quotient_high << 1) | (quotient_low >> 31);
+            quotient_low <<= 1;
+            if ((rest_high > divisor_high) || ((rest_high == divisor_high) && (rest_low >= divisor_low))) {
+                u32 borrow = (rest_low < divisor_low) ? 1u : 0u;
 
-                restLow -= divisorLow;
-                restHigh -= divisorHigh + borrow;
-                quotientLow |= 1;
+                rest_low -= divisor_low;
+                rest_high -= divisor_high + borrow;
+                quotient_low |= 1;
             }
         }
     }
     if (remainder != NULL) {
-        *remainder = runtime_words_join(restHigh, restLow);
+        *remainder = runtime_words_join(rest_high, rest_low);
     }
-    return runtime_words_join(quotientHigh, quotientLow);
+    return runtime_words_join(quotient_high, quotient_low);
 }
 
 i64 runtime_i64_divide(i64 dividend, i64 divisor, i64* remainder) {
@@ -317,28 +317,28 @@ i64 runtime_i64_divide(i64 dividend, i64 divisor, i64* remainder) {
 
 /* Each factor has two 16-bit halves. Thus each product of two halves is not larger than 32 bits. */
 static u64 runtime_u32_multiply_wide(u32 left, u32 right) {
-    u32 leftLow = left & RUNTIME_HALF_MASK;
-    u32 leftHigh = left >> 16;
-    u32 rightLow = right & RUNTIME_HALF_MASK;
-    u32 rightHigh = right >> 16;
-    u32 lowLow = leftLow * rightLow;
-    u32 lowHigh = leftLow * rightHigh;
-    u32 highLow = leftHigh * rightLow;
-    u32 highHigh = leftHigh * rightHigh;
-    u32 middle = (lowLow >> 16) + (lowHigh & RUNTIME_HALF_MASK) + (highLow & RUNTIME_HALF_MASK);
-    u32 low = (lowLow & RUNTIME_HALF_MASK) | (middle << 16);
-    u32 high = highHigh + (lowHigh >> 16) + (highLow >> 16) + (middle >> 16);
+    u32 left_low = left & RUNTIME_HALF_MASK;
+    u32 left_high = left >> 16;
+    u32 right_low = right & RUNTIME_HALF_MASK;
+    u32 right_high = right >> 16;
+    u32 low_low = left_low * right_low;
+    u32 low_high = left_low * right_high;
+    u32 high_low = left_high * right_low;
+    u32 high_high = left_high * right_high;
+    u32 middle = (low_low >> 16) + (low_high & RUNTIME_HALF_MASK) + (high_low & RUNTIME_HALF_MASK);
+    u32 low = (low_low & RUNTIME_HALF_MASK) | (middle << 16);
+    u32 high = high_high + (low_high >> 16) + (high_low >> 16) + (middle >> 16);
 
     return runtime_words_join(high, low);
 }
 
 u64 runtime_u64_multiply(u64 left, u64 right) {
-    u32 leftHigh = runtime_word_high_read(left);
-    u32 leftLow = runtime_word_low_read(left);
-    u32 rightHigh = runtime_word_high_read(right);
-    u32 rightLow = runtime_word_low_read(right);
-    u64 product = runtime_u32_multiply_wide(leftLow, rightLow);
-    u32 high = runtime_word_high_read(product) + leftLow * rightHigh + leftHigh * rightLow;
+    u32 left_high = runtime_word_high_read(left);
+    u32 left_low = runtime_word_low_read(left);
+    u32 right_high = runtime_word_high_read(right);
+    u32 right_low = runtime_word_low_read(right);
+    u64 product = runtime_u32_multiply_wide(left_low, right_low);
+    u32 high = runtime_word_high_read(product) + left_low * right_high + left_high * right_low;
 
     return runtime_words_join(high, runtime_word_low_read(product));
 }
@@ -597,14 +597,14 @@ COMPILER_HELPER_EXPORT i32 COMPILER_HELPER_ARM(idiv)(i32 dividend, i32 divisor) 
 /* The quotient goes into the first register of the result, and the remainder into the second.
  * The first word of a 64-bit result in memory is the first register on all ARM byte orders. */
 COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_ARM(uidivmod)(u32 dividend, u32 divisor) {
-    RuntimeWords result;
+    runtime_words result;
 
     result.words[RUNTIME_WORD_FIRST] = runtime_u32_divide(dividend, divisor, &result.words[RUNTIME_WORD_SECOND]);
     return result.value;
 }
 
 COMPILER_HELPER_EXPORT u64 COMPILER_HELPER_ARM(idivmod)(i32 dividend, i32 divisor) {
-    RuntimeWords result;
+    runtime_words result;
     i32 remainder;
 
     result.words[RUNTIME_WORD_FIRST] = (u32)runtime_i32_divide(dividend, divisor, &remainder);

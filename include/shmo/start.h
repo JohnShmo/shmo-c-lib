@@ -7,7 +7,7 @@
  *
  * The start library `shmo_start` defines the entry point `platform_process_start`. It calls
  * `platform_process_run` with `main`. Such an executable defines `main` with the type
- * `PlatformMainFunction`. An executable that uses the C runtime library does not link the start
+ * `platform_main_function`. An executable that uses the C runtime library does not link the start
  * library and does not include this file. Its function `main` is the function of the C runtime.
  */
 
@@ -28,9 +28,9 @@ COMPILER_NO_RETURN void platform_process_start(void);
  * @param args The arguments of the command line in UTF-8. The first argument is usually the
  *        name of the program. The list and its strings stay in memory until the process stops.
  *        A list that has `NULL` data shows that the platform layer could not collect the
- *        arguments. The error code then gives the cause. Refer to `PlatformMainFunction`.
+ *        arguments. The error code then gives the cause. Refer to `platform_main_function`.
  * @return The exit status of the process. Zero shows success.
  */
-i32 main(StringList args);
+i32 main(string_list args);
 
 #endif

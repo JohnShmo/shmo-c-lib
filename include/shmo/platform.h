@@ -57,9 +57,9 @@
  * The code `ERROR_CODE_MEMORY_UNAVAILABLE` shows that the system gives no block of that size.
  *
  * @param size The number of bytes.
- * @return The block, or a `Span` that has `NULL` data on failure.
+ * @return The block, or a `span` that has `NULL` data on failure.
  */
-SHMO_API Span platform_memory_allocate(usize size);
+SHMO_API span platform_memory_allocate(usize size);
 
 /**
  * Reserves a block of addresses. This function is an allocator.
@@ -73,13 +73,13 @@ SHMO_API Span platform_memory_allocate(usize size);
  * block of that size.
  *
  * @param size The number of bytes.
- * @return The block, or a `Span` that has `NULL` data on failure.
+ * @return The block, or a `span` that has `NULL` data on failure.
  */
-SHMO_API Span platform_memory_reserve(usize size);
+SHMO_API span platform_memory_reserve(usize size);
 
 /**
  * Makes the first bytes of a reserved block usable. The type of this function is
- * `ArenaCommitFunction`. Thus an arena from `arena_make_reserved` can use it.
+ * `arena_commit_function`. Thus an arena from `arena_make_reserved` can use it.
  *
  * Each byte that becomes usable is zero. A byte that was usable before keeps its value.
  *
@@ -92,7 +92,7 @@ SHMO_API Span platform_memory_reserve(usize size);
  * @param size The number of bytes from the start of the block that become usable.
  * @return `TRUE` on success. `FALSE` on failure. On failure, the usable bytes stay usable.
  */
-SHMO_API bool32 platform_memory_commit(Span block, usize size);
+SHMO_API bool32 platform_memory_commit(span block, usize size);
 
 /**
  * Gives a block back to the system.
@@ -103,14 +103,14 @@ SHMO_API bool32 platform_memory_commit(Span block, usize size);
  *         block that has `NULL` data or that the system refuses. Windows refuses each block that
  *         it does not know. Linux refuses only a block that does not start at a page.
  */
-SHMO_API bool32 platform_memory_release(Span block);
+SHMO_API bool32 platform_memory_release(span block);
 
 /* ---------------------------------------------------------------------------------------------
  * Paths and directories
  * ------------------------------------------------------------------------------------------ */
 
 /** The kind of the thing that a path names. */
-typedef enum PlatformPathKind {
+typedef enum platform_path_kind {
     /** The function failed. The error code tells the cause. */
     PLATFORM_PATH_KIND_UNKNOWN,
     /** Nothing has the path. */
@@ -119,13 +119,13 @@ typedef enum PlatformPathKind {
     PLATFORM_PATH_KIND_FILE,
     /** A directory. */
     PLATFORM_PATH_KIND_DIRECTORY
-} PlatformPathKind;
+} platform_path_kind;
 
 /** An open directory. A `NULL` handle shows that the directory is not open. */
-typedef struct PlatformDirectory {
+typedef struct platform_directory {
     /** The state of the directory. It is in the destination of `platform_directory_open`. */
     void* handle;
-} PlatformDirectory;
+} platform_directory;
 
 /**
  * Gives the kind of the thing that a path names. A path that nothing has is not a failure.
@@ -136,7 +136,7 @@ typedef struct PlatformDirectory {
  * @param path The path.
  * @return The kind, or `PLATFORM_PATH_KIND_UNKNOWN` on failure.
  */
-SHMO_API PlatformPathKind platform_path_kind_get(String path);
+SHMO_API platform_path_kind platform_path_kind_get(string path);
 
 /**
  * Gives the size of the destination that `platform_directory_open` needs.
@@ -144,7 +144,7 @@ SHMO_API PlatformPathKind platform_path_kind_get(String path);
  * @param path The path of the directory. The function examines only the text of the path.
  * @return The number of bytes, or `PLATFORM_SIZE_INVALID` if the path has an error code of a path.
  */
-SHMO_API usize platform_directory_open_size(String path);
+SHMO_API usize platform_directory_open_size(string path);
 
 /**
  * Opens a directory to read the names of its entries.
@@ -165,7 +165,7 @@ SHMO_API usize platform_directory_open_size(String path);
  * @param path The path of the directory.
  * @return The open directory, or a directory that has a `NULL` handle on failure.
  */
-SHMO_API PlatformDirectory platform_directory_open(Span destination, String path);
+SHMO_API platform_directory platform_directory_open(span destination, string path);
 
 /**
  * Gives the size of the next name that `platform_directory_read` gives.
@@ -174,7 +174,7 @@ SHMO_API PlatformDirectory platform_directory_open(Span destination, String path
  * @return The number of bytes. Zero shows that the directory has no more entries. On failure,
  *         the result is `PLATFORM_SIZE_INVALID`, with the codes of `platform_directory_read`.
  */
-SHMO_API usize platform_directory_read_size(PlatformDirectory directory);
+SHMO_API usize platform_directory_read_size(platform_directory directory);
 
 /**
  * Gives the name of the next entry of a directory. The function does not give the names `.`
@@ -192,9 +192,9 @@ SHMO_API usize platform_directory_read_size(PlatformDirectory directory);
  * @param destination The block that receives the name.
  * @param directory The open directory.
  * @return The name. After the last entry, the result is empty and has the data of the
- *         destination. On failure, the result is a `String` that has `NULL` data.
+ *         destination. On failure, the result is a `string` that has `NULL` data.
  */
-SHMO_API String platform_directory_read(Span destination, PlatformDirectory directory);
+SHMO_API string platform_directory_read(span destination, platform_directory directory);
 
 /**
  * Closes a directory that `platform_directory_open` opened.
@@ -203,7 +203,7 @@ SHMO_API String platform_directory_read(Span destination, PlatformDirectory dire
  * @return `TRUE` on success. `FALSE` on failure, with `ERROR_CODE_ARGUMENT_INVALID` for a
  *         `NULL` handle, and `ERROR_CODE_SYSTEM_FAILED` for an error of the system.
  */
-SHMO_API bool32 platform_directory_close(PlatformDirectory directory);
+SHMO_API bool32 platform_directory_close(platform_directory directory);
 
 /* ---------------------------------------------------------------------------------------------
  * The process
@@ -226,9 +226,9 @@ SHMO_API usize platform_process_path_get_size(void);
  * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
  *
  * @param destination The block that receives the path.
- * @return The path, or a `String` that has `NULL` data on failure.
+ * @return The path, or a `string` that has `NULL` data on failure.
  */
-SHMO_API String platform_process_path_get(Span destination);
+SHMO_API string platform_process_path_get(span destination);
 
 /**
  * Gives the size of the destination that `platform_environment_get` needs.
@@ -236,7 +236,7 @@ SHMO_API String platform_process_path_get(Span destination);
  * @param name The name of the environment variable.
  * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
  */
-SHMO_API usize platform_environment_get_size(String name);
+SHMO_API usize platform_environment_get_size(string name);
 
 /**
  * Gives the value of an environment variable of the process.
@@ -250,10 +250,10 @@ SHMO_API usize platform_environment_get_size(String name);
  *
  * @param destination The block that receives the value.
  * @param name The name of the variable. On Windows, the case of a letter in the name has no effect.
- * @return The value, or a `String` that has `NULL` data on failure. An empty value has the
+ * @return The value, or a `string` that has `NULL` data on failure. An empty value has the
  *         data of the destination.
  */
-SHMO_API String platform_environment_get(Span destination, String name);
+SHMO_API string platform_environment_get(span destination, string name);
 
 /**
  * The function that runs a program. `main` has this type.
@@ -264,7 +264,7 @@ SHMO_API String platform_environment_get(Span destination, String name);
  *        `PLATFORM_ARGUMENT_COUNT_MAX` arguments.
  * @return The exit status of the process.
  */
-typedef i32 (*PlatformMainFunction)(StringList args);
+typedef i32 (*platform_main_function)(string_list args);
 
 /**
  * Runs a program, and then stops the process with the result of the program as its exit status.
@@ -280,14 +280,14 @@ typedef i32 (*PlatformMainFunction)(StringList args);
  * @param stack On Linux, the address that the stack pointer has when the process starts. The
  *        arguments are there. On Windows, the function does not read this value.
  */
-SHMO_API COMPILER_NO_RETURN void platform_process_run(PlatformMainFunction function, const void* stack);
+SHMO_API COMPILER_NO_RETURN void platform_process_run(platform_main_function function, const void* stack);
 
 /**
  * Stops the process immediately. This function does not return.
  *
- * @param exitCode The status that the process gives to the operating system.
+ * @param exit_code The status that the process gives to the operating system.
  */
-SHMO_API COMPILER_NO_RETURN void platform_process_exit(i32 exitCode);
+SHMO_API COMPILER_NO_RETURN void platform_process_exit(i32 exit_code);
 
 /**
  * Gives the arguments of the command line in UTF-8 to a program that uses the C runtime library.
@@ -305,17 +305,17 @@ SHMO_API COMPILER_NO_RETURN void platform_process_exit(i32 exitCode);
  *         arguments, and `ERROR_CODE_ARGUMENT_INVALID` for a negative count, or for `NULL` texts
  *         on Linux.
  */
-SHMO_API StringList platform_process_arguments_make(i32 count, const char* const* texts);
+SHMO_API string_list platform_process_arguments_make(i32 count, const char* const* texts);
 
 /* ---------------------------------------------------------------------------------------------
  * Other programs
  * ------------------------------------------------------------------------------------------ */
 
 /** A process that `platform_child_start` started. A `NULL` handle shows that no process started. */
-typedef struct PlatformChild {
+typedef struct platform_child {
     /** The identity of the process for the system. */
     void* handle;
-} PlatformChild;
+} platform_child;
 
 /** The exit status of a child that a signal stopped is this value plus the number of the signal. Only Linux gives it.
  */
@@ -327,7 +327,7 @@ typedef struct PlatformChild {
  * @param name The name or the path of the program.
  * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
  */
-SHMO_API usize platform_program_find_size(String name);
+SHMO_API usize platform_program_find_size(string name);
 
 /**
  * Finds the executable file of a program.
@@ -347,9 +347,9 @@ SHMO_API usize platform_program_find_size(String name);
  *
  * @param destination The block that receives the path.
  * @param name The name or the path of the program.
- * @return The path of the executable file, or a `String` that has `NULL` data on failure.
+ * @return The path of the executable file, or a `string` that has `NULL` data on failure.
  */
-SHMO_API String platform_program_find(Span destination, String name);
+SHMO_API string platform_program_find(span destination, string name);
 
 /**
  * Gives the size of the destination that `platform_child_start` needs.
@@ -358,7 +358,7 @@ SHMO_API String platform_program_find(Span destination, String name);
  * @param arguments The arguments after the name of the program.
  * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
  */
-SHMO_API usize platform_child_start_size(String path, StringList arguments);
+SHMO_API usize platform_child_start_size(string path, string_list arguments);
 
 /**
  * Starts a program in a new process, the child. The function does not wait for the child.
@@ -387,7 +387,7 @@ SHMO_API usize platform_child_start_size(String path, StringList arguments);
  * @param arguments The arguments after the name of the program, in UTF-8.
  * @return The child, or a child that has a `NULL` handle on failure.
  */
-SHMO_API PlatformChild platform_child_start(Span destination, String path, StringList arguments);
+SHMO_API platform_child platform_child_start(span destination, string path, string_list arguments);
 
 /**
  * Waits until a child stops, and gives its exit status. After the call, the handle of the
@@ -402,9 +402,9 @@ SHMO_API PlatformChild platform_child_start(Span destination, String path, Strin
  * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
  *
  * @param child The child that `platform_child_start` gave.
- * @param exitStatus The object that receives the exit status of the child.
+ * @param exit_status The object that receives the exit status of the child.
  * @return `TRUE` on success. `FALSE` on failure.
  */
-SHMO_API bool32 platform_child_wait(PlatformChild child, i32* exitStatus);
+SHMO_API bool32 platform_child_wait(platform_child child, i32* exit_status);
 
 #endif

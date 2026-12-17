@@ -280,16 +280,16 @@
 #define COMPILER_FORCE_INLINE inline __attribute__((always_inline))
 
 /** Gives the alignment of a type in bytes. */
-#define COMPILER_ALIGN_OF(type) (__extension__ _Alignof(type))
+#define COMPILER_ALIGN_OF(Type) (__extension__ _Alignof(Type))
 
 /** Gives the offset in bytes of a member from the start of its struct type. */
-#define COMPILER_OFFSET_OF(type, member) __builtin_offsetof(type, member)
+#define COMPILER_OFFSET_OF(Type, Member) __builtin_offsetof(Type, Member)
 
 /** Gives 1 if the condition is true, and 0 if not. Tells the compiler that 1 is the usual result. */
-#define COMPILER_LIKELY(condition) __builtin_expect(!!(condition), 1)
+#define COMPILER_LIKELY(Condition) __builtin_expect(!!(Condition), 1)
 
 /** Gives 1 if the condition is true, and 0 if not. Tells the compiler that 0 is the usual result. */
-#define COMPILER_UNLIKELY(condition) __builtin_expect(!!(condition), 0)
+#define COMPILER_UNLIKELY(Condition) __builtin_expect(!!(Condition), 0)
 
 /** Shows that one `case` continues into the subsequent `case` on purpose. Use it as a statement. */
 #define COMPILER_FALLTHROUGH __attribute__((fallthrough))
@@ -298,16 +298,16 @@
 #define COMPILER_TRAP() __builtin_trap()
 
 /** Calls `memcpy`. The compiler can expand the call in line. */
-#define COMPILER_MEMORY_COPY(destination, source, size) __builtin_memcpy((destination), (source), (size))
+#define COMPILER_MEMORY_COPY(Destination, Source, Size) __builtin_memcpy((Destination), (Source), (Size))
 
 /** Calls `memmove`. The compiler can expand the call in line. */
-#define COMPILER_MEMORY_MOVE(destination, source, size) __builtin_memmove((destination), (source), (size))
+#define COMPILER_MEMORY_MOVE(Destination, Source, Size) __builtin_memmove((Destination), (Source), (Size))
 
 /** Calls `memset`. The compiler can expand the call in line. */
-#define COMPILER_MEMORY_FILL(destination, value, size) __builtin_memset((destination), (value), (size))
+#define COMPILER_MEMORY_FILL(Destination, Value, Size) __builtin_memset((Destination), (Value), (Size))
 
 /** Calls `memcmp`. The compiler can expand the call in line. */
-#define COMPILER_MEMORY_COMPARE(left, right, size) __builtin_memcmp((left), (right), (size))
+#define COMPILER_MEMORY_COMPARE(Left, Right, Size) __builtin_memcmp((Left), (Right), (Size))
 
 /** The compiler has thread-local storage. */
 #define COMPILER_HAS_THREAD_LOCAL 1
@@ -316,7 +316,7 @@
 #define COMPILER_THREAD_LOCAL __thread
 
 /** Puts an object in a named section of the object file. Put it before the declaration. */
-#define COMPILER_SECTION(name) __attribute__((section(name)))
+#define COMPILER_SECTION(Name) __attribute__((section(Name)))
 
 /** Marks a declaration of an object that the program can lack. Its address is then `NULL`. */
 #define COMPILER_WEAK __attribute__((weak))
@@ -341,16 +341,16 @@
 #define COMPILER_FORCE_INLINE __forceinline
 
 /** Gives the alignment of a type in bytes. */
-#define COMPILER_ALIGN_OF(type) __alignof(type)
+#define COMPILER_ALIGN_OF(Type) __alignof(Type)
 
 /** Gives the offset in bytes of a member from the start of its struct type. */
-#define COMPILER_OFFSET_OF(type, member) ((COMPILER_SIZE_TYPE) & (((type*)0)->member))
+#define COMPILER_OFFSET_OF(Type, Member) ((COMPILER_SIZE_TYPE) & (((Type*)0)->Member))
 
 /** Gives 1 if the condition is true, and 0 if not. MSVC has no hint for the usual result. */
-#define COMPILER_LIKELY(condition) (!!(condition))
+#define COMPILER_LIKELY(Condition) (!!(Condition))
 
 /** Gives 1 if the condition is true, and 0 if not. MSVC has no hint for the usual result. */
-#define COMPILER_UNLIKELY(condition) (!!(condition))
+#define COMPILER_UNLIKELY(Condition) (!!(Condition))
 
 /** Shows that one `case` continues into the subsequent `case` on purpose. Use it as a statement. */
 #define COMPILER_FALLTHROUGH ((void)0)
@@ -363,16 +363,16 @@ __declspec(noreturn) void __fastfail(unsigned int code);
 #define COMPILER_TRAP() __fastfail(7)
 
 /** Calls `memcpy`. The compiler can expand the call in line. */
-#define COMPILER_MEMORY_COPY(destination, source, size) memcpy((destination), (source), (size))
+#define COMPILER_MEMORY_COPY(Destination, Source, Size) memcpy((Destination), (Source), (Size))
 
 /** Calls `memmove`. The compiler can expand the call in line. */
-#define COMPILER_MEMORY_MOVE(destination, source, size) memmove((destination), (source), (size))
+#define COMPILER_MEMORY_MOVE(Destination, Source, Size) memmove((Destination), (Source), (Size))
 
 /** Calls `memset`. The compiler can expand the call in line. */
-#define COMPILER_MEMORY_FILL(destination, value, size) memset((destination), (value), (size))
+#define COMPILER_MEMORY_FILL(Destination, Value, Size) memset((Destination), (Value), (Size))
 
 /** Calls `memcmp`. The compiler can expand the call in line. */
-#define COMPILER_MEMORY_COMPARE(left, right, size) memcmp((left), (right), (size))
+#define COMPILER_MEMORY_COMPARE(Left, Right, Size) memcmp((Left), (Right), (Size))
 
 /** The compiler has thread-local storage. */
 #define COMPILER_HAS_THREAD_LOCAL 1
@@ -381,7 +381,7 @@ __declspec(noreturn) void __fastfail(unsigned int code);
 #define COMPILER_THREAD_LOCAL __declspec(thread)
 
 /** Puts an object in a named section of the object file. Put it before the declaration. */
-#define COMPILER_SECTION(name) __pragma(section(name, read, write)) __declspec(allocate(name))
+#define COMPILER_SECTION(Name) __pragma(section(Name, read, write)) __declspec(allocate(Name))
 
 /** MSVC has no weak declaration. A declared object must exist. */
 #define COMPILER_WEAK
@@ -403,22 +403,22 @@ __declspec(noreturn) void __fastfail(unsigned int code);
 #define COMPILER_FORCE_INLINE inline
 
 /** Gives the alignment of a type in bytes. */
-#define COMPILER_ALIGN_OF(type) \
+#define COMPILER_ALIGN_OF(Type) \
     offsetof(                   \
         struct {                \
             char first;         \
-            type second;        \
+            Type second;        \
         },                      \
         second)
 
 /** Gives the offset in bytes of a member from the start of its struct type. */
-#define COMPILER_OFFSET_OF(type, member) offsetof(type, member)
+#define COMPILER_OFFSET_OF(Type, Member) offsetof(Type, Member)
 
 /** Gives 1 if the condition is true, and 0 if not. Standard C99 has no hint for the usual result. */
-#define COMPILER_LIKELY(condition) (!!(condition))
+#define COMPILER_LIKELY(Condition) (!!(Condition))
 
 /** Gives 1 if the condition is true, and 0 if not. Standard C99 has no hint for the usual result. */
-#define COMPILER_UNLIKELY(condition) (!!(condition))
+#define COMPILER_UNLIKELY(Condition) (!!(Condition))
 
 /** Shows that one `case` continues into the subsequent `case` on purpose. Use it as a statement. */
 #define COMPILER_FALLTHROUGH ((void)0)
@@ -427,16 +427,16 @@ __declspec(noreturn) void __fastfail(unsigned int code);
 #define COMPILER_TRAP() ((void)(*(volatile char*)0 = 0))
 
 /** Calls `memcpy`. */
-#define COMPILER_MEMORY_COPY(destination, source, size) memcpy((destination), (source), (size))
+#define COMPILER_MEMORY_COPY(Destination, Source, Size) memcpy((Destination), (Source), (Size))
 
 /** Calls `memmove`. */
-#define COMPILER_MEMORY_MOVE(destination, source, size) memmove((destination), (source), (size))
+#define COMPILER_MEMORY_MOVE(Destination, Source, Size) memmove((Destination), (Source), (Size))
 
 /** Calls `memset`. */
-#define COMPILER_MEMORY_FILL(destination, value, size) memset((destination), (value), (size))
+#define COMPILER_MEMORY_FILL(Destination, Value, Size) memset((Destination), (Value), (Size))
 
 /** Calls `memcmp`. */
-#define COMPILER_MEMORY_COMPARE(left, right, size) memcmp((left), (right), (size))
+#define COMPILER_MEMORY_COMPARE(Left, Right, Size) memcmp((Left), (Right), (Size))
 
 /** Standard C99 has no thread-local storage. */
 #define COMPILER_HAS_THREAD_LOCAL 0
@@ -445,7 +445,7 @@ __declspec(noreturn) void __fastfail(unsigned int code);
 #define COMPILER_THREAD_LOCAL
 
 /** Standard C99 has no control for the section of an object. */
-#define COMPILER_SECTION(name)
+#define COMPILER_SECTION(Name)
 
 /** Standard C99 has no weak declaration. A declared object must exist. */
 #define COMPILER_WEAK
@@ -618,13 +618,13 @@ void __stosb(unsigned char* destination, unsigned char value, COMPILER_SIZE_TYPE
 /** The value 1 if the compiler has `COMPILER_BYTES_COPY` and `COMPILER_BYTES_FILL`, and 0 if not. */
 #define COMPILER_HAS_BYTE_INSTRUCTIONS 1
 
-/** Copies `size` bytes with one processor instruction, from the first byte to the last byte. */
-#define COMPILER_BYTES_COPY(destination, source, size) \
-    __movsb((unsigned char*)(destination), (const unsigned char*)(source), (size))
+/** Copies `Size` bytes with one processor instruction, from the first byte to the last byte. */
+#define COMPILER_BYTES_COPY(Destination, Source, Size) \
+    __movsb((unsigned char*)(Destination), (const unsigned char*)(Source), (Size))
 
-/** Sets `size` bytes to a value with one processor instruction. */
-#define COMPILER_BYTES_FILL(destination, value, size) \
-    __stosb((unsigned char*)(destination), (unsigned char)(value), (size))
+/** Sets `Size` bytes to a value with one processor instruction. */
+#define COMPILER_BYTES_FILL(Destination, Value, Size) \
+    __stosb((unsigned char*)(Destination), (unsigned char)(Value), (Size))
 
 #else
 
@@ -685,13 +685,13 @@ void __stosb(unsigned char* destination, unsigned char value, COMPILER_SIZE_TYPE
 #endif
 
 /** Gives the name of a helper function of the GCC runtime. */
-#define COMPILER_HELPER_GNU(name) __##name
+#define COMPILER_HELPER_GNU(Name) __##Name
 
 /** Gives the name of a helper function of the ARM run-time ABI. */
-#define COMPILER_HELPER_ARM(name) __aeabi_##name
+#define COMPILER_HELPER_ARM(Name) __aeabi_##Name
 
 /** Gives the name of a helper function of the Microsoft runtime for 32-bit x86. */
-#define COMPILER_HELPER_MSVC(name) _##name
+#define COMPILER_HELPER_MSVC(Name) _##Name
 
 #if COMPILER_HELPERS_ARM
 /** Marks a helper function that gets and gives floating-point numbers in the integer registers. */
@@ -707,7 +707,7 @@ void __stosb(unsigned char* destination, unsigned char value, COMPILER_SIZE_TYPE
 #define COMPILER_HELPER_MSVC_CALL __attribute__((stdcall))
 
 /** Makes a pragma from the arguments of a macro. */
-#define COMPILER_HELPER_MSVC_PRAGMA(text) _Pragma(#text)
+#define COMPILER_HELPER_MSVC_PRAGMA(Text) _Pragma(#Text)
 
 /**
  * Gives a helper function the name that the compiler calls, and exports it with that name. The
@@ -718,12 +718,12 @@ void __stosb(unsigned char* destination, unsigned char value, COMPILER_SIZE_TYPE
  * @param size The number of bytes that the arguments use on the stack.
  */
 #if defined(SHMO_STATIC)
-#define COMPILER_HELPER_MSVC_ALIAS(name, size) \
-    COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/alternatename:__" #name "=__" #name "@" #size))
+#define COMPILER_HELPER_MSVC_ALIAS(Name, Size) \
+    COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/alternatename:__" #Name "=__" #Name "@" #Size))
 #else
-#define COMPILER_HELPER_MSVC_ALIAS(name, size)                                                    \
-    COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/alternatename:__" #name "=__" #name "@" #size)) \
-    COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/export:__" #name))
+#define COMPILER_HELPER_MSVC_ALIAS(Name, Size)                                                    \
+    COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/alternatename:__" #Name "=__" #Name "@" #Size)) \
+    COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/export:__" #Name))
 #endif
 
 #else
@@ -732,7 +732,7 @@ void __stosb(unsigned char* destination, unsigned char value, COMPILER_SIZE_TYPE
 #define COMPILER_HELPER_MSVC_CALL
 
 /** Only Clang defines helper functions of the Microsoft runtime in C. */
-#define COMPILER_HELPER_MSVC_ALIAS(name, size)
+#define COMPILER_HELPER_MSVC_ALIAS(Name, Size)
 
 #endif
 

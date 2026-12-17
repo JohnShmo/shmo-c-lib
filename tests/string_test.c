@@ -19,20 +19,20 @@
 #define TEST_AREA_SIZE 24
 #define TEST_PIECE_COUNT 7
 
-typedef enum TestOperation {
+typedef enum test_operation {
     TEST_OPERATION_COPY,
     TEST_OPERATION_UPPER,
     TEST_OPERATION_LOWER,
     TEST_OPERATION_TERMINATED,
     TEST_OPERATION_REPEAT
-} TestOperation;
+} test_operation;
 
-typedef struct TestArea {
+typedef struct test_area {
     char bytes[TEST_AREA_SIZE];
     char saved[TEST_AREA_SIZE];
-} TestArea;
+} test_area;
 
-static const String TEST_WORDS[] = {
+static const string TEST_WORDS[] = {
     STRING_INITIALIZER("alpha"),
     STRING_INITIALIZER(""),
     STRING_INITIALIZER("gamma delta"),
@@ -47,11 +47,11 @@ static const String TEST_WORDS[] = {
 #define TEST_FIND_PATTERN_SIZE 24
 #define TEST_FIND_ROUNDS 40000
 
-static bool32 test_string_is(String text, const char* expected) {
+static bool32 test_string_is(string text, const char* expected) {
     return (text.data != NULL) && string_match(text, string_from_terminated(expected));
 }
 
-static bool32 test_failure_is(String result, ErrorCode code) {
+static bool32 test_failure_is(string result, error_code code) {
     return (result.data == NULL) && (result.size == 0) && (error_code_get() == code);
 }
 
@@ -64,9 +64,9 @@ static bool32 test_bytes_match(const char* left, const char* right, usize size) 
     return TRUE;
 }
 
-static bool32 test_ranges_overlap(usize leftStart, usize leftSize, usize rightStart, usize rightSize) {
-    return (leftSize > 0) && (rightSize > 0) && (leftStart < (rightStart + rightSize)) &&
-           (rightStart < (leftStart + leftSize));
+static bool32 test_ranges_overlap(usize left_start, usize left_size, usize right_start, usize right_size) {
+    return (left_size > 0) && (right_size > 0) && (left_start < (right_start + right_size)) &&
+           (right_start < (left_start + left_size));
 }
 
 static u32 test_random_next(u32* state) {
@@ -80,7 +80,7 @@ static u32 test_random_next(u32* state) {
 }
 
 /* Fills an area with letters in the two cases and with digits, and keeps a copy. */
-static void test_area_prepare(TestArea* area, usize seed) {
+static void test_area_prepare(test_area* area, usize seed) {
     for (usize index = 0; index < TEST_AREA_SIZE; index += 1) {
         usize value = (index * 7) + seed;
         char first = ((value % 3) == 0) ? 'A' : (((value % 3) == 1) ? 'a' : '0');
@@ -92,7 +92,7 @@ static void test_area_prepare(TestArea* area, usize seed) {
 }
 
 /* Fills an area with only two different letters. Thus short patterns occur many times. */
-static void test_area_prepare_pairs(TestArea* area, u32 seed) {
+static void test_area_prepare_pairs(test_area* area, u32 seed) {
     for (usize index = 0; index < TEST_AREA_SIZE; index += 1) {
         u32 value = (seed + (u32)index) * 0x9E3779B1u;
 
@@ -101,12 +101,12 @@ static void test_area_prepare_pairs(TestArea* area, u32 seed) {
     }
 }
 
-static bool32 test_area_is_unchanged(const TestArea* area) {
+static bool32 test_area_is_unchanged(const test_area* area) {
     return test_bytes_match(area->bytes, area->saved, TEST_AREA_SIZE);
 }
 
 /* Tells if no byte changed that is not in the range. */
-static bool32 test_area_keeps_outside(const TestArea* area, usize start, usize size) {
+static bool32 test_area_keeps_outside(const test_area* area, usize start, usize size) {
     for (usize index = 0; index < TEST_AREA_SIZE; index += 1) {
         if (((index < start) || (index >= (start + size))) && (area->bytes[index] != area->saved[index])) {
             return FALSE;
@@ -121,11 +121,11 @@ static bool32 test_area_keeps_outside(const TestArea* area, usize start, usize s
 
 static bool32 test_make_check(void) {
     static const char TEXT[] = "terminated";
-    String literal = STRING_LITERAL("literal");
-    String made = string_make(TEXT + 2, 3);
-    String terminated = string_from_terminated(TEXT);
-    String none = string_from_terminated(NULL);
-    String empty = string_from_terminated("");
+    string literal = STRING_LITERAL("literal");
+    string made = string_make(TEXT + 2, 3);
+    string terminated = string_from_terminated(TEXT);
+    string none = string_from_terminated(NULL);
+    string empty = string_from_terminated("");
 
     CHECK(literal.size == 7);
     CHECK(literal.data[0] == 'l');
@@ -150,7 +150,7 @@ static bool32 test_make_check(void) {
 
 static bool32 test_match_check(void) {
     static const char HIGH[] = {'a', '\x80'};
-    String none = string_make(NULL, 0);
+    string none = string_make(NULL, 0);
 
     CHECK(string_match(STRING_LITERAL("same"), STRING_LITERAL("same")));
     CHECK(!string_match(STRING_LITERAL("same"), STRING_LITERAL("sane")));
@@ -173,8 +173,8 @@ static bool32 test_match_check(void) {
 }
 
 static bool32 test_affix_check(void) {
-    String text = STRING_LITERAL("module.mq");
-    String none = string_make(NULL, 0);
+    string text = STRING_LITERAL("module.mq");
+    string none = string_make(NULL, 0);
 
     CHECK(string_starts_with(text, STRING_LITERAL("module")));
     CHECK(string_starts_with(text, text));
@@ -195,8 +195,8 @@ static bool32 test_affix_check(void) {
 }
 
 static bool32 test_find_check(void) {
-    String text = STRING_LITERAL("one two one two");
-    String none = string_make(NULL, 0);
+    string text = STRING_LITERAL("one two one two");
+    string none = string_make(NULL, 0);
 
     CHECK(string_find(text, STRING_LITERAL("one")) == 0);
     CHECK(string_find(text, STRING_LITERAL("two")) == 4);
@@ -224,7 +224,7 @@ static bool32 test_find_check(void) {
 }
 
 /* Gives the position of the first or of the last occurrence of a pattern: each position gets a comparison. */
-static usize test_find_plain(String text, String pattern, bool32 last) {
+static usize test_find_plain(string text, string pattern, bool32 last) {
     usize found = STRING_INDEX_NONE;
 
     if (pattern.size > text.size) {
@@ -242,14 +242,14 @@ static usize test_find_plain(String text, String pattern, bool32 last) {
 }
 
 /* Makes sure that the two search functions give the positions of the plain search. */
-static bool32 test_find_agrees(String text, String pattern) {
+static bool32 test_find_agrees(string text, string pattern) {
     CHECK(string_find(text, pattern) == test_find_plain(text, pattern, FALSE));
     CHECK(string_find_last(text, pattern) == test_find_plain(text, pattern, TRUE));
     return TRUE;
 }
 
 /* Writes the bits of a number as the letters `a` and `b`. Gives the text. */
-static String test_letters_make(char* bytes, u32 bits, usize size) {
+static string test_letters_make(char* bytes, u32 bits, usize size) {
     for (usize index = 0; index < size; index += 1) {
         bytes[index] = (char)('a' + ((bits >> index) & 1u));
     }
@@ -262,57 +262,57 @@ static String test_letters_make(char* bytes, u32 bits, usize size) {
  * that hold parts of their pattern.
  */
 static bool32 test_find_long_check(void) {
-    static char textBytes[TEST_FIND_TEXT_SIZE];
-    static char patternBytes[TEST_FIND_PATTERN_SIZE];
+    static char text_bytes[TEST_FIND_TEXT_SIZE];
+    static char pattern_bytes[TEST_FIND_PATTERN_SIZE];
     u32 state = 0x9E3779B9u;
 
-    for (usize patternSize = 1; patternSize <= 7; patternSize += 1) {
-        for (u32 patternBits = 0; patternBits < (1u << patternSize); patternBits += 1) {
-            String pattern = test_letters_make(patternBytes, patternBits, patternSize);
+    for (usize pattern_size = 1; pattern_size <= 7; pattern_size += 1) {
+        for (u32 pattern_bits = 0; pattern_bits < (1u << pattern_size); pattern_bits += 1) {
+            string pattern = test_letters_make(pattern_bytes, pattern_bits, pattern_size);
 
-            for (usize textSize = 0; textSize <= 10; textSize += 1) {
-                for (u32 textBits = 0; textBits < (1u << textSize); textBits += 1) {
-                    CHECK(test_find_agrees(test_letters_make(textBytes, textBits, textSize), pattern));
+            for (usize text_size = 0; text_size <= 10; text_size += 1) {
+                for (u32 text_bits = 0; text_bits < (1u << text_size); text_bits += 1) {
+                    CHECK(test_find_agrees(test_letters_make(text_bytes, text_bits, text_size), pattern));
                 }
             }
         }
     }
     for (usize round = 0; round < TEST_FIND_ROUNDS; round += 1) {
-        usize patternSize = 1 + (test_random_next(&state) % TEST_FIND_PATTERN_SIZE);
-        usize period = 1 + (test_random_next(&state) % patternSize);
+        usize pattern_size = 1 + (test_random_next(&state) % TEST_FIND_PATTERN_SIZE);
+        usize period = 1 + (test_random_next(&state) % pattern_size);
         usize letters = 1 + (test_random_next(&state) % 3);
-        usize textSize = test_random_next(&state) % (TEST_FIND_TEXT_SIZE + 1);
+        usize text_size = test_random_next(&state) % (TEST_FIND_TEXT_SIZE + 1);
         usize position = 0;
 
         /* A pattern with a period, and sometimes one byte that breaks the period. */
-        for (usize index = 0; index < patternSize; index += 1) {
-            patternBytes[index] =
-                (index < period) ? (char)('a' + (test_random_next(&state) % letters)) : patternBytes[index - period];
+        for (usize index = 0; index < pattern_size; index += 1) {
+            pattern_bytes[index] =
+                (index < period) ? (char)('a' + (test_random_next(&state) % letters)) : pattern_bytes[index - period];
         }
         if ((test_random_next(&state) % 3) == 0) {
-            patternBytes[test_random_next(&state) % patternSize] = 'z';
+            pattern_bytes[test_random_next(&state) % pattern_size] = 'z';
         }
         /* A text of parts of the pattern, with a different byte between some of them. */
-        while (position < textSize) {
-            usize start = test_random_next(&state) % patternSize;
-            usize size = MIN(1 + (test_random_next(&state) % (patternSize - start)), textSize - position);
+        while (position < text_size) {
+            usize start = test_random_next(&state) % pattern_size;
+            usize size = MIN(1 + (test_random_next(&state) % (pattern_size - start)), text_size - position);
 
-            memory_copy(textBytes + position, patternBytes + start, size);
+            memory_copy(text_bytes + position, pattern_bytes + start, size);
             position += size;
-            if ((position < textSize) && ((test_random_next(&state) % 4) == 0)) {
-                textBytes[position] = (char)('a' + (test_random_next(&state) % 4));
+            if ((position < text_size) && ((test_random_next(&state) % 4) == 0)) {
+                text_bytes[position] = (char)('a' + (test_random_next(&state) % 4));
                 position += 1;
             }
         }
-        CHECK(test_find_agrees(string_make(textBytes, textSize), string_make(patternBytes, patternSize)));
+        CHECK(test_find_agrees(string_make(text_bytes, text_size), string_make(pattern_bytes, pattern_size)));
     }
     return TRUE;
 }
 
 static bool32 test_slice_check(void) {
-    String text = STRING_LITERAL("0123456789");
-    String none = string_make(NULL, 0);
-    String part;
+    string text = STRING_LITERAL("0123456789");
+    string none = string_make(NULL, 0);
+    string part;
 
     error_code_set(ERROR_CODE_NONE);
     part = string_slice(text, 2, 5);
@@ -342,10 +342,10 @@ static bool32 test_slice_check(void) {
 }
 
 static bool32 test_trim_check(void) {
-    String text = STRING_LITERAL(" \t\r\n\v\f text  here \n");
-    String blank = STRING_LITERAL(" \t ");
-    String none = string_make(NULL, 0);
-    String part;
+    string text = STRING_LITERAL(" \t\r\n\v\f text  here \n");
+    string blank = STRING_LITERAL(" \t ");
+    string none = string_make(NULL, 0);
+    string part;
 
     CHECK(test_string_is(string_trim(text), "text  here"));
     CHECK(test_string_is(string_trim_start(text), "text  here \n"));
@@ -364,12 +364,12 @@ static bool32 test_trim_check(void) {
 }
 
 static bool32 test_cut_check(void) {
-    String text = STRING_LITERAL("key = value = more");
-    String list = STRING_LITERAL("a,bc,,d,");
-    String none = string_make(NULL, 0);
-    String before = none;
-    String after = none;
-    String rest = list;
+    string text = STRING_LITERAL("key = value = more");
+    string list = STRING_LITERAL("a,bc,,d,");
+    string none = string_make(NULL, 0);
+    string before = none;
+    string after = none;
+    string rest = list;
     usize count = 0;
     usize total = 0;
 
@@ -394,7 +394,7 @@ static bool32 test_cut_check(void) {
 
     /* The two results can be the same object as an input of the next call. */
     while (rest.size > 0) {
-        String piece = none;
+        string piece = none;
 
         string_cut(rest, STRING_LITERAL(","), &piece, &rest);
         count += 1;
@@ -411,9 +411,9 @@ static bool32 test_cut_check(void) {
 
 static bool32 test_copy_check(void) {
     char block[8];
-    Span destination = SPAN_FROM_ARRAY(block);
-    String text = STRING_LITERAL("copy me");
-    String result;
+    span destination = SPAN_FROM_ARRAY(block);
+    string text = STRING_LITERAL("copy me");
+    string result;
 
     error_code_set(ERROR_CODE_NONE);
     memory_fill(block, '#', sizeof(block));
@@ -444,9 +444,9 @@ static bool32 test_copy_check(void) {
 
 static bool32 test_case_check(void) {
     char block[16];
-    Span destination = SPAN_FROM_ARRAY(block);
-    String text = STRING_LITERAL("Mixed_Case-09 @[`{");
-    String word = STRING_LITERAL("az AZ");
+    span destination = SPAN_FROM_ARRAY(block);
+    string text = STRING_LITERAL("Mixed_Case-09 @[`{");
+    string word = STRING_LITERAL("az AZ");
 
     error_code_set(ERROR_CODE_NONE);
     CHECK(string_to_upper_size(word) == 5);
@@ -468,7 +468,7 @@ static bool32 test_case_check(void) {
 
 static bool32 test_terminated_check(void) {
     char block[8];
-    String text = STRING_LITERAL("path/to");
+    string text = STRING_LITERAL("path/to");
     char* result;
 
     error_code_set(ERROR_CODE_NONE);
@@ -500,9 +500,9 @@ static bool32 test_terminated_check(void) {
 
 static bool32 test_concatenate_check(void) {
     char block[16];
-    Span destination = SPAN_FROM_ARRAY(block);
-    String none = string_make(NULL, 0);
-    String result;
+    span destination = SPAN_FROM_ARRAY(block);
+    string none = string_make(NULL, 0);
+    string result;
 
     error_code_set(ERROR_CODE_NONE);
     CHECK(string_concatenate_size(STRING_LITERAL("left"), STRING_LITERAL("right")) == 9);
@@ -544,10 +544,10 @@ static bool32 test_concatenate_check(void) {
 
 static bool32 test_join_check(void) {
     char block[32];
-    String moved[2];
-    Span destination = SPAN_FROM_ARRAY(block);
-    String none = string_make(NULL, 0);
-    String result;
+    string moved[2];
+    span destination = SPAN_FROM_ARRAY(block);
+    string none = string_make(NULL, 0);
+    string result;
 
     error_code_set(ERROR_CODE_NONE);
     CHECK(string_join_size(TEST_WORDS, 3, STRING_LITERAL(", ")) == 20);
@@ -603,9 +603,9 @@ static bool32 test_join_check(void) {
 
 static bool32 test_repeat_check(void) {
     char block[16];
-    Span destination = SPAN_FROM_ARRAY(block);
-    String none = string_make(NULL, 0);
-    String result;
+    span destination = SPAN_FROM_ARRAY(block);
+    string none = string_make(NULL, 0);
+    string result;
 
     error_code_set(ERROR_CODE_NONE);
     CHECK(string_repeat_size(STRING_LITERAL("abc"), 5) == 15);
@@ -633,10 +633,10 @@ static bool32 test_repeat_check(void) {
 
 static bool32 test_replace_check(void) {
     char block[24];
-    Span destination = SPAN_FROM_ARRAY(block);
-    String text = STRING_LITERAL("a-b--c-");
-    String none = string_make(NULL, 0);
-    String result;
+    span destination = SPAN_FROM_ARRAY(block);
+    string text = STRING_LITERAL("a-b--c-");
+    string none = string_make(NULL, 0);
+    string result;
 
     error_code_set(ERROR_CODE_NONE);
     CHECK(string_replace_size(text, STRING_LITERAL("-"), STRING_LITERAL("::")) == 11);
@@ -718,12 +718,12 @@ static bool32 test_replace_check(void) {
  * the bytes. */
 static bool32 test_size_overflow_check(void) {
     char block[8];
-    String parts[3];
-    Span destination = SPAN_FROM_ARRAY(block);
-    String huge = string_make("huge", USIZE_MAX - 2);
-    String half = string_make("half", (USIZE_MAX / 2) + 1);
-    String most = string_make("most", USIZE_MAX);
-    String none = string_make(NULL, 0);
+    string parts[3];
+    span destination = SPAN_FROM_ARRAY(block);
+    string huge = string_make("huge", USIZE_MAX - 2);
+    string half = string_make("half", (USIZE_MAX / 2) + 1);
+    string most = string_make("most", USIZE_MAX);
+    string none = string_make(NULL, 0);
 
     parts[0] = half;
     parts[1] = none;
@@ -785,10 +785,10 @@ static bool32 test_size_overflow_check(void) {
 /* A function that succeeds must not change the error code. */
 static bool32 test_error_code_check(void) {
     char block[16];
-    Span destination = SPAN_FROM_ARRAY(block);
-    String text = STRING_LITERAL("text");
-    String before;
-    String after;
+    span destination = SPAN_FROM_ARRAY(block);
+    string text = STRING_LITERAL("text");
+    string before;
+    string after;
 
     error_code_set(ERROR_CODE_RANGE_INVALID);
     CHECK(string_slice(text, 1, 3).size == 2);
@@ -816,7 +816,7 @@ static bool32 test_error_code_check(void) {
  * Overlap of the destination and one input string
  * ------------------------------------------------------------------------------------------ */
 
-static char test_byte_convert(char byte, TestOperation operation) {
+static char test_byte_convert(char byte, test_operation operation) {
     if ((operation == TEST_OPERATION_UPPER) && (byte >= 'a') && (byte <= 'z')) {
         return (char)(byte - 32);
     }
@@ -826,15 +826,15 @@ static char test_byte_convert(char byte, TestOperation operation) {
     return byte;
 }
 
-static bool32 test_single_case_check(TestOperation operation, usize source, usize size, usize target, usize count) {
-    TestArea area;
+static bool32 test_single_case_check(test_operation operation, usize source, usize size, usize target, usize count) {
+    test_area area;
     char expected[TEST_AREA_SIZE];
-    usize expectedSize = 0;
+    usize expected_size = 0;
     usize copies = (operation == TEST_OPERATION_REPEAT) ? count : 1;
     usize needed;
-    String text;
-    Span destination;
-    String result = string_make(NULL, 0);
+    string text;
+    span destination;
+    string result = string_make(NULL, 0);
 
     test_area_prepare(&area, source + size);
     needed = (size * copies) + ((operation == TEST_OPERATION_TERMINATED) ? 1 : 0);
@@ -843,13 +843,13 @@ static bool32 test_single_case_check(TestOperation operation, usize source, usiz
     }
     for (usize copy = 0; copy < copies; copy += 1) {
         for (usize index = 0; index < size; index += 1) {
-            expected[expectedSize] = test_byte_convert(area.saved[source + index], operation);
-            expectedSize += 1;
+            expected[expected_size] = test_byte_convert(area.saved[source + index], operation);
+            expected_size += 1;
         }
     }
     if (operation == TEST_OPERATION_TERMINATED) {
-        expected[expectedSize] = '\0';
-        expectedSize += 1;
+        expected[expected_size] = '\0';
+        expected_size += 1;
     }
 
     text = string_make(area.bytes + source, size);
@@ -878,7 +878,7 @@ static bool32 test_single_case_check(TestOperation operation, usize source, usiz
     }
     CHECK(result.data == area.bytes + target);
     CHECK(result.size == needed);
-    CHECK(test_bytes_match(result.data, expected, expectedSize));
+    CHECK(test_bytes_match(result.data, expected, expected_size));
     CHECK(test_area_keeps_outside(&area, target, needed));
     return TRUE;
 }
@@ -912,15 +912,15 @@ static bool32 test_single_overlap_check(void) {
  * the area. The separator is the last entry. `successes` counts the calls that give a result. */
 static bool32 test_join_case_check(const usize* starts, const usize* sizes, usize count, usize target,
                                    usize* successes) {
-    TestArea area;
-    String parts[TEST_PIECE_COUNT];
+    test_area area;
+    string parts[TEST_PIECE_COUNT];
     char expected[TEST_AREA_SIZE];
     usize total = 0;
     usize offset = 0;
     bool32 forward = TRUE;
     bool32 backward = TRUE;
-    String separator;
-    String result;
+    string separator;
+    string result;
 
     test_area_prepare(&area, target + count);
     for (usize index = 0; index < count; index += 1) {
@@ -1020,17 +1020,17 @@ static bool32 test_join_overlap_check(void) {
  * Overlap of the destination and the input string of string_replace
  * ------------------------------------------------------------------------------------------ */
 
-static bool32 test_replace_case_check(usize source, usize size, usize target, usize spare, String pattern,
-                                      String replacement, usize* successes) {
-    TestArea area;
+static bool32 test_replace_case_check(usize source, usize size, usize target, usize spare, string pattern,
+                                      string replacement, usize* successes) {
+    test_area area;
     char expected[TEST_AREA_SIZE * 3];
     usize total = 0;
     usize count = 0;
     usize position = 0;
     usize capacity;
     bool32 possible;
-    String text;
-    String result;
+    string text;
+    string result;
 
     test_area_prepare_pairs(&area, (u32)(source + (size * 31)));
     while (position < size) {
@@ -1076,13 +1076,13 @@ static bool32 test_replace_case_check(usize source, usize size, usize target, us
 }
 
 static bool32 test_replace_overlap_check(void) {
-    static const String PATTERNS[] = {
+    static const string PATTERNS[] = {
         STRING_INITIALIZER("a"),
         STRING_INITIALIZER("ab"),
         STRING_INITIALIZER("bb"),
         STRING_INITIALIZER("aba"),
     };
-    static const String REPLACEMENTS[] = {
+    static const string REPLACEMENTS[] = {
         STRING_INITIALIZER(""),    STRING_INITIALIZER("X"),    STRING_INITIALIZER("ba"),
         STRING_INITIALIZER("XYZ"), STRING_INITIALIZER("abab"),
     };
@@ -1119,16 +1119,16 @@ static bool32 test_replace_overlap_check(void) {
 #define TEST_LIST_GUARD 0x5A
 #define TEST_LIST_AREA_SIZE 64
 
-COLLECTION_TYPEDEF(i32, TestNumber, test_number);
+COLLECTION_TYPEDEF(i32, test_number);
 
-/* A destination that starts at an address that a `String` permits. */
-typedef union TestListBlock {
-    String strings[TEST_LIST_COUNT + 2];
+/* A destination that starts at an address that a `string` permits. */
+typedef union test_list_block {
+    string strings[TEST_LIST_COUNT + 2];
     const char* texts[(TEST_LIST_COUNT + 2) * 2];
-    char bytes[(TEST_LIST_COUNT + 2) * sizeof(String)];
-} TestListBlock;
+    char bytes[(TEST_LIST_COUNT + 2) * sizeof(string)];
+} test_list_block;
 
-static bool32 test_list_block_is_guard(const TestListBlock* block, usize start) {
+static bool32 test_list_block_is_guard(const test_list_block* block, usize start) {
     for (usize index = start; index < sizeof(block->bytes); index += 1) {
         if ((u8)block->bytes[index] != TEST_LIST_GUARD) {
             return FALSE;
@@ -1137,18 +1137,18 @@ static bool32 test_list_block_is_guard(const TestListBlock* block, usize start) 
     return TRUE;
 }
 
-static bool32 test_list_failure_is(StringList result, ErrorCode code) {
+static bool32 test_list_failure_is(string_list result, error_code code) {
     return (result.data == NULL) && (result.size == 0) && (error_code_get() == code);
 }
 
 static bool32 test_collection_check(void) {
-    String strings[3] = {STRING_INITIALIZER("a"), STRING_INITIALIZER("b"), STRING_INITIALIZER("c")};
+    string strings[3] = {STRING_INITIALIZER("a"), STRING_INITIALIZER("b"), STRING_INITIALIZER("c")};
     i32 numbers[4] = {1, 2, 3, 4};
-    StringArray array = string_array_make(strings, ARRAY_COUNT(strings));
-    StringList list = string_list_from_array(array);
-    StringList words = string_list_make(TEST_WORDS, ARRAY_COUNT(TEST_WORDS));
-    TestNumberArray numberArray = test_number_array_make(numbers, ARRAY_COUNT(numbers));
-    TestNumberList numberList = test_number_list_from_array(numberArray);
+    string_array array = string_array_make(strings, ARRAY_COUNT(strings));
+    string_list list = string_list_from_array(array);
+    string_list words = string_list_make(TEST_WORDS, ARRAY_COUNT(TEST_WORDS));
+    test_number_array number_array = test_number_array_make(numbers, ARRAY_COUNT(numbers));
+    test_number_list number_list = test_number_list_from_array(number_array);
 
     CHECK((array.data == strings) && (array.size == 3));
     CHECK((list.data == strings) && (list.size == 3));
@@ -1160,37 +1160,37 @@ static bool32 test_collection_check(void) {
     CHECK(test_string_is(list.data[0], "a") && test_string_is(list.data[1], "changed"));
 
     /* The macro makes the same types and functions for a different item type. */
-    numberArray.data[2] = 30;
-    CHECK((numberList.data == numbers) && (numberList.size == 4));
-    CHECK((numberList.data[2] == 30) && (numberList.data[3] == 4));
+    number_array.data[2] = 30;
+    CHECK((number_list.data == numbers) && (number_list.size == 4));
+    CHECK((number_list.data[2] == 30) && (number_list.data[3] == 4));
     CHECK(test_number_list_make(numbers + 1, 2).data[0] == 2);
     return TRUE;
 }
 
 static bool32 test_list_from_terminated_check(void) {
-    static const char* const texts[TEST_LIST_COUNT] = {"alpha", "", NULL, "gamma delta"};
-    TestListBlock block;
-    usize total = TEST_LIST_COUNT * sizeof(String);
-    StringList list;
+    static const char* const TEXTS[TEST_LIST_COUNT] = {"alpha", "", NULL, "gamma delta"};
+    test_list_block block;
+    usize total = TEST_LIST_COUNT * sizeof(string);
+    string_list list;
 
     memory_fill(block.bytes, TEST_LIST_GUARD, sizeof(block.bytes));
     error_code_set(ERROR_CODE_RANGE_INVALID);
-    CHECK(string_list_from_terminated_size(texts, TEST_LIST_COUNT) == total);
+    CHECK(string_list_from_terminated_size(TEXTS, TEST_LIST_COUNT) == total);
     CHECK(string_list_from_terminated_size(NULL, 0) == 0);
 
     /* The destination has exactly the size that the size function gives. */
-    list = string_list_from_terminated(memory_span_make(block.bytes, total), texts, TEST_LIST_COUNT);
+    list = string_list_from_terminated(memory_span_make(block.bytes, total), TEXTS, TEST_LIST_COUNT);
     CHECK((list.data == block.strings) && (list.size == TEST_LIST_COUNT));
-    CHECK((list.data[0].data == texts[0]) && (list.data[0].size == 5));
-    CHECK((list.data[1].data == texts[1]) && (list.data[1].size == 0));
+    CHECK((list.data[0].data == TEXTS[0]) && (list.data[0].size == 5));
+    CHECK((list.data[1].data == TEXTS[1]) && (list.data[1].size == 0));
     CHECK((list.data[2].data == NULL) && (list.data[2].size == 0));
-    CHECK((list.data[3].data == texts[3]) && test_string_is(list.data[3], "gamma delta"));
+    CHECK((list.data[3].data == TEXTS[3]) && test_string_is(list.data[3], "gamma delta"));
     CHECK(test_list_block_is_guard(&block, total));
 
     /* A list that has no strings has the data of the destination. */
     list = string_list_from_terminated(memory_span_make(block.bytes, 0), NULL, 0);
     CHECK((list.data == block.strings) && (list.size == 0));
-    list = string_list_from_terminated(memory_span_make(block.bytes, 0), texts, 0);
+    list = string_list_from_terminated(memory_span_make(block.bytes, 0), TEXTS, 0);
     CHECK((list.data == block.strings) && (list.size == 0));
 
     /* A function that succeeds does not change the error code. */
@@ -1200,10 +1200,10 @@ static bool32 test_list_from_terminated_check(void) {
 }
 
 static bool32 test_list_failure_check(void) {
-    static const char* const texts[2] = {"a", "b"};
-    TestListBlock block;
-    usize total = 2 * sizeof(String);
-    usize limit = STRING_SIZE_INVALID / sizeof(String);
+    static const char* const TEXTS[2] = {"a", "b"};
+    test_list_block block;
+    usize total = 2 * sizeof(string);
+    usize limit = STRING_SIZE_INVALID / sizeof(string);
 
     memory_fill(block.bytes, TEST_LIST_GUARD, sizeof(block.bytes));
 
@@ -1215,23 +1215,23 @@ static bool32 test_list_failure_check(void) {
                                ERROR_CODE_ARGUMENT_INVALID));
 
     /* The size function does not read the C strings. */
-    CHECK(string_list_from_terminated_size(texts, limit - 1) == ((limit - 1) * sizeof(String)));
+    CHECK(string_list_from_terminated_size(TEXTS, limit - 1) == ((limit - 1) * sizeof(string)));
     error_code_set(ERROR_CODE_NONE);
-    CHECK(string_list_from_terminated_size(texts, limit) == STRING_SIZE_INVALID);
+    CHECK(string_list_from_terminated_size(TEXTS, limit) == STRING_SIZE_INVALID);
     CHECK(error_code_get() == ERROR_CODE_SIZE_OVERFLOW);
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_list_failure_is(string_list_from_terminated(SPAN_FROM_ARRAY(block.bytes), texts, USIZE_MAX),
+    CHECK(test_list_failure_is(string_list_from_terminated(SPAN_FROM_ARRAY(block.bytes), TEXTS, USIZE_MAX),
                                ERROR_CODE_SIZE_OVERFLOW));
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_list_failure_is(string_list_from_terminated(memory_span_make(NULL, total), texts, 2),
+    CHECK(test_list_failure_is(string_list_from_terminated(memory_span_make(NULL, total), TEXTS, 2),
                                ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_list_failure_is(string_list_from_terminated(memory_span_make(block.bytes, total - 1), texts, 2),
+    CHECK(test_list_failure_is(string_list_from_terminated(memory_span_make(block.bytes, total - 1), TEXTS, 2),
                                ERROR_CODE_SPAN_TOO_SMALL));
-    for (usize offset = 1; offset < COMPILER_ALIGN_OF(String); offset += 1) {
+    for (usize offset = 1; offset < COMPILER_ALIGN_OF(string); offset += 1) {
         error_code_set(ERROR_CODE_NONE);
-        CHECK(test_list_failure_is(string_list_from_terminated(memory_span_make(block.bytes + offset, total), texts, 2),
+        CHECK(test_list_failure_is(string_list_from_terminated(memory_span_make(block.bytes + offset, total), TEXTS, 2),
                                    ERROR_CODE_SPAN_MISALIGNED));
     }
     CHECK(test_list_block_is_guard(&block, 0));
@@ -1240,15 +1240,15 @@ static bool32 test_list_failure_check(void) {
 }
 
 static bool32 test_list_overlap_check(void) {
-    TestListBlock block;
-    TestListBlock saved;
+    test_list_block block;
+    test_list_block saved;
     const char* outside[2] = {"a", NULL};
-    usize total = 2 * sizeof(String);
-    usize pointersInResult = total / sizeof(const char*);
-    StringList list;
+    usize total = 2 * sizeof(string);
+    usize pointers_in_result = total / sizeof(const char*);
+    string_list list;
 
     /* The array of C strings has bytes where the function writes. */
-    for (usize start = 0; start < pointersInResult; start += 1) {
+    for (usize start = 0; start < pointers_in_result; start += 1) {
         memory_fill(block.bytes, TEST_LIST_GUARD, sizeof(block.bytes));
         block.texts[start] = "a";
         block.texts[start + 1] = "b";
@@ -1258,14 +1258,14 @@ static bool32 test_list_overlap_check(void) {
         CHECK(test_list_failure_is(list, ERROR_CODE_SPAN_OVERLAP));
         CHECK(memory_match(block.bytes, saved.bytes, sizeof(block.bytes)));
     }
-    block.texts[pointersInResult] = "a";
-    block.texts[pointersInResult + 1] = "b";
-    list = string_list_from_terminated(SPAN_FROM_ARRAY(block.bytes), block.texts + pointersInResult, 2);
+    block.texts[pointers_in_result] = "a";
+    block.texts[pointers_in_result + 1] = "b";
+    list = string_list_from_terminated(SPAN_FROM_ARRAY(block.bytes), block.texts + pointers_in_result, 2);
     CHECK((list.size == 2) && test_string_is(list.data[1], "b"));
 
     /* A C string has bytes where the function writes. The zero byte is a byte of the string. */
     for (usize start = 0; start < (sizeof(block.bytes) - 2); start += 1) {
-        usize first = sizeof(String);
+        usize first = sizeof(string);
         bool32 overlap = ((start + 3) > first) && (start < (first + total));
 
         memory_fill(block.bytes, TEST_LIST_GUARD, sizeof(block.bytes));
@@ -1291,12 +1291,12 @@ static bool32 test_list_overlap_check(void) {
 static bool32 test_list_random_check(void) {
     char area[TEST_LIST_AREA_SIZE];
     const char* texts[TEST_LIST_COUNT + 2];
-    TestListBlock block;
+    test_list_block block;
     u32 state = 0x51ED270Bu;
 
     for (usize round = 0; round < 4000; round += 1) {
         usize count = test_random_next(&state) % (ARRAY_COUNT(texts) + 1);
-        StringList list;
+        string_list list;
 
         /* The area has letters and zero bytes, and its last byte is always zero. */
         for (usize index = 0; index < TEST_LIST_AREA_SIZE; index += 1) {
@@ -1326,8 +1326,8 @@ static bool32 test_list_random_check(void) {
 }
 
 /* Writes a number, and compares the text and its size with the expected text. */
-static bool32 test_number_is(String actual, usize size, const char* expected) {
-    String text = string_from_terminated(expected);
+static bool32 test_number_is(string actual, usize size, const char* expected) {
+    string text = string_from_terminated(expected);
 
     return (actual.data != NULL) && string_match(actual, text) && (size == text.size);
 }
@@ -1376,7 +1376,7 @@ static bool32 test_numbers_check(void) {
     return TRUE;
 }
 
-static TestFunction* const TESTS[] = {
+static test_function* const TESTS[] = {
     test_make_check,
     test_match_check,
     test_affix_check,
@@ -1406,7 +1406,7 @@ static TestFunction* const TESTS[] = {
     test_list_random_check,
 };
 
-i32 main(StringList args) {
+i32 main(string_list args) {
     UNUSED(args);
     return test_table_run(TESTS, ARRAY_COUNT(TESTS));
 }

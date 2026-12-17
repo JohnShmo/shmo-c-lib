@@ -42,9 +42,9 @@ SHMO_API usize command_line_split_size(const u16* text, usize size);
 /**
  * Divides a command line into its arguments.
  *
- * The function writes one `String` for each argument at the start of the destination. It
- * writes the bytes of the arguments after the `String` objects. A zero byte follows the bytes
- * of each argument, thus each argument is also a C string. The size of a `String` does not
+ * The function writes one `string` for each argument at the start of the destination. It
+ * writes the bytes of the arguments after the `string` objects. A zero byte follows the bytes
+ * of each argument, thus each argument is also a C string. The size of a `string` does not
  * include the zero byte. The first argument is the name of the program.
  *
  * The function can fail with these error codes.
@@ -53,16 +53,16 @@ SHMO_API usize command_line_split_size(const u16* text, usize size);
  * The code `ERROR_CODE_SIZE_OVERFLOW` shows that the command line is too large. The size of
  * its result can then be too large for a `usize`.
  * The code `ERROR_CODE_SPAN_MISALIGNED` shows that the destination does not start at an
- * address that a `String` permits.
+ * address that a `string` permits.
  * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination has fewer bytes than the result.
  * The code `ERROR_CODE_SPAN_OVERLAP` shows that the destination overlaps the command line.
  *
- * @param destination The block that receives the `String` objects and the bytes of the arguments.
+ * @param destination The block that receives the `string` objects and the bytes of the arguments.
  * @param text The command line in UTF-16. It can be `NULL` only if `size` is zero.
  * @param size The number of 16-bit units in the command line, without a terminator.
- * @return The arguments, or a `StringList` that has `NULL` data on failure.
+ * @return The arguments, or a `string_list` that has `NULL` data on failure.
  */
-SHMO_API StringList command_line_split(Span destination, const u16* text, usize size);
+SHMO_API string_list command_line_split(span destination, const u16* text, usize size);
 
 /**
  * Gives the size of the destination that `command_line_join` needs.
@@ -71,7 +71,7 @@ SHMO_API StringList command_line_split(Span destination, const u16* text, usize 
  * @param arguments The arguments after the name, in UTF-8.
  * @return The number of bytes, with the terminator, or `COMMAND_LINE_SIZE_INVALID` on failure.
  */
-SHMO_API usize command_line_join_size(String name, StringList arguments);
+SHMO_API usize command_line_join_size(string name, string_list arguments);
 
 /**
  * Makes a command line from the name of a program and its arguments. `command_line_split`
@@ -100,6 +100,6 @@ SHMO_API usize command_line_join_size(String name, StringList arguments);
  * @param arguments The arguments after the name, in UTF-8.
  * @return The command line, with a zero unit after it, or `NULL` on failure.
  */
-SHMO_API const u16* command_line_join(Span destination, String name, StringList arguments);
+SHMO_API const u16* command_line_join(span destination, string name, string_list arguments);
 
 #endif

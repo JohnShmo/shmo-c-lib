@@ -45,8 +45,8 @@ The functions call no function of an operating system. Thus the build compiles t
 This example parses a text in a block on the stack.
 
 ```c
-JsonValue block[64];
-JsonDocument document = json_parse(SPAN_FROM_ARRAY(block), text);
+json_value block[64];
+json_document document = json_parse(SPAN_FROM_ARRAY(block), text);
 
 if (document.values.data == NULL) {
     return error_code_get();
@@ -58,18 +58,18 @@ if (document.defect != JSON_DEFECT_NONE) {
 
 ### Document
 
-`JsonDocument` is the result of a parse.
+`json_document` is the result of a parse.
 
 | Member | Contents |
 | --- | --- |
 | `text` | The text. The document refers to its bytes. Thus keep the text while you use the document. |
 | `values` | The values. A text that has a defect has no values. On failure, the data is `NULL`. |
 | `defect` | The defect, or `JSON_DEFECT_NONE` |
-| `defectPosition` | The position of the first byte of the defect |
+| `defect_position` | The position of the first byte of the defect |
 
 ### Values
 
-The list has one `JsonValue` for each value of the text, in the sequence of their start positions. The first value is the root. The first child of an array or of an object follows its parent directly in the list.
+The list has one `json_value` for each value of the text, in the sequence of their start positions. The first value is the root. The first child of an array or of an object follows its parent directly in the list.
 
 | Member | Contents |
 | --- | --- |
@@ -77,7 +77,7 @@ The list has one `JsonValue` for each value of the text, in the sequence of thei
 | `size` | The number of bytes from the first byte of the value to its last byte. A string includes its quotation marks. An array and an object include their brackets. |
 | `next` | The index of the next child of the same parent, or `JSON_VALUE_NONE` |
 | `count` | The number of items of an array, or the number of members of an object. Zero for each other kind. |
-| `kind` | The kind, a `JsonKind` |
+| `kind` | The kind, a `json_kind` |
 
 The children of an array are its items. The children of an object are its members, in pairs: the name of the member, then its value. Each name is a string value. Thus the `next` of a name is the index of its value, and the `next` of that value is the index of the next name.
 
@@ -92,7 +92,7 @@ The children of an array are its items. The children of an object are its member
 | `JSON_KIND_ARRAY` | An array |
 | `JSON_KIND_OBJECT` | An object |
 
-The destination must start at an address that a `JsonValue` permits. An array of `JsonValue` objects always does. A `JsonValue` has 20 bytes.
+The destination must start at an address that a `json_value` permits. An array of `json_value` objects always does. A `json_value` has 20 bytes.
 
 ### Grammar
 
@@ -130,7 +130,7 @@ On failure, the data of the values is `NULL`, and the function does not write to
 | `ERROR_CODE_INPUT_TOO_LARGE` | The text has more bytes than `JSON_TEXT_SIZE_MAX`. A position is a `u32`. |
 | `ERROR_CODE_SIZE_OVERFLOW` | The size of the result is too large for a `usize`. |
 | `ERROR_CODE_SPAN_TOO_SMALL` | The destination has fewer bytes than the result. |
-| `ERROR_CODE_SPAN_MISALIGNED` | The destination does not start at an address that a `JsonValue` permits. |
+| `ERROR_CODE_SPAN_MISALIGNED` | The destination does not start at an address that a `json_value` permits. |
 | `ERROR_CODE_SPAN_OVERLAP` | The text has bytes where the function writes. |
 
 ## Access to the values
@@ -184,11 +184,11 @@ On failure, the function does not change the result.
 
 ## Writer
 
-A `JsonWriter` makes one JSON text in an arena. `json_writer_start` starts it. Each write function adds one part. `json_writer_end` gives the text.
+A `json_writer` makes one JSON text in an arena. `json_writer_start` starts it. Each write function adds one part. `json_writer_end` gives the text.
 
 ```c
-JsonWriter writer = json_writer_start(arena);
-String text;
+json_writer writer = json_writer_start(arena);
+string text;
 
 json_write_object_start(&writer);
 json_write_name(&writer, STRING_LITERAL("count"));

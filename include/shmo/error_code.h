@@ -13,7 +13,7 @@
 #include "shmo/base.h"
 
 /** The cause of the failure of a library function. */
-typedef enum ErrorCode {
+typedef enum error_code {
     /** No function failed. */
     ERROR_CODE_NONE = 0,
     /** An argument has a value that the function does not permit. */
@@ -22,11 +22,11 @@ typedef enum ErrorCode {
     ERROR_CODE_RANGE_INVALID,
     /** The size of the result is too large for a `usize`. */
     ERROR_CODE_SIZE_OVERFLOW,
-    /** The destination `Span` has fewer bytes than the result. */
+    /** The destination `span` has fewer bytes than the result. */
     ERROR_CODE_SPAN_TOO_SMALL,
-    /** The destination `Span` overlaps the inputs in a way that the function cannot resolve. */
+    /** The destination `span` overlaps the inputs in a way that the function cannot resolve. */
     ERROR_CODE_SPAN_OVERLAP,
-    /** The destination `Span` does not start at an address that the type of the result permits. */
+    /** The destination `span` does not start at an address that the type of the result permits. */
     ERROR_CODE_SPAN_MISALIGNED,
     /** The path is empty, contains a zero byte, or is not text that the system permits. */
     ERROR_CODE_PATH_INVALID,
@@ -60,7 +60,7 @@ typedef enum ErrorCode {
     ERROR_CODE_ARGUMENTS_TOO_MANY,
     /** The type of the result has no value that is equal to the number. */
     ERROR_CODE_NUMBER_OUT_OF_RANGE
-} ErrorCode;
+} error_code;
 
 /**
  * Gives the error code of the current thread.
@@ -68,13 +68,13 @@ typedef enum ErrorCode {
  * @return The code that the last failed library function set in this thread. The result is
  *         `ERROR_CODE_NONE` if no function failed.
  */
-SHMO_API ErrorCode error_code_get(void);
+SHMO_API error_code error_code_get(void);
 
 /**
  * Sets the error code of the current thread.
  *
  * @param code The cause of the failure. `ERROR_CODE_NONE` removes the record of a failure.
  */
-SHMO_API void error_code_set(ErrorCode code);
+SHMO_API void error_code_set(error_code code);
 
 #endif

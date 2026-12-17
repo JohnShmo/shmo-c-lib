@@ -8,10 +8,10 @@
 
 #include "shmo/base.h"
 
-typedef struct BaseLayoutSample {
+typedef struct base_layout_sample {
     u8 first;
     u64 second;
-} BaseLayoutSample;
+} base_layout_sample;
 
 STATIC_ASSERT(COMPILER_CLANG + COMPILER_GCC + COMPILER_MSVC + COMPILER_UNKNOWN == 1, one_compiler);
 STATIC_ASSERT(PLATFORM_OS_WINDOWS + PLATFORM_OS_LINUX + PLATFORM_OS_MACOS + PLATFORM_OS_FREEBSD + PLATFORM_OS_NETBSD +
@@ -67,10 +67,10 @@ STATIC_ASSERT(TRUE == 1 && FALSE == 0, truth_values);
 
 STATIC_ASSERT(COMPILER_ALIGN_OF(u8) == 1 && COMPILER_ALIGN_OF(u16) == 2 && COMPILER_ALIGN_OF(u32) == 4,
               alignment_of_integers);
-STATIC_ASSERT(COMPILER_OFFSET_OF(BaseLayoutSample, first) == 0, offset_of_first_member);
-STATIC_ASSERT(COMPILER_OFFSET_OF(BaseLayoutSample, second) == COMPILER_ALIGN_OF(u64), offset_of_second_member);
-STATIC_ASSERT(COMPILER_ALIGN_OF(BaseLayoutSample) == COMPILER_ALIGN_OF(u64), alignment_of_struct);
-STATIC_ASSERT(sizeof(BaseLayoutSample) == COMPILER_ALIGN_OF(u64) + sizeof(u64), size_of_struct);
+STATIC_ASSERT(COMPILER_OFFSET_OF(base_layout_sample, first) == 0, offset_of_first_member);
+STATIC_ASSERT(COMPILER_OFFSET_OF(base_layout_sample, second) == COMPILER_ALIGN_OF(u64), offset_of_second_member);
+STATIC_ASSERT(COMPILER_ALIGN_OF(base_layout_sample) == COMPILER_ALIGN_OF(u64), alignment_of_struct);
+STATIC_ASSERT(sizeof(base_layout_sample) == COMPILER_ALIGN_OF(u64) + sizeof(u64), size_of_struct);
 
 STATIC_ASSERT(KILOBYTES(1) == 1024 && MEGABYTES(1) == 1048576 && GIGABYTES(1) == 1073741824, byte_counts);
 STATIC_ASSERT(sizeof(KILOBYTES(1)) == sizeof(usize) && GIGABYTES(2) == 2147483648u, byte_counts_are_usize);

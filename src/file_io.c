@@ -8,7 +8,7 @@
 
 #include "shmo/error_code.h"
 
-String io_read_full(Span destination, IoFile file) {
+string io_read_full(span destination, io_file file) {
     u8* bytes = (u8*)destination.data;
     usize total = 0;
 
@@ -17,7 +17,7 @@ String io_read_full(Span destination, IoFile file) {
         return string_make(NULL, 0);
     }
     while (total < destination.size) {
-        String part = io_read(memory_span_make(bytes + total, destination.size - total), file);
+        string part = io_read(memory_span_make(bytes + total, destination.size - total), file);
 
         if (part.data == NULL) {
             return part;
@@ -30,8 +30,8 @@ String io_read_full(Span destination, IoFile file) {
     return string_make((const char*)destination.data, total);
 }
 
-bool32 io_print(String text) {
-    IoFile output = io_stream_get(IO_STREAM_OUTPUT);
+bool32 io_print(string text) {
+    io_file output = io_stream_get(IO_STREAM_OUTPUT);
 
     if (output.handle == NULL) {
         return FALSE;
@@ -39,8 +39,8 @@ bool32 io_print(String text) {
     return io_write(output, text);
 }
 
-String io_scan(Span destination) {
-    IoFile input = io_stream_get(IO_STREAM_INPUT);
+string io_scan(span destination) {
+    io_file input = io_stream_get(IO_STREAM_INPUT);
 
     if (input.handle == NULL) {
         return string_make(NULL, 0);

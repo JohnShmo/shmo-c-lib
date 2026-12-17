@@ -27,18 +27,18 @@
 #define TEST_GUARD 0x5A
 #define TEST_FUZZ_CASES 40000
 
-/* A destination that starts at an address that a `String` permits. */
-typedef union TestBlock {
-    String strings[TEST_BLOCK_SIZE / sizeof(String)];
+/* A destination that starts at an address that a `string` permits. */
+typedef union test_block {
+    string strings[TEST_BLOCK_SIZE / sizeof(string)];
     u16 units[TEST_BLOCK_SIZE / sizeof(u16)];
     char bytes[TEST_BLOCK_SIZE];
-} TestBlock;
+} test_block;
 
 /* One expected argument as bytes in UTF-8. */
-typedef struct TestExpected {
+typedef struct test_expected {
     char bytes[TEST_LINE_UNITS * 3];
     usize size;
-} TestExpected;
+} test_expected;
 
 /* ---------------------------------------------------------------------------------------------
  * Common operations
@@ -64,7 +64,7 @@ static usize test_units_from_ascii(u16* units, const char* text) {
     return size;
 }
 
-static bool32 test_block_is_guard(const TestBlock* block, usize start) {
+static bool32 test_block_is_guard(const test_block* block, usize start) {
     for (usize index = start; index < TEST_BLOCK_SIZE; index += 1) {
         if ((u8)block->bytes[index] != TEST_GUARD) {
             return FALSE;
@@ -73,7 +73,7 @@ static bool32 test_block_is_guard(const TestBlock* block, usize start) {
     return TRUE;
 }
 
-static bool32 test_failure_is(StringList result, ErrorCode code) {
+static bool32 test_failure_is(string_list result, error_code code) {
     return (result.data == NULL) && (result.size == 0) && (error_code_get() == code);
 }
 
@@ -82,30 +82,30 @@ static bool32 test_failure_is(StringList result, ErrorCode code) {
  * bytes first, and then writes the bytes from the last to the first.
  */
 static usize test_utf8_write(char* bytes, const u16* units, usize size) {
-    static const u8 marks[5] = {0x00, 0x00, 0xC0, 0xE0, 0xF0};
+    static const u8 MARKS[5] = {0x00, 0x00, 0xC0, 0xE0, 0xF0};
     usize written = 0;
     usize index = 0;
 
     while (index < size) {
-        u32 codePoint = units[index];
-        bool32 high = (codePoint & 0xFC00u) == 0xD800u;
-        bool32 low = (codePoint & 0xFC00u) == 0xDC00u;
+        u32 code_point = units[index];
+        bool32 high = (code_point & 0xFC00u) == 0xD800u;
+        bool32 low = (code_point & 0xFC00u) == 0xDC00u;
         usize count;
 
         index += 1;
         if (high && (index < size) && ((units[index] & 0xFC00u) == 0xDC00u)) {
-            codePoint = 0x10000u + ((codePoint & 0x3FFu) * 0x400u) + (units[index] & 0x3FFu);
+            code_point = 0x10000u + ((code_point & 0x3FFu) * 0x400u) + (units[index] & 0x3FFu);
             index += 1;
         } else if (high || low) {
-            codePoint = 0xFFFDu;
+            code_point = 0xFFFDu;
         }
 
-        count = (codePoint < 0x80u) ? 1 : ((codePoint < 0x800u) ? 2 : ((codePoint < 0x10000u) ? 3 : 4));
+        count = (code_point < 0x80u) ? 1 : ((code_point < 0x800u) ? 2 : ((code_point < 0x10000u) ? 3 : 4));
         for (usize position = count; position > 1; position -= 1) {
-            bytes[written + position - 1] = (char)(u8)(0x80u | (codePoint % 64u));
-            codePoint /= 64u;
+            bytes[written + position - 1] = (char)(u8)(0x80u | (code_point % 64u));
+            code_point /= 64u;
         }
-        bytes[written] = (char)(u8)(marks[count] | codePoint);
+        bytes[written] = (char)(u8)(MARKS[count] | code_point);
         written += count;
     }
     return written;
@@ -116,11 +116,11 @@ static usize test_utf8_write(char* bytes, const u16* units, usize size) {
  * arguments. The destination has exactly the size that the size function gives. A zero byte
  * follows the bytes of each argument.
  */
-static bool32 test_split_check(const u16* units, usize size, const TestExpected* expected, usize count) {
-    static TestBlock block;
-    usize total = count * sizeof(String);
-    usize offset = count * sizeof(String);
-    StringList list;
+static bool32 test_split_check(const u16* units, usize size, const test_expected* expected, usize count) {
+    static test_block block;
+    usize total = count * sizeof(string);
+    usize offset = count * sizeof(string);
+    string_list list;
 
     for (usize index = 0; index < count; index += 1) {
         total += expected[index].size + 1;
@@ -153,12 +153,12 @@ static bool32 test_split_check(const u16* units, usize size, const TestExpected*
 /* Examines a command line that has only ASCII characters. The last expected argument is NULL. */
 static bool32 test_line_is(const char* line, const char* const* arguments) {
     static u16 units[TEST_LINE_UNITS];
-    static TestExpected expected[TEST_ARGUMENT_COUNT];
+    static test_expected expected[TEST_ARGUMENT_COUNT];
     usize size = test_units_from_ascii(units, line);
     usize count = 0;
 
     while (arguments[count] != NULL) {
-        String text = string_from_terminated(arguments[count]);
+        string text = string_from_terminated(arguments[count]);
 
         CHECK(count < TEST_ARGUMENT_COUNT);
         memory_copy(expected[count].bytes, arguments[count], text.size + 1);
@@ -169,26 +169,26 @@ static bool32 test_line_is(const char* line, const char* const* arguments) {
 }
 
 /* Examines a command line that has one argument after the name `p`. */
-static bool32 test_units_give(const u16* units, usize size, const char* bytes, usize bytesSize) {
-    static TestExpected expected[2];
+static bool32 test_units_give(const u16* units, usize size, const char* bytes, usize bytes_size) {
+    static test_expected expected[2];
 
     expected[0].bytes[0] = 'p';
     expected[0].size = 1;
-    memory_copy(expected[1].bytes, bytes, bytesSize);
-    expected[1].size = bytesSize;
+    memory_copy(expected[1].bytes, bytes, bytes_size);
+    expected[1].size = bytes_size;
     return test_split_check(units, size, expected, 2);
 }
 
-#define TEST_LINE(line, ...)                                        \
+#define TEST_LINE(Line, ...)                                        \
     do {                                                            \
-        static const char* const arguments[] = {__VA_ARGS__, NULL}; \
-        CHECK(test_line_is((line), arguments));                     \
+        static const char* const ARGUMENTS[] = {__VA_ARGS__, NULL}; \
+        CHECK(test_line_is((Line), ARGUMENTS));                     \
     } while (0)
 
-#define TEST_UNITS(bytes, ...)                                                               \
+#define TEST_UNITS(Bytes, ...)                                                               \
     do {                                                                                     \
-        static const u16 units[] = {'p', ' ', __VA_ARGS__};                                  \
-        CHECK(test_units_give(units, ARRAY_COUNT(units), ("" bytes ""), sizeof(bytes) - 1)); \
+        static const u16 UNITS[] = {'p', ' ', __VA_ARGS__};                                  \
+        CHECK(test_units_give(UNITS, ARRAY_COUNT(UNITS), ("" Bytes ""), sizeof(Bytes) - 1)); \
     } while (0)
 
 /* ---------------------------------------------------------------------------------------------
@@ -321,22 +321,22 @@ static bool32 test_characters_check(void) {
 }
 
 static bool32 test_program_name_characters_check(void) {
-    static const u16 units[] = {'"', 0x00E9, ' ', 0xD83D, 0xDE00, '"', 0xD83D, ' ', 0x4E2D};
-    static TestExpected expected[2];
+    static const u16 UNITS[] = {'"', 0x00E9, ' ', 0xD83D, 0xDE00, '"', 0xD83D, ' ', 0x4E2D};
+    static test_expected expected[2];
 
     memory_copy(expected[0].bytes, "\xC3\xA9 \xF0\x9F\x98\x80\xEF\xBF\xBD", 10);
     expected[0].size = 10;
     memory_copy(expected[1].bytes, "\xE4\xB8\xAD", 3);
     expected[1].size = 3;
-    return test_split_check(units, ARRAY_COUNT(units), expected, 2);
+    return test_split_check(UNITS, ARRAY_COUNT(UNITS), expected, 2);
 }
 
 static bool32 test_empty_text_check(void) {
-    static TestBlock block;
-    StringList list;
+    static test_block block;
+    string_list list;
 
     CHECK(command_line_split_count(NULL, 0) == 1);
-    CHECK(command_line_split_size(NULL, 0) == (sizeof(String) + 1));
+    CHECK(command_line_split_size(NULL, 0) == (sizeof(string) + 1));
     list = command_line_split(SPAN_FROM_ARRAY(block.bytes), NULL, 0);
     CHECK((list.data == block.strings) && (list.size == 1));
     CHECK((list.data[0].data != NULL) && (list.data[0].size == 0) && (list.data[0].data[0] == 0));
@@ -344,13 +344,13 @@ static bool32 test_empty_text_check(void) {
 }
 
 static bool32 test_failures_check(void) {
-    static TestBlock block;
-    static const u16 units[] = {'p', ' ', 'a'};
-    usize size = ARRAY_COUNT(units);
-    usize total = command_line_split_size(units, size);
-    usize large = USIZE_MAX / (sizeof(String) + 2);
+    static test_block block;
+    static const u16 UNITS[] = {'p', ' ', 'a'};
+    usize size = ARRAY_COUNT(UNITS);
+    usize total = command_line_split_size(UNITS, size);
+    usize large = USIZE_MAX / (sizeof(string) + 2);
 
-    CHECK(total == ((2 * sizeof(String)) + 4));
+    CHECK(total == ((2 * sizeof(string)) + 4));
     memory_fill(block.bytes, TEST_GUARD, TEST_BLOCK_SIZE);
 
     error_code_set(ERROR_CODE_NONE);
@@ -364,49 +364,49 @@ static bool32 test_failures_check(void) {
 
     /* The functions do not read a command line that is too large. */
     error_code_set(ERROR_CODE_NONE);
-    CHECK(command_line_split_count(units, large) == COMMAND_LINE_SIZE_INVALID);
+    CHECK(command_line_split_count(UNITS, large) == COMMAND_LINE_SIZE_INVALID);
     CHECK(error_code_get() == ERROR_CODE_SIZE_OVERFLOW);
     error_code_set(ERROR_CODE_NONE);
-    CHECK(command_line_split_size(units, large) == COMMAND_LINE_SIZE_INVALID);
+    CHECK(command_line_split_size(UNITS, large) == COMMAND_LINE_SIZE_INVALID);
     CHECK(error_code_get() == ERROR_CODE_SIZE_OVERFLOW);
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_failure_is(command_line_split(SPAN_FROM_ARRAY(block.bytes), units, large), ERROR_CODE_SIZE_OVERFLOW));
+    CHECK(test_failure_is(command_line_split(SPAN_FROM_ARRAY(block.bytes), UNITS, large), ERROR_CODE_SIZE_OVERFLOW));
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_failure_is(command_line_split(memory_span_make(NULL, total), units, size), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(command_line_split(memory_span_make(NULL, total), UNITS, size), ERROR_CODE_ARGUMENT_INVALID));
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_failure_is(command_line_split(memory_span_make(block.bytes, total - 1), units, size),
+    CHECK(test_failure_is(command_line_split(memory_span_make(block.bytes, total - 1), UNITS, size),
                           ERROR_CODE_SPAN_TOO_SMALL));
     error_code_set(ERROR_CODE_NONE);
     CHECK(
-        test_failure_is(command_line_split(memory_span_make(block.bytes, 0), units, size), ERROR_CODE_SPAN_TOO_SMALL));
+        test_failure_is(command_line_split(memory_span_make(block.bytes, 0), UNITS, size), ERROR_CODE_SPAN_TOO_SMALL));
 
-    for (usize offset = 1; offset < COMPILER_ALIGN_OF(String); offset += 1) {
+    for (usize offset = 1; offset < COMPILER_ALIGN_OF(string); offset += 1) {
         error_code_set(ERROR_CODE_NONE);
-        CHECK(test_failure_is(command_line_split(memory_span_make(block.bytes + offset, total), units, size),
+        CHECK(test_failure_is(command_line_split(memory_span_make(block.bytes + offset, total), UNITS, size),
                               ERROR_CODE_SPAN_MISALIGNED));
     }
     CHECK(test_block_is_guard(&block, 0));
 
     /* A function that succeeds does not change the error code. */
     error_code_set(ERROR_CODE_RANGE_INVALID);
-    CHECK(command_line_split_count(units, size) == 2);
-    CHECK(command_line_split_size(units, size) == total);
-    CHECK(command_line_split(SPAN_FROM_ARRAY(block.bytes), units, size).size == 2);
+    CHECK(command_line_split_count(UNITS, size) == 2);
+    CHECK(command_line_split_size(UNITS, size) == total);
+    CHECK(command_line_split(SPAN_FROM_ARRAY(block.bytes), UNITS, size).size == 2);
     CHECK(error_code_get() == ERROR_CODE_RANGE_INVALID);
     return TRUE;
 }
 
 static bool32 test_overlap_check(void) {
-    static TestBlock block;
+    static test_block block;
     usize size = 3;
-    usize total = (2 * sizeof(String)) + 4;
-    usize unitsInResult = (total + sizeof(u16) - 1) / sizeof(u16);
+    usize total = (2 * sizeof(string)) + 4;
+    usize units_in_result = (total + sizeof(u16) - 1) / sizeof(u16);
 
     /* The command line can be at each position that has bytes in the result. */
-    for (usize start = 0; start < unitsInResult; start += 1) {
-        TestBlock saved;
+    for (usize start = 0; start < units_in_result; start += 1) {
+        test_block saved;
 
         memory_fill(block.bytes, TEST_GUARD, TEST_BLOCK_SIZE);
         block.units[start] = 'p';
@@ -420,10 +420,10 @@ static bool32 test_overlap_check(void) {
     }
 
     /* A command line after the bytes of the result is permitted, also in the same block. */
-    block.units[unitsInResult] = 'p';
-    block.units[unitsInResult + 1] = ' ';
-    block.units[unitsInResult + 2] = 'a';
-    CHECK(command_line_split(SPAN_FROM_ARRAY(block.bytes), block.units + unitsInResult, size).size == 2);
+    block.units[units_in_result] = 'p';
+    block.units[units_in_result + 1] = ' ';
+    block.units[units_in_result + 2] = 'a';
+    CHECK(command_line_split(SPAN_FROM_ARRAY(block.bytes), block.units + units_in_result, size).size == 2);
     return TRUE;
 }
 
@@ -433,7 +433,7 @@ static bool32 test_overlap_check(void) {
 
 /* Gives a unit from a set that has many characters with a special function. */
 static u16 test_random_unit(u32* state) {
-    static const u16 others[] = {'a',    'b',    'c',    '\n',   0x00E9, 0x4E2D, 0x3000,
+    static const u16 OTHERS[] = {'a',    'b',    'c',    '\n',   0x00E9, 0x4E2D, 0x3000,
                                  0xD800, 0xD83D, 0xDE00, 0xDBFF, 0xDC00, 0xFFFF};
     u32 value = test_random_next(state) % 100;
 
@@ -449,7 +449,7 @@ static u16 test_random_unit(u32* state) {
     if (value < 64) {
         return '\t';
     }
-    return others[test_random_next(state) % ARRAY_COUNT(others)];
+    return OTHERS[test_random_next(state) % ARRAY_COUNT(OTHERS)];
 }
 
 static bool32 test_unit_is_space(u16 unit) { return (unit == ' ') || (unit == '\t'); }
@@ -519,7 +519,7 @@ static usize test_reference_split(const u16* text, u16* output) {
 static bool32 test_fuzz_reference_check(void) {
     static u16 units[TEST_LINE_UNITS];
     static u16 reference[TEST_LINE_UNITS * 2];
-    static TestExpected expected[TEST_ARGUMENT_COUNT];
+    static test_expected expected[TEST_ARGUMENT_COUNT];
     u32 state = 0x2F6E2B1Du;
 
     for (usize round = 0; round < TEST_FUZZ_CASES; round += 1) {
@@ -550,7 +550,7 @@ static bool32 test_fuzz_reference_check(void) {
 
 /* Gives a unit for an argument. The result can be the first unit of a pair. */
 static u16 test_random_argument_unit(u32* state) {
-    static const u16 others[] = {'a', 'z', '0', '-', '/', '=', ':', '.', '\n', 0x00E9, 0x4E2D, 0x3000, 0xFFFD, 0xD83D};
+    static const u16 OTHERS[] = {'a', 'z', '0', '-', '/', '=', ':', '.', '\n', 0x00E9, 0x4E2D, 0x3000, 0xFFFD, 0xD83D};
     u32 value = test_random_next(state) % 100;
 
     if (value < 18) {
@@ -565,7 +565,7 @@ static u16 test_random_argument_unit(u32* state) {
     if (value < 56) {
         return '\t';
     }
-    return others[test_random_next(state) % ARRAY_COUNT(others)];
+    return OTHERS[test_random_next(state) % ARRAY_COUNT(OTHERS)];
 }
 
 static usize test_units_repeat(u16* line, usize position, u16 unit, usize count) {
@@ -617,33 +617,33 @@ static usize test_argument_quote(u16* line, usize position, const u16* units, us
 }
 
 static bool32 test_fuzz_round_trip_check(void) {
-    static const u16 nameUnits[] = {'t', 'o', 'l', '.', ':', '\\', ' ', 0x00E9, 0x4E2D};
+    static const u16 NAME_UNITS[] = {'t', 'o', 'l', '.', ':', '\\', ' ', 0x00E9, 0x4E2D};
     static u16 line[TEST_LINE_UNITS];
-    static TestExpected expected[TEST_ARGUMENT_COUNT];
+    static test_expected expected[TEST_ARGUMENT_COUNT];
     u32 state = 0x7A3C91E5u;
 
     for (usize round = 0; round < TEST_FUZZ_CASES; round += 1) {
         u16 units[TEST_ARGUMENT_UNITS + 1];
         usize count = 1 + (test_random_next(&state) % 7);
-        usize nameSize = test_random_next(&state) % 9;
-        bool32 nameQuoted = (nameSize == 0) || ((test_random_next(&state) % 3) == 0);
+        usize name_size = test_random_next(&state) % 9;
+        bool32 name_quoted = (name_size == 0) || ((test_random_next(&state) % 3) == 0);
         usize position = 0;
 
         /* The name has no quotation mark. It needs quotation marks if it has a space. */
-        for (usize index = 0; index < nameSize; index += 1) {
-            units[index] = nameUnits[test_random_next(&state) % ARRAY_COUNT(nameUnits)];
-            nameQuoted = nameQuoted || (units[index] == ' ');
+        for (usize index = 0; index < name_size; index += 1) {
+            units[index] = NAME_UNITS[test_random_next(&state) % ARRAY_COUNT(NAME_UNITS)];
+            name_quoted = name_quoted || (units[index] == ' ');
         }
-        if (nameQuoted) {
+        if (name_quoted) {
             line[position++] = '"';
         }
-        for (usize index = 0; index < nameSize; index += 1) {
+        for (usize index = 0; index < name_size; index += 1) {
             line[position++] = units[index];
         }
-        if (nameQuoted) {
+        if (name_quoted) {
             line[position++] = '"';
         }
-        expected[0].size = test_utf8_write(expected[0].bytes, units, nameSize);
+        expected[0].size = test_utf8_write(expected[0].bytes, units, name_size);
 
         for (usize argument = 1; argument < count; argument += 1) {
             usize size = test_random_next(&state) % (TEST_ARGUMENT_UNITS / 2);
@@ -678,8 +678,8 @@ static bool32 test_fuzz_round_trip_check(void) {
 
 /* Joins a name and arguments, and compares the result with a command line of units. The
  * destination has exactly the size that the size function gives. */
-static bool32 test_join_gives(String name, StringList arguments, const u16* units, usize count) {
-    static TestBlock block;
+static bool32 test_join_gives(string name, string_list arguments, const u16* units, usize count) {
+    static test_block block;
     usize size = (count + 1) * sizeof(u16);
     const u16* line;
 
@@ -701,7 +701,7 @@ static bool32 test_join_gives(String name, StringList arguments, const u16* unit
 /* Joins ASCII arguments, and compares the result with an ASCII command line. The first
  * argument is the name. The last argument is NULL. */
 static bool32 test_join_is(const char* const* texts, const char* line) {
-    static String arguments[TEST_ARGUMENT_COUNT];
+    static string arguments[TEST_ARGUMENT_COUNT];
     static u16 units[TEST_LINE_UNITS];
     usize count = 0;
 
@@ -713,15 +713,15 @@ static bool32 test_join_is(const char* const* texts, const char* line) {
                            test_units_from_ascii(units, line));
 }
 
-#define TEST_JOIN(line, ...)                                    \
+#define TEST_JOIN(Line, ...)                                    \
     do {                                                        \
-        static const char* const texts[] = {__VA_ARGS__, NULL}; \
-        CHECK(test_join_is(texts, (line)));                     \
+        static const char* const TEXTS[] = {__VA_ARGS__, NULL}; \
+        CHECK(test_join_is(TEXTS, (Line)));                     \
     } while (0)
 
 static bool32 test_join_check(void) {
-    static const u16 accentUnits[] = {0x00E9, ' ', 0x00E9, ' ', 0xD83D, 0xDE00};
-    String accents[2];
+    static const u16 ACCENT_UNITS[] = {0x00E9, ' ', 0x00E9, ' ', 0xD83D, 0xDE00};
+    string accents[2];
 
     accents[0] = STRING_LITERAL("\xC3\xA9");
     accents[1] = STRING_LITERAL("\xF0\x9F\x98\x80");
@@ -739,13 +739,13 @@ static bool32 test_join_check(void) {
     TEST_JOIN("tool \"a\\\\\\\"b c\"", "tool", "a\\\"b c");
     TEST_JOIN("tool \"\\\"\"", "tool", "\"");
     TEST_JOIN("tool \"a\tb\"", "tool", "a\tb");
-    CHECK(test_join_gives(accents[0], string_list_make(accents, ARRAY_COUNT(accents)), accentUnits,
-                          ARRAY_COUNT(accentUnits)));
+    CHECK(test_join_gives(accents[0], string_list_make(accents, ARRAY_COUNT(accents)), ACCENT_UNITS,
+                          ARRAY_COUNT(ACCENT_UNITS)));
     return TRUE;
 }
 
-static bool32 test_join_failure_is(String name, StringList arguments, ErrorCode code) {
-    static TestBlock block;
+static bool32 test_join_failure_is(string name, string_list arguments, error_code code) {
+    static test_block block;
     const u16* line;
 
     memory_fill(block.bytes, TEST_GUARD, TEST_BLOCK_SIZE);
@@ -760,7 +760,7 @@ static bool32 test_join_failure_is(String name, StringList arguments, ErrorCode 
 }
 
 static bool32 test_join_failures_check(void) {
-    static const String incorrect[] = {
+    static const string INCORRECT[] = {
         {"a\0b", 3},
         {"\xC0\x80", 2},
         {"\xED\xA0\x80", 3},
@@ -771,20 +771,20 @@ static bool32 test_join_failures_check(void) {
         {"\xE0\x9F\xBF", 3},
         {"\xF0\x8F\xBF\xBF", 4},
     };
-    static TestBlock block;
-    static String inside[1];
-    static String huge[1];
-    String name = STRING_LITERAL("tool");
-    StringList none = string_list_make(NULL, 0);
+    static test_block block;
+    static string inside[1];
+    static string huge[1];
+    string name = STRING_LITERAL("tool");
+    string_list none = string_list_make(NULL, 0);
     usize size = command_line_join_size(name, none);
 
     CHECK(size == (5 * sizeof(u16)));
     CHECK(test_join_failure_is(STRING_LITERAL("a\"b"), none, ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_join_failure_is(string_make(NULL, 1), none, ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_join_failure_is(name, string_list_make(NULL, 1), ERROR_CODE_ARGUMENT_INVALID));
-    for (usize index = 0; index < ARRAY_COUNT(incorrect); index += 1) {
-        CHECK(test_join_failure_is(name, string_list_make(&incorrect[index], 1), ERROR_CODE_ARGUMENT_INVALID));
-        CHECK(test_join_failure_is(incorrect[index], none, ERROR_CODE_ARGUMENT_INVALID));
+    for (usize index = 0; index < ARRAY_COUNT(INCORRECT); index += 1) {
+        CHECK(test_join_failure_is(name, string_list_make(&INCORRECT[index], 1), ERROR_CODE_ARGUMENT_INVALID));
+        CHECK(test_join_failure_is(INCORRECT[index], none, ERROR_CODE_ARGUMENT_INVALID));
     }
     /* The function examines the sizes before it reads a byte. */
     huge[0] = string_make(block.bytes, USIZE_MAX / 2);
@@ -821,7 +821,7 @@ static bool32 test_join_failures_check(void) {
 
 /* Gives one random character of an argument in UTF-8, and gives its number of bytes. */
 static usize test_random_argument_bytes(u32* state, char* bytes) {
-    static const char* const others[] = {"a",
+    static const char* const OTHERS[] = {"a",
                                          "z",
                                          "0",
                                          "-",
@@ -848,7 +848,7 @@ static usize test_random_argument_bytes(u32* state, char* bytes) {
     } else if (value < 56) {
         text = "\t";
     } else {
-        text = others[test_random_next(state) % ARRAY_COUNT(others)];
+        text = OTHERS[test_random_next(state) % ARRAY_COUNT(OTHERS)];
     }
     while (text[size] != '\0') {
         bytes[size] = text[size];
@@ -859,21 +859,21 @@ static usize test_random_argument_bytes(u32* state, char* bytes) {
 
 /* Joins random arguments, and examines that the split gives the same arguments. */
 static bool32 test_fuzz_join_check(void) {
-    static const char* const nameParts[] = {"t", "o", ".", ":", "\\", " ", "\xC3\xA9", "\xE4\xB8\xAD"};
-    static TestExpected expected[TEST_ARGUMENT_COUNT];
-    static String arguments[TEST_ARGUMENT_COUNT];
-    static TestBlock block;
+    static const char* const NAME_PARTS[] = {"t", "o", ".", ":", "\\", " ", "\xC3\xA9", "\xE4\xB8\xAD"};
+    static test_expected expected[TEST_ARGUMENT_COUNT];
+    static string arguments[TEST_ARGUMENT_COUNT];
+    static test_block block;
     u32 state = 0x2F6B1D93u;
 
     for (usize round = 0; round < TEST_FUZZ_CASES; round += 1) {
         usize count = 1 + (test_random_next(&state) % 7);
-        usize nameSize = test_random_next(&state) % 9;
+        usize name_size = test_random_next(&state) % 9;
         const u16* line;
         usize units = 0;
 
         expected[0].size = 0;
-        for (usize index = 0; index < nameSize; index += 1) {
-            const char* part = nameParts[test_random_next(&state) % ARRAY_COUNT(nameParts)];
+        for (usize index = 0; index < name_size; index += 1) {
+            const char* part = NAME_PARTS[test_random_next(&state) % ARRAY_COUNT(NAME_PARTS)];
 
             for (usize byte = 0; part[byte] != '\0'; byte += 1) {
                 expected[0].bytes[expected[0].size++] = part[byte];
@@ -901,7 +901,7 @@ static bool32 test_fuzz_join_check(void) {
     return TRUE;
 }
 
-static TestFunction* const TESTS[] = {
+static test_function* const TESTS[] = {
     test_program_name_check,   test_white_space_check,     test_quotation_marks_check,
     test_backslashes_check,    test_characters_check,      test_program_name_characters_check,
     test_empty_text_check,     test_failures_check,        test_overlap_check,
@@ -909,7 +909,7 @@ static TestFunction* const TESTS[] = {
     test_join_failures_check,  test_fuzz_join_check,
 };
 
-i32 main(StringList args) {
+i32 main(string_list args) {
     UNUSED(args);
     return test_table_run(TESTS, ARRAY_COUNT(TESTS));
 }

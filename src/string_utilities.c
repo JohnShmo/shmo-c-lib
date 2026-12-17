@@ -14,12 +14,12 @@
  * Common operations
  * ------------------------------------------------------------------------------------------ */
 
-static String string_fail(ErrorCode code) {
+static string string_fail(error_code code) {
     error_code_set(code);
     return string_make(NULL, 0);
 }
 
-static bool32 string_is_valid(String text) { return (text.data != NULL) || (text.size == 0); }
+static bool32 string_is_valid(string text) { return (text.data != NULL) || (text.size == 0); }
 
 /* C does not define the sum of a null pointer and zero, and an empty string can have null data. */
 static const char* string_position(const char* data, usize offset) { return (offset == 0) ? data : (data + offset); }
@@ -35,7 +35,7 @@ static bool32 string_size_add(usize* total, usize size) {
     return TRUE;
 }
 
-static bool32 string_destination_check(Span destination, usize size) {
+static bool32 string_destination_check(span destination, usize size) {
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return FALSE;
@@ -57,7 +57,7 @@ static void string_bytes_move(char* destination, const char* source, usize size)
  * Strings that use the bytes of their inputs
  * ------------------------------------------------------------------------------------------ */
 
-String string_from_terminated(const char* text) {
+string string_from_terminated(const char* text) {
     usize size = 0;
 
     if (text == NULL) {
@@ -69,7 +69,7 @@ String string_from_terminated(const char* text) {
     return string_make(text, size);
 }
 
-bool32 string_match(String left, String right) {
+bool32 string_match(string left, string right) {
     ASSERT(string_is_valid(left) && string_is_valid(right));
     if (left.size != right.size) {
         return FALSE;
@@ -77,7 +77,7 @@ bool32 string_match(String left, String right) {
     return (left.size == 0) || memory_match(left.data, right.data, left.size);
 }
 
-i32 string_compare(String left, String right) {
+i32 string_compare(string left, string right) {
     usize common = MIN(left.size, right.size);
     i32 order = 0;
 
@@ -94,7 +94,7 @@ i32 string_compare(String left, String right) {
     return (left.size < right.size) ? -1 : 1;
 }
 
-bool32 string_starts_with(String text, String prefix) {
+bool32 string_starts_with(string text, string prefix) {
     ASSERT(string_is_valid(text) && string_is_valid(prefix));
     if (prefix.size > text.size) {
         return FALSE;
@@ -102,7 +102,7 @@ bool32 string_starts_with(String text, String prefix) {
     return (prefix.size == 0) || memory_match(text.data, prefix.data, prefix.size);
 }
 
-bool32 string_ends_with(String text, String suffix) {
+bool32 string_ends_with(string text, string suffix) {
     ASSERT(string_is_valid(text) && string_is_valid(suffix));
     if (suffix.size > text.size) {
         return FALSE;
@@ -114,7 +114,7 @@ bool32 string_ends_with(String text, String suffix) {
 #define STRING_SEARCH_PLAIN_SIZE 4
 
 /* Gives a byte of a text for a search: a position from its start, or from its end for a search that goes back. */
-static inline u8 string_search_byte(String text, usize position, bool32 back) {
+static inline u8 string_search_byte(string text, usize position, bool32 back) {
     return (u8)(back ? text.data[text.size - 1u - position] : text.data[position]);
 }
 
@@ -122,7 +122,7 @@ static inline u8 string_search_byte(String text, usize position, bool32 back) {
  * Gives the start of the largest suffix of a pattern, and the period of that suffix. The order of the bytes is
  * their usual order, or the opposite order.
  */
-static usize string_search_suffix_find(String pattern, bool32 back, bool32 opposite, usize* period) {
+static usize string_search_suffix_find(string pattern, bool32 back, bool32 opposite, usize* period) {
     usize suffix = 0;
     usize position = 0;
     usize size = 1;
@@ -165,20 +165,20 @@ static usize string_search_suffix_find(String pattern, bool32 back, bool32 oppos
  * Gives the number of bytes of the text before the occurrence in the direction of the search, or
  * `STRING_INDEX_NONE`.
  */
-static usize string_search(String text, String pattern, bool32 back) {
+static usize string_search(string text, string pattern, bool32 back) {
     usize last = text.size - pattern.size;
     usize position = 0;
     usize period;
-    usize otherPeriod;
+    usize other_period;
     usize left = string_search_suffix_find(pattern, back, FALSE, &period);
-    usize other = string_search_suffix_find(pattern, back, TRUE, &otherPeriod);
+    usize other = string_search_suffix_find(pattern, back, TRUE, &other_period);
     bool32 periodic = TRUE;
     usize index;
 
     /* The later start of the two suffixes is the position between the parts. */
     if (other >= left) {
         left = other;
-        period = otherPeriod;
+        period = other_period;
     }
     for (index = 0; (index < left) && periodic; index += 1) {
         periodic = string_search_byte(pattern, index, back) == string_search_byte(pattern, index + period, back);
@@ -237,7 +237,7 @@ static usize string_search(String text, String pattern, bool32 back) {
     return STRING_INDEX_NONE;
 }
 
-usize string_find(String text, String pattern) {
+usize string_find(string text, string pattern) {
     ASSERT(string_is_valid(text) && string_is_valid(pattern));
     if (pattern.size > text.size) {
         return STRING_INDEX_NONE;
@@ -256,7 +256,7 @@ usize string_find(String text, String pattern) {
     return STRING_INDEX_NONE;
 }
 
-usize string_find_last(String text, String pattern) {
+usize string_find_last(string text, string pattern) {
     ASSERT(string_is_valid(text) && string_is_valid(pattern));
     if (pattern.size > text.size) {
         return STRING_INDEX_NONE;
@@ -278,7 +278,7 @@ usize string_find_last(String text, String pattern) {
     return STRING_INDEX_NONE;
 }
 
-String string_slice(String text, usize start, usize end) {
+string string_slice(string text, usize start, usize end) {
     ASSERT(string_is_valid(text));
     if ((start > end) || (end > text.size)) {
         return string_fail(ERROR_CODE_RANGE_INVALID);
@@ -286,9 +286,9 @@ String string_slice(String text, usize start, usize end) {
     return string_make(string_position(text.data, start), end - start);
 }
 
-String string_trim(String text) { return string_trim_start(string_trim_end(text)); }
+string string_trim(string text) { return string_trim_start(string_trim_end(text)); }
 
-String string_trim_start(String text) {
+string string_trim_start(string text) {
     usize start = 0;
 
     ASSERT(string_is_valid(text));
@@ -298,7 +298,7 @@ String string_trim_start(String text) {
     return string_make(string_position(text.data, start), text.size - start);
 }
 
-String string_trim_end(String text) {
+string string_trim_end(string text) {
     usize end = text.size;
 
     ASSERT(string_is_valid(text));
@@ -308,7 +308,7 @@ String string_trim_end(String text) {
     return string_make(text.data, end);
 }
 
-bool32 string_cut(String text, String separator, String* before, String* after) {
+bool32 string_cut(string text, string separator, string* before, string* after) {
     usize index = STRING_INDEX_NONE;
     usize rest;
 
@@ -331,9 +331,9 @@ bool32 string_cut(String text, String separator, String* before, String* after) 
  * Copy and case
  * ------------------------------------------------------------------------------------------ */
 
-usize string_copy_size(String text) { return text.size; }
+usize string_copy_size(string text) { return text.size; }
 
-String string_copy(Span destination, String text) {
+string string_copy(span destination, string text) {
     char* output = (char*)destination.data;
 
     if (!string_is_valid(text)) {
@@ -351,7 +351,7 @@ static char string_byte_shift(char byte, char first, char last, i32 change) {
 }
 
 /* Adds `change` to each byte that is in the range from `first` to `last`. */
-static String string_case_change(Span destination, String text, char first, char last, i32 change) {
+static string string_case_change(span destination, string text, char first, char last, i32 change) {
     char* output = (char*)destination.data;
 
     if (!string_is_valid(text)) {
@@ -373,19 +373,19 @@ static String string_case_change(Span destination, String text, char first, char
     return string_make(output, text.size);
 }
 
-usize string_to_upper_size(String text) { return text.size; }
+usize string_to_upper_size(string text) { return text.size; }
 
-String string_to_upper(Span destination, String text) {
+string string_to_upper(span destination, string text) {
     return string_case_change(destination, text, 'a', 'z', 'A' - 'a');
 }
 
-usize string_to_lower_size(String text) { return text.size; }
+usize string_to_lower_size(string text) { return text.size; }
 
-String string_to_lower(Span destination, String text) {
+string string_to_lower(span destination, string text) {
     return string_case_change(destination, text, 'A', 'Z', 'a' - 'A');
 }
 
-usize string_to_terminated_size(String text) {
+usize string_to_terminated_size(string text) {
     usize total = 1;
 
     if (!string_size_add(&total, text.size)) {
@@ -395,7 +395,7 @@ usize string_to_terminated_size(String text) {
     return total;
 }
 
-char* string_to_terminated(Span destination, String text) {
+char* string_to_terminated(span destination, string text) {
     char* output = (char*)destination.data;
     usize total;
 
@@ -424,7 +424,7 @@ char* string_to_terminated(Span destination, String text) {
  * the last to the first. A piece is then safe if it has no bytes in the result after its end.
  * ------------------------------------------------------------------------------------------ */
 
-usize string_join_size(const String* parts, usize count, String separator) {
+usize string_join_size(const string* parts, usize count, string separator) {
     usize total = 0;
 
     if (((parts == NULL) && (count > 0)) || !string_is_valid(separator)) {
@@ -444,7 +444,7 @@ usize string_join_size(const String* parts, usize count, String separator) {
     return total;
 }
 
-static void string_piece_examine(const char* output, usize total, usize offset, String piece, bool32* forward,
+static void string_piece_examine(const char* output, usize total, usize offset, string piece, bool32* forward,
                                  bool32* backward) {
     usize end = offset + piece.size;
 
@@ -456,7 +456,7 @@ static void string_piece_examine(const char* output, usize total, usize offset, 
     }
 }
 
-String string_join(Span destination, const String* parts, usize count, String separator) {
+string string_join(span destination, const string* parts, usize count, string separator) {
     char* output = (char*)destination.data;
     usize total = string_join_size(parts, count, separator);
     bool32 forward = TRUE;
@@ -466,7 +466,7 @@ String string_join(Span destination, const String* parts, usize count, String se
     if ((total == STRING_SIZE_INVALID) || !string_destination_check(destination, total)) {
         return string_make(NULL, 0);
     }
-    if (memory_overlap(parts, count * sizeof(String), output, total)) {
+    if (memory_overlap(parts, count * sizeof(string), output, total)) {
         return string_fail(ERROR_CODE_SPAN_OVERLAP);
     }
     for (usize index = 0; index < count; index += 1) {
@@ -504,16 +504,16 @@ String string_join(Span destination, const String* parts, usize count, String se
     return string_make(output, total);
 }
 
-usize string_concatenate_size(String left, String right) {
-    String parts[2];
+usize string_concatenate_size(string left, string right) {
+    string parts[2];
 
     parts[0] = left;
     parts[1] = right;
     return string_join_size(parts, ARRAY_COUNT(parts), string_make(NULL, 0));
 }
 
-String string_concatenate(Span destination, String left, String right) {
-    String parts[2];
+string string_concatenate(span destination, string left, string right) {
+    string parts[2];
 
     parts[0] = left;
     parts[1] = right;
@@ -524,7 +524,7 @@ String string_concatenate(Span destination, String left, String right) {
  * Repeat
  * ------------------------------------------------------------------------------------------ */
 
-usize string_repeat_size(String text, usize count) {
+usize string_repeat_size(string text, usize count) {
     if ((count > 0) && (text.size > ((STRING_SIZE_INVALID - 1) / count))) {
         error_code_set(ERROR_CODE_SIZE_OVERFLOW);
         return STRING_SIZE_INVALID;
@@ -532,7 +532,7 @@ usize string_repeat_size(String text, usize count) {
     return text.size * count;
 }
 
-String string_repeat(Span destination, String text, usize count) {
+string string_repeat(span destination, string text, usize count) {
     char* output = (char*)destination.data;
     usize total;
     usize filled;
@@ -575,7 +575,7 @@ String string_repeat(Span destination, String text, usize count) {
  * ------------------------------------------------------------------------------------------ */
 
 /* Gives the size of the result and the number of occurrences, or STRING_SIZE_INVALID. */
-static usize string_replace_measure(String text, String pattern, String replacement, usize* count) {
+static usize string_replace_measure(string text, string pattern, string replacement, usize* count) {
     usize occurrences = 0;
     usize position = 0;
     usize total;
@@ -585,7 +585,7 @@ static usize string_replace_measure(String text, String pattern, String replacem
         return STRING_SIZE_INVALID;
     }
     for (;;) {
-        String rest = string_make(string_position(text.data, position), text.size - position);
+        string rest = string_make(string_position(text.data, position), text.size - position);
         usize index = string_find(rest, pattern);
 
         if (index == STRING_INDEX_NONE) {
@@ -604,13 +604,13 @@ static usize string_replace_measure(String text, String pattern, String replacem
     return total + (occurrences * replacement.size);
 }
 
-usize string_replace_size(String text, String pattern, String replacement) {
+usize string_replace_size(string text, string pattern, string replacement) {
     usize count = 0;
 
     return string_replace_measure(text, pattern, replacement, &count);
 }
 
-String string_replace(Span destination, String text, String pattern, String replacement) {
+string string_replace(span destination, string text, string pattern, string replacement) {
     char* output = (char*)destination.data;
     char* moved = NULL;
     const char* source = text.data;
@@ -646,7 +646,7 @@ String string_replace(Span destination, String text, String pattern, String repl
     }
 
     while (position < text.size) {
-        String rest = string_make(source + position, text.size - position);
+        string rest = string_make(source + position, text.size - position);
         usize index = string_find(rest, pattern);
         usize kept = (index == STRING_INDEX_NONE) ? rest.size : index;
 
@@ -688,7 +688,7 @@ static usize string_number_write(char* digits, u64 magnitude, bool32 negative) {
 /* Gives the magnitude of a number: its value without the sign. */
 static u64 string_i64_magnitude(i64 value) { return (value < 0) ? (0u - (u64)value) : (u64)value; }
 
-static String string_number_copy(Span destination, u64 magnitude, bool32 negative) {
+static string string_number_copy(span destination, u64 magnitude, bool32 negative) {
     char digits[STRING_NUMBER_SIZE_MAX];
     usize start = string_number_write(digits, magnitude, negative);
     usize size = STRING_NUMBER_SIZE_MAX - start;
@@ -706,7 +706,7 @@ usize string_from_u64_size(u64 value) {
     return STRING_NUMBER_SIZE_MAX - string_number_write(digits, value, FALSE);
 }
 
-String string_from_u64(Span destination, u64 value) { return string_number_copy(destination, value, FALSE); }
+string string_from_u64(span destination, u64 value) { return string_number_copy(destination, value, FALSE); }
 
 usize string_from_i64_size(i64 value) {
     char digits[STRING_NUMBER_SIZE_MAX];
@@ -714,7 +714,7 @@ usize string_from_i64_size(i64 value) {
     return STRING_NUMBER_SIZE_MAX - string_number_write(digits, string_i64_magnitude(value), value < 0);
 }
 
-String string_from_i64(Span destination, i64 value) {
+string string_from_i64(span destination, i64 value) {
     return string_number_copy(destination, string_i64_magnitude(value), value < 0);
 }
 
@@ -722,7 +722,7 @@ String string_from_i64(Span destination, i64 value) {
  * Lists of strings
  * ------------------------------------------------------------------------------------------ */
 
-static StringList string_list_fail(ErrorCode code) {
+static string_list string_list_fail(error_code code) {
     error_code_set(code);
     return string_list_make(NULL, 0);
 }
@@ -732,28 +732,28 @@ usize string_list_from_terminated_size(const char* const* texts, usize count) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return STRING_SIZE_INVALID;
     }
-    if (count >= (STRING_SIZE_INVALID / sizeof(String))) {
+    if (count >= (STRING_SIZE_INVALID / sizeof(string))) {
         error_code_set(ERROR_CODE_SIZE_OVERFLOW);
         return STRING_SIZE_INVALID;
     }
-    return count * sizeof(String);
+    return count * sizeof(string);
 }
 
-StringList string_list_from_terminated(Span destination, const char* const* texts, usize count) {
+string_list string_list_from_terminated(span destination, const char* const* texts, usize count) {
     usize total = string_list_from_terminated_size(texts, count);
-    String* output;
+    string* output;
 
     if ((total == STRING_SIZE_INVALID) || !string_destination_check(destination, total)) {
         return string_list_make(NULL, 0);
     }
-    if (((uptr)destination.data % COMPILER_ALIGN_OF(String)) != 0) {
+    if (((uptr)destination.data % COMPILER_ALIGN_OF(string)) != 0) {
         return string_list_fail(ERROR_CODE_SPAN_MISALIGNED);
     }
     if (memory_overlap(texts, count * sizeof(texts[0]), destination.data, total)) {
         return string_list_fail(ERROR_CODE_SPAN_OVERLAP);
     }
     for (usize index = 0; index < count; index += 1) {
-        String text = string_from_terminated(texts[index]);
+        string text = string_from_terminated(texts[index]);
 
         /* The zero byte after the string is a byte of the C string. */
         if ((text.data != NULL) && memory_overlap(text.data, text.size + 1, destination.data, total)) {
@@ -761,7 +761,7 @@ StringList string_list_from_terminated(Span destination, const char* const* text
         }
     }
 
-    output = (String*)destination.data;
+    output = (string*)destination.data;
     for (usize index = 0; index < count; index += 1) {
         output[index] = string_from_terminated(texts[index]);
     }
