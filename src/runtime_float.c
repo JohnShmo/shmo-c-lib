@@ -32,7 +32,7 @@ typedef union runtime_float32 {
 
 /* Gives the mantissa of a finite number that is not zero, with the implicit bit set. A subnormal
  * number moves to the left until it has that bit. The exponent then becomes smaller than 1. */
-static u64 runtime_f64_mantissa_get(u64 magnitude, i32* exponent) {
+static u64 runtime_f64_get_mantissa(u64 magnitude, i32* exponent) {
     u64 mantissa = magnitude & (RUNTIME_F64_IMPLICIT - 1u);
 
     *exponent = (i32)(magnitude >> RUNTIME_F64_FRACTION_BITS);
@@ -47,7 +47,7 @@ static u64 runtime_f64_mantissa_get(u64 magnitude, i32* exponent) {
     return mantissa;
 }
 
-static u32 runtime_f32_mantissa_get(u32 magnitude, i32* exponent) {
+static u32 runtime_f32_get_mantissa(u32 magnitude, i32* exponent) {
     u32 mantissa = magnitude & (RUNTIME_F32_IMPLICIT - 1u);
 
     *exponent = (i32)(magnitude >> RUNTIME_F32_FRACTION_BITS);
@@ -85,8 +85,8 @@ f64 runtime_f64_remainder(f64 dividend, f64 divisor) {
         return (left_magnitude == right_magnitude) ? dividend * 0.0 : dividend;
     }
 
-    left_mantissa = runtime_f64_mantissa_get(left_magnitude, &left_exponent);
-    right_mantissa = runtime_f64_mantissa_get(right_magnitude, &right_exponent);
+    left_mantissa = runtime_f64_get_mantissa(left_magnitude, &left_exponent);
+    right_mantissa = runtime_f64_get_mantissa(right_magnitude, &right_exponent);
 
     /* A long division of the two mantissas. After each step the left mantissa is less than two
      * times the right mantissa, thus it has 54 bits at most. */
@@ -141,8 +141,8 @@ f32 runtime_f32_remainder(f32 dividend, f32 divisor) {
         return (left_magnitude == right_magnitude) ? dividend * 0.0f : dividend;
     }
 
-    left_mantissa = runtime_f32_mantissa_get(left_magnitude, &left_exponent);
-    right_mantissa = runtime_f32_mantissa_get(right_magnitude, &right_exponent);
+    left_mantissa = runtime_f32_get_mantissa(left_magnitude, &left_exponent);
+    right_mantissa = runtime_f32_get_mantissa(right_magnitude, &right_exponent);
 
     for (;;) {
         if (left_mantissa >= right_mantissa) {

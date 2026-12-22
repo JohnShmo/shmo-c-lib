@@ -20,11 +20,11 @@ The functions call no function of an operating system. Thus the build compiles t
 | --- | --- |
 | `json_parse` | Parses a text, and writes its values into a destination |
 | `json_parse_size` | Gives the size of the destination that `json_parse` needs |
-| `json_kind_get` | Gives the kind of a value |
+| `json_get_kind` | Gives the kind of a value |
 | `json_child_first` | Gives the first child of an array or of an object |
 | `json_child_next` | Gives the next child of the same parent |
-| `json_member_find` | Finds the value of a member of an object by its name |
-| `json_text_get` | Gives the text of a value, as the document contains it |
+| `json_find_member` | Finds the value of a member of an object by its name |
+| `json_get_text` | Gives the text of a value, as the document contains it |
 | `json_string_match` | Compares the characters of a string with a text |
 | `json_string_decode` | Writes the characters of a string in UTF-8 into a destination |
 | `json_string_decode_size` | Gives the size of the destination that `json_string_decode` needs |
@@ -138,26 +138,26 @@ On failure, the data of the values is `NULL`, and the function does not write to
 The access functions get the document and the index of a value. Each of them accepts `JSON_VALUE_NONE` as the index. Thus a sequence of calls needs no test after each step.
 
 ```c
-u32 uri = json_member_find(document, json_member_find(document, 0, STRING_LITERAL("textDocument")),
+u32 uri = json_find_member(document, json_find_member(document, 0, STRING_LITERAL("textDocument")),
                            STRING_LITERAL("uri"));
 
-if (json_kind_get(document, uri) != JSON_KIND_STRING) {
+if (json_get_kind(document, uri) != JSON_KIND_STRING) {
     /* The member is not there, or it is not a string. */
 }
 ```
 
 | Function | Result for `JSON_VALUE_NONE` |
 | --- | --- |
-| `json_kind_get` | `JSON_KIND_NONE` |
-| `json_child_first`, `json_child_next`, `json_member_find` | `JSON_VALUE_NONE` |
+| `json_get_kind` | `JSON_KIND_NONE` |
+| `json_child_first`, `json_child_next`, `json_find_member` | `JSON_VALUE_NONE` |
 | `json_string_match` | `FALSE` |
-| `json_text_get`, `json_string_decode_size`, `json_string_decode`, `json_number_to_i64`, `json_number_to_u64` | A failure with `ERROR_CODE_ARGUMENT_INVALID` |
+| `json_get_text`, `json_string_decode_size`, `json_string_decode`, `json_number_to_i64`, `json_number_to_u64` | A failure with `ERROR_CODE_ARGUMENT_INVALID` |
 
 An index that is not `JSON_VALUE_NONE` must be the index of a value of the document. The functions examine this with `ASSERT`.
 
-`json_member_find` compares the characters of each name after the escape sequences. Thus `"name"` is the name `name`. If the object has two members with the name, the function gives the value of the first. A value that is not an object has no members. A member that the object does not have is not a failure: the result is `JSON_VALUE_NONE`.
+`json_find_member` compares the characters of each name after the escape sequences. Thus `"name"` is the name `name`. If the object has two members with the name, the function gives the value of the first. A value that is not an object has no members. A member that the object does not have is not a failure: the result is `JSON_VALUE_NONE`.
 
-`json_text_get` gives the bytes of the value in the text, with no change. A string includes its quotation marks and its escape sequences. The writer can write this text again with `json_write_raw`.
+`json_get_text` gives the bytes of the value in the text, with no change. A string includes its quotation marks and its escape sequences. The writer can write this text again with `json_write_raw`.
 
 ## Strings
 

@@ -29,7 +29,7 @@ arena arena_make_reserved(span block, arena_commit_function commit) {
 
 /* Makes the usable bytes of a reserved arena reach an end that is not after the block. */
 static bool32 arena_commit(arena* self, usize end) {
-    span block = memory_span_make(self->data, self->reserved);
+    span block = memory_make_span(self->data, self->reserved);
     usize rest = end % ARENA_COMMIT_UNIT;
     usize needed = end;
     usize doubled;
@@ -116,7 +116,7 @@ void* arena_allocate_array_uninitialized(arena* self, usize count, usize size, u
     return arena_allocate_uninitialized(self, count * size, alignment);
 }
 
-usize arena_mark_get(const arena* self) {
+usize arena_get_mark(const arena* self) {
     ASSERT(self != NULL);
     return self->used;
 }

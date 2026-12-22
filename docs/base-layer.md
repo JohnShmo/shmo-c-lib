@@ -140,6 +140,17 @@ The data model changes the result for some types.
 | Macro, constant, and member of an enumeration | `SCREAMING_SNAKE_CASE` | `ARRAY_COUNT`, `ERROR_CODE_NONE` |
 | Parameter of a function-like macro | `PascalCase` | `Type`, `Count` |
 
+The name of a function has the form `module_subject_verb_object`. The subject is the thing that the function acts on. The object is the thing that the function gives, finds, makes, adds, or writes. The name omits each part that the function does not have.
+
+| Function | Module | Subject | Verb | Object |
+| --- | --- | --- | --- | --- |
+| `string_compare` | `string` | | `compare` | |
+| `arena_get_mark` | `arena` | | `get` | `mark` |
+| `platform_open_directory` | `platform` | | `open` | `directory` |
+| `platform_directory_close` | `platform` | `directory` | `close` | |
+
+A function that makes a value of a type can have the name of that type before the verb, as `string_list_make`. A companion function has the suffix `_size` at the end of the name, as `platform_get_environment_size`.
+
 A primitive type, such as `i32` or `usize`, obeys the rule of the types. A parameter or a local variable does not have the name of its type, because the type already tells what it is. The subject of the functions of a module has the name `self`, as in `arena_allocate(arena* self, ...)`. The other parameters have the names of their roles, as `memory` for the arena of the results.
 
 The option `GlobalVariableIgnoredRegexp` in `.clang-tidy` permits the global names that the Microsoft linker needs. These are `_fltused`, and the names of the thread storage that start with `_tls_`.
@@ -264,7 +275,7 @@ A `span` is a block of bytes that a function can write. It has the members `data
 | Macro or function | Result |
 | --- | --- |
 | `SPAN_FROM_ARRAY(array)` | A `span` that contains all bytes of an array |
-| `memory_span_make(data, size)` | A `span` for a pointer and a number of bytes |
+| `memory_make_span(data, size)` | A `span` for a pointer and a number of bytes |
 
 ## Arena
 
@@ -288,7 +299,7 @@ An arena is a block of memory that gives its bytes in parts, from the start to t
 | `ARENA_ALLOCATE_ARRAY_UNINITIALIZED(arena, type, count)` | Takes a part for `count` objects of a type, and does not set its bytes |
 | `ARENA_ALLOCATE(arena, type)` | Takes a part for one object of a type |
 | `ARENA_ALLOCATE_ARRAY(arena, type, count)` | Takes a part for `count` objects of a type |
-| `arena_mark_get(arena)` | Gives the mark of the free bytes |
+| `arena_get_mark(arena)` | Gives the mark of the free bytes |
 | `arena_reset(arena, mark)` | Makes free each part that the arena gave after the mark |
 
 These rules apply:
@@ -306,7 +317,7 @@ An arena from `arena_make` can use each byte of its block. Its member `size` is 
 
 ### Reserved arena
 
-A reserved block has addresses, but the system gives memory only to its usable bytes. `platform_memory_reserve` gives such a block, and `platform_memory_commit` makes its first bytes usable. Refer to [Platform layer](platform-layer.md#memory). Thus a reserved block can be much larger than the memory that its arena uses.
+A reserved block has addresses, but the system gives memory only to its usable bytes. `platform_reserve_memory` gives such a block, and `platform_memory_commit` makes its first bytes usable. Refer to [Platform layer](platform-layer.md#memory). Thus a reserved block can be much larger than the memory that its arena uses.
 
 `arena_make_reserved` gets the block and a commit function. The function has the type `arena_commit_function`. It makes the first `size` bytes of the block usable, and it gives `FALSE` on failure. `platform_memory_commit` has this type. A test can give its own function.
 
@@ -328,7 +339,7 @@ After a call that does not fail, the member `size` has the new number of usable 
 
 `arena_make_reserved` with a `NULL` function gives an arena that cannot make bytes usable. Each part that needs a byte fails with `ERROR_CODE_ARENA_FULL`.
 
-The caller gives the block back to the system after the last use of the arena. A block from `platform_memory_reserve` goes back with `platform_memory_release`.
+The caller gives the block back to the system after the last use of the arena. A block from `platform_reserve_memory` goes back with `platform_memory_release`.
 
 ## Collections
 

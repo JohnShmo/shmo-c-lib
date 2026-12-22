@@ -27,13 +27,13 @@ linux_system_call:
         .size   linux_system_call, . - linux_system_call
 
 /* Writes the thread pointer: the register tp. The C compiler gives the value in a0. */
-        .globl  linux_thread_pointer_write
-        .hidden linux_thread_pointer_write
-        .type   linux_thread_pointer_write, %function
-linux_thread_pointer_write:
+        .globl  linux_write_thread_pointer
+        .hidden linux_write_thread_pointer
+        .type   linux_write_thread_pointer, %function
+linux_write_thread_pointer:
         mv      tp, a0
         ret
-        .size   linux_thread_pointer_write, . - linux_thread_pointer_write
+        .size   linux_write_thread_pointer, . - linux_write_thread_pointer
 
 #endif
 

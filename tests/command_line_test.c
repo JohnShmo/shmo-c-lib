@@ -81,7 +81,7 @@ static bool32 test_failure_is(string_list result, error_code code) {
  * Changes UTF-16 into UTF-8 in a different way from command_line.c. It finds the number of
  * bytes first, and then writes the bytes from the last to the first.
  */
-static usize test_utf8_write(char* bytes, const u16* units, usize size) {
+static usize test_write_utf8(char* bytes, const u16* units, usize size) {
     static const u8 MARKS[5] = {0x00, 0x00, 0xC0, 0xE0, 0xF0};
     usize written = 0;
     usize index = 0;
@@ -131,12 +131,12 @@ static bool32 test_split_check(const u16* units, usize size, const test_expected
 
     /* A destination that is too small stays the same. */
     memory_fill(block.bytes, TEST_GUARD, TEST_BLOCK_SIZE);
-    list = command_line_split(memory_span_make(block.bytes, total - 1), units, size);
+    list = command_line_split(memory_make_span(block.bytes, total - 1), units, size);
     CHECK(test_failure_is(list, ERROR_CODE_SPAN_TOO_SMALL));
     CHECK(test_block_is_guard(&block, 0));
 
     error_code_set(ERROR_CODE_NONE);
-    list = command_line_split(memory_span_make(block.bytes, total), units, size);
+    list = command_line_split(memory_make_span(block.bytes, total), units, size);
     CHECK(error_code_get() == ERROR_CODE_NONE);
     CHECK((list.data == block.strings) && (list.size == count));
     CHECK(test_block_is_guard(&block, total));
@@ -373,18 +373,18 @@ static bool32 test_failures_check(void) {
     CHECK(test_failure_is(command_line_split(SPAN_FROM_ARRAY(block.bytes), UNITS, large), ERROR_CODE_SIZE_OVERFLOW));
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_failure_is(command_line_split(memory_span_make(NULL, total), UNITS, size), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(command_line_split(memory_make_span(NULL, total), UNITS, size), ERROR_CODE_ARGUMENT_INVALID));
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_failure_is(command_line_split(memory_span_make(block.bytes, total - 1), UNITS, size),
+    CHECK(test_failure_is(command_line_split(memory_make_span(block.bytes, total - 1), UNITS, size),
                           ERROR_CODE_SPAN_TOO_SMALL));
     error_code_set(ERROR_CODE_NONE);
     CHECK(
-        test_failure_is(command_line_split(memory_span_make(block.bytes, 0), UNITS, size), ERROR_CODE_SPAN_TOO_SMALL));
+        test_failure_is(command_line_split(memory_make_span(block.bytes, 0), UNITS, size), ERROR_CODE_SPAN_TOO_SMALL));
 
     for (usize offset = 1; offset < COMPILER_ALIGN_OF(string); offset += 1) {
         error_code_set(ERROR_CODE_NONE);
-        CHECK(test_failure_is(command_line_split(memory_span_make(block.bytes + offset, total), UNITS, size),
+        CHECK(test_failure_is(command_line_split(memory_make_span(block.bytes + offset, total), UNITS, size),
                               ERROR_CODE_SPAN_MISALIGNED));
     }
     CHECK(test_block_is_guard(&block, 0));
@@ -414,7 +414,7 @@ static bool32 test_overlap_check(void) {
         block.units[start + 2] = 'a';
         saved = block;
         error_code_set(ERROR_CODE_NONE);
-        CHECK(test_failure_is(command_line_split(memory_span_make(block.bytes, total), block.units + start, size),
+        CHECK(test_failure_is(command_line_split(memory_make_span(block.bytes, total), block.units + start, size),
                               ERROR_CODE_SPAN_OVERLAP));
         CHECK(memory_match(block.bytes, saved.bytes, TEST_BLOCK_SIZE));
     }
@@ -540,7 +540,7 @@ static bool32 test_fuzz_reference_check(void) {
             while (argument[length] != 0) {
                 length += 1;
             }
-            expected[index].size = test_utf8_write(expected[index].bytes, argument, length);
+            expected[index].size = test_write_utf8(expected[index].bytes, argument, length);
             argument += length + 1;
         }
         CHECK(test_split_check(units, size, expected, count));
@@ -643,7 +643,7 @@ static bool32 test_fuzz_round_trip_check(void) {
         if (name_quoted) {
             line[position++] = '"';
         }
-        expected[0].size = test_utf8_write(expected[0].bytes, units, name_size);
+        expected[0].size = test_write_utf8(expected[0].bytes, units, name_size);
 
         for (usize argument = 1; argument < count; argument += 1) {
             usize size = test_random_next(&state) % (TEST_ARGUMENT_UNITS / 2);
@@ -657,7 +657,7 @@ static bool32 test_fuzz_round_trip_check(void) {
                     units[length++] = (u16)(0xDC00u + (test_random_next(&state) % 0x400u));
                 }
             }
-            expected[argument].size = test_utf8_write(expected[argument].bytes, units, length);
+            expected[argument].size = test_write_utf8(expected[argument].bytes, units, length);
 
             position = test_units_repeat(line, position, ' ', 1 + (test_random_next(&state) % 2));
             if ((test_random_next(&state) % 5) == 0) {
@@ -685,12 +685,12 @@ static bool32 test_join_gives(string name, string_list arguments, const u16* uni
 
     CHECK(command_line_join_size(name, arguments) == size);
     memory_fill(block.bytes, TEST_GUARD, TEST_BLOCK_SIZE);
-    line = command_line_join(memory_span_make(block.bytes, size - 1), name, arguments);
+    line = command_line_join(memory_make_span(block.bytes, size - 1), name, arguments);
     CHECK((line == NULL) && (error_code_get() == ERROR_CODE_SPAN_TOO_SMALL));
     CHECK(test_block_is_guard(&block, 0));
 
     error_code_set(ERROR_CODE_NONE);
-    line = command_line_join(memory_span_make(block.bytes, size), name, arguments);
+    line = command_line_join(memory_make_span(block.bytes, size), name, arguments);
     CHECK((line == block.units) && (error_code_get() == ERROR_CODE_NONE));
     CHECK(memory_match(line, units, count * sizeof(u16)));
     CHECK(line[count] == 0);
@@ -796,10 +796,10 @@ static bool32 test_join_failures_check(void) {
     CHECK(test_join_failure_is(name, string_list_make(huge, 1), ERROR_CODE_SIZE_OVERFLOW));
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(command_line_join(memory_span_make(NULL, size), name, none) == NULL);
+    CHECK(command_line_join(memory_make_span(NULL, size), name, none) == NULL);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
     error_code_set(ERROR_CODE_NONE);
-    CHECK(command_line_join(memory_span_make(block.bytes + 1, size), name, none) == NULL);
+    CHECK(command_line_join(memory_make_span(block.bytes + 1, size), name, none) == NULL);
     CHECK(error_code_get() == ERROR_CODE_SPAN_MISALIGNED);
 
     /* An argument in the destination. */

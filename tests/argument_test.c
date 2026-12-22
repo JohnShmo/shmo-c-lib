@@ -38,7 +38,7 @@
 
 STATIC_ASSERT(PLATFORM_EXIT_ARGUMENTS_REFUSED < TEST_EXIT_FORM_INVALID, statuses_differ_from_refusal);
 
-static bool32 test_digit_read(char digit, u32 base, u32* value) {
+static bool32 test_read_digit(char digit, u32 base, u32* value) {
     u32 number;
 
     if ((digit >= '0') && (digit <= '9')) {
@@ -54,7 +54,7 @@ static bool32 test_digit_read(char digit, u32 base, u32* value) {
     return number < base;
 }
 
-static bool32 test_number_read(string text, usize* number) {
+static bool32 test_read_number(string text, usize* number) {
     usize total = 0;
 
     if (text.size == 0) {
@@ -63,7 +63,7 @@ static bool32 test_number_read(string text, usize* number) {
     for (usize index = 0; index < text.size; index += 1) {
         u32 digit;
 
-        if (!test_digit_read(text.data[index], 10, &digit)) {
+        if (!test_read_digit(text.data[index], 10, &digit)) {
             return FALSE;
         }
         total = (total * 10) + digit;
@@ -84,8 +84,8 @@ static i32 test_argument_compare(string expected, string argument) {
         u32 high;
         u32 low;
 
-        if (!test_digit_read(expected.data[1 + (index * 2)], 16, &high) ||
-            !test_digit_read(expected.data[2 + (index * 2)], 16, &low)) {
+        if (!test_read_digit(expected.data[1 + (index * 2)], 16, &high) ||
+            !test_read_digit(expected.data[2 + (index * 2)], 16, &low)) {
             return TEST_EXIT_FORM_INVALID;
         }
         if ((u8)argument.data[index] != (u8)((high * 16) + low)) {
@@ -112,7 +112,7 @@ i32 main(string_list args) {
     if ((args.size >= 3) && string_match(args.data[1], STRING_LITERAL("--count"))) {
         usize count;
 
-        if (!test_number_read(args.data[2], &count)) {
+        if (!test_read_number(args.data[2], &count)) {
             return TEST_EXIT_FORM_INVALID;
         }
         return (args.size == count) ? 0 : TEST_EXIT_COUNT_DIFFERENT;

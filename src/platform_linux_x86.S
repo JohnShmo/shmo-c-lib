@@ -39,14 +39,14 @@ linux_system_call:
  * Loads a segment selector into gs. The thread pointer of 32-bit x86 is the base of the segment
  * in gs. The selector is the first argument, on the stack.
  */
-        .globl  linux_thread_selector_set
-        .hidden linux_thread_selector_set
-        .type   linux_thread_selector_set, %function
-linux_thread_selector_set:
+        .globl  linux_set_thread_selector
+        .hidden linux_set_thread_selector
+        .type   linux_set_thread_selector, %function
+linux_set_thread_selector:
         movl    4(%esp), %eax
         movw    %ax, %gs
         ret
-        .size   linux_thread_selector_set, . - linux_thread_selector_set
+        .size   linux_set_thread_selector, . - linux_set_thread_selector
 
 #endif
 

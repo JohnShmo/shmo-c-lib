@@ -39,49 +39,49 @@ typedef struct command_line_output {
 
 static bool32 command_line_unit_is_space(u16 unit) { return (unit == ' ') || (unit == '\t'); }
 
-static void command_line_byte_write(command_line_output* output, u32 byte) {
+static void command_line_write_byte(command_line_output* output, u32 byte) {
     if (output->bytes != NULL) {
         output->bytes[output->size] = (char)(u8)byte;
     }
     output->size += 1;
 }
 
-static void command_line_code_point_write(command_line_output* output, u32 code_point) {
+static void command_line_write_code_point(command_line_output* output, u32 code_point) {
     if (code_point < 0x80u) {
-        command_line_byte_write(output, code_point);
+        command_line_write_byte(output, code_point);
     } else if (code_point < 0x800u) {
-        command_line_byte_write(output, 0xC0u | (code_point >> 6));
-        command_line_byte_write(output, 0x80u | (code_point & 0x3Fu));
+        command_line_write_byte(output, 0xC0u | (code_point >> 6));
+        command_line_write_byte(output, 0x80u | (code_point & 0x3Fu));
     } else if (code_point < 0x10000u) {
-        command_line_byte_write(output, 0xE0u | (code_point >> 12));
-        command_line_byte_write(output, 0x80u | ((code_point >> 6) & 0x3Fu));
-        command_line_byte_write(output, 0x80u | (code_point & 0x3Fu));
+        command_line_write_byte(output, 0xE0u | (code_point >> 12));
+        command_line_write_byte(output, 0x80u | ((code_point >> 6) & 0x3Fu));
+        command_line_write_byte(output, 0x80u | (code_point & 0x3Fu));
     } else {
-        command_line_byte_write(output, 0xF0u | (code_point >> 18));
-        command_line_byte_write(output, 0x80u | ((code_point >> 12) & 0x3Fu));
-        command_line_byte_write(output, 0x80u | ((code_point >> 6) & 0x3Fu));
-        command_line_byte_write(output, 0x80u | (code_point & 0x3Fu));
+        command_line_write_byte(output, 0xF0u | (code_point >> 18));
+        command_line_write_byte(output, 0x80u | ((code_point >> 12) & 0x3Fu));
+        command_line_write_byte(output, 0x80u | ((code_point >> 6) & 0x3Fu));
+        command_line_write_byte(output, 0x80u | (code_point & 0x3Fu));
     }
 }
 
 /* Adds one unit of UTF-16 to the argument. A surrogate that has no partner gives the
  * replacement character. */
-static void command_line_unit_write(command_line_output* output, u32 unit) {
+static void command_line_write_unit(command_line_output* output, u32 unit) {
     u32 pending = output->pending;
     bool32 second = (unit >= 0xDC00u) && (unit <= 0xDFFFu);
 
     output->pending = 0;
     if ((pending != 0) && second) {
-        command_line_code_point_write(output, 0x10000u + ((pending - 0xD800u) << 10) + (unit - 0xDC00u));
+        command_line_write_code_point(output, 0x10000u + ((pending - 0xD800u) << 10) + (unit - 0xDC00u));
         return;
     }
     if (pending != 0) {
-        command_line_code_point_write(output, COMMAND_LINE_REPLACEMENT);
+        command_line_write_code_point(output, COMMAND_LINE_REPLACEMENT);
     }
     if ((unit >= 0xD800u) && (unit <= 0xDBFFu)) {
         output->pending = unit;
     } else {
-        command_line_code_point_write(output, second ? COMMAND_LINE_REPLACEMENT : unit);
+        command_line_write_code_point(output, second ? COMMAND_LINE_REPLACEMENT : unit);
     }
 }
 
@@ -90,13 +90,13 @@ static void command_line_unit_write(command_line_output* output, u32 unit) {
 static void command_line_argument_end(command_line_output* output, usize start) {
     if (output->pending != 0) {
         output->pending = 0;
-        command_line_code_point_write(output, COMMAND_LINE_REPLACEMENT);
+        command_line_write_code_point(output, COMMAND_LINE_REPLACEMENT);
     }
     if (output->strings != NULL) {
         output->strings[output->count] = string_make(output->bytes + start, output->size - start);
     }
     output->count += 1;
-    command_line_byte_write(output, 0);
+    command_line_write_byte(output, 0);
 }
 
 static void command_line_examine(command_line_output* output, const u16* text, usize size) {
@@ -109,7 +109,7 @@ static void command_line_examine(command_line_output* output, const u16* text, u
         if (text[position] == '"') {
             quoted = !quoted;
         } else {
-            command_line_unit_write(output, text[position]);
+            command_line_write_unit(output, text[position]);
         }
         position += 1;
     }
@@ -147,14 +147,14 @@ static void command_line_examine(command_line_output* output, const u16* text, u
                 backslashes /= 2;
             }
             for (usize index = 0; index < backslashes; index += 1) {
-                command_line_unit_write(output, '\\');
+                command_line_write_unit(output, '\\');
             }
 
             if ((position == size) || (!quoted && command_line_unit_is_space(text[position]))) {
                 break;
             }
             if (literal) {
-                command_line_unit_write(output, text[position]);
+                command_line_write_unit(output, text[position]);
             }
             position += 1;
         }
@@ -264,7 +264,7 @@ static bool32 command_line_byte_is_continuation(u8 byte) { return (byte & 0xC0u)
 
 /* Reads the code point of UTF-8 at the position, and moves the position after it. Gives FALSE
  * for bytes that are not correct UTF-8: an overlong form, a surrogate, or a value above U+10FFFF. */
-static bool32 command_line_code_point_read(string text, usize* position, u32* code_point) {
+static bool32 command_line_read_code_point(string text, usize* position, u32* code_point) {
     const u8* bytes = (const u8*)text.data + *position;
     usize left = text.size - *position;
     u8 first = bytes[0];
@@ -349,7 +349,7 @@ static bool32 command_line_join_name(command_line_join_output* join, string name
     while (position < name.size) {
         u32 code_point;
 
-        if (!command_line_code_point_read(name, &position, &code_point) || (code_point == 0) || (code_point == '"')) {
+        if (!command_line_read_code_point(name, &position, &code_point) || (code_point == 0) || (code_point == '"')) {
             return FALSE;
         }
         command_line_join_code_point(join, code_point);
@@ -374,7 +374,7 @@ static bool32 command_line_join_argument(command_line_join_output* join, string 
     while (position < argument.size) {
         u32 code_point;
 
-        if (!command_line_code_point_read(argument, &position, &code_point) || (code_point == 0)) {
+        if (!command_line_read_code_point(argument, &position, &code_point) || (code_point == 0)) {
             return FALSE;
         }
         if (code_point == '\\') {

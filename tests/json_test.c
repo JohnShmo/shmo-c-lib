@@ -76,7 +76,7 @@ static bool32 test_defect_is(string text, json_defect defect, usize position) {
 
     error_code_set(ERROR_CODE_NONE);
     CHECK(json_parse_size(text) == 0);
-    document = json_parse(memory_span_make(block.bytes, 0), text);
+    document = json_parse(memory_make_span(block.bytes, 0), text);
     CHECK(document.values.data == (const json_value*)block.bytes);
     CHECK(document.values.size == 0);
     CHECK(document.defect == defect);
@@ -100,7 +100,7 @@ static bool32 test_parse_failure_is(json_document document, error_code code, con
 }
 
 static bool32 test_text_is(json_document document, u32 value, string expected) {
-    string text = json_text_get(document, value);
+    string text = json_get_text(document, value);
 
     CHECK(text.data != NULL);
     return string_match(text, expected);
@@ -112,7 +112,7 @@ static bool32 test_decoded_is(json_document document, u32 value, string expected
     string text;
 
     CHECK(size == expected.size);
-    text = json_string_decode(memory_span_make(bytes, size), document, value);
+    text = json_string_decode(memory_make_span(bytes, size), document, value);
     CHECK(text.data == bytes);
     CHECK(json_string_match(document, value, expected));
     return string_match(text, expected);
@@ -158,7 +158,7 @@ static bool32 test_values_check(void) {
     for (u32 index = 0; index < ARRAY_COUNT(KINDS); index += 1) {
         const json_value* value = &document.values.data[index];
         CHECK(value->kind == (u8)KINDS[index]);
-        CHECK(json_kind_get(document, index) == KINDS[index]);
+        CHECK(json_get_kind(document, index) == KINDS[index]);
         CHECK(value->next == NEXTS[index]);
         CHECK(test_text_is(document, index, TEXTS[index]));
         CHECK(value->count == COUNTS[index]);
@@ -167,7 +167,7 @@ static bool32 test_values_check(void) {
 
     /* Each value of a scalar kind is a complete text. */
     document = test_parse(&block, STRING_LITERAL("  -0.5E+2 "));
-    CHECK((document.values.size == 1) && (json_kind_get(document, 0) == JSON_KIND_NUMBER));
+    CHECK((document.values.size == 1) && (json_get_kind(document, 0) == JSON_KIND_NUMBER));
     CHECK(test_text_is(document, 0, STRING_LITERAL("-0.5E+2")));
     document = test_parse(&block, STRING_LITERAL("[[], {}, [[]]]"));
     CHECK(document.values.size == 5);
@@ -185,30 +185,30 @@ static bool32 test_access_check(void) {
     u32 list;
 
     CHECK(document.values.data != NULL);
-    CHECK(json_kind_get(document, JSON_VALUE_NONE) == JSON_KIND_NONE);
+    CHECK(json_get_kind(document, JSON_VALUE_NONE) == JSON_KIND_NONE);
     CHECK(json_child_first(document, JSON_VALUE_NONE) == JSON_VALUE_NONE);
     CHECK(json_child_next(document, JSON_VALUE_NONE) == JSON_VALUE_NONE);
-    CHECK(json_member_find(document, JSON_VALUE_NONE, STRING_LITERAL("name")) == JSON_VALUE_NONE);
+    CHECK(json_find_member(document, JSON_VALUE_NONE, STRING_LITERAL("name")) == JSON_VALUE_NONE);
 
     /* Two members have the name "name" after the escape sequences. The first gives the value. */
-    CHECK(json_member_find(document, 0, STRING_LITERAL("name")) == 2);
-    CHECK(test_text_is(document, json_member_find(document, 0, STRING_LITERAL("name")), STRING_LITERAL("1")));
-    CHECK(json_member_find(document, 0, STRING_LITERAL("nam")) == JSON_VALUE_NONE);
-    CHECK(json_member_find(document, 0, STRING_LITERAL("names")) == JSON_VALUE_NONE);
-    CHECK(json_member_find(document, 0, STRING_LITERAL("a\nb")) == 10);
-    CHECK(json_member_find(document, 0, STRING_LITERAL("")) == JSON_VALUE_NONE);
+    CHECK(json_find_member(document, 0, STRING_LITERAL("name")) == 2);
+    CHECK(test_text_is(document, json_find_member(document, 0, STRING_LITERAL("name")), STRING_LITERAL("1")));
+    CHECK(json_find_member(document, 0, STRING_LITERAL("nam")) == JSON_VALUE_NONE);
+    CHECK(json_find_member(document, 0, STRING_LITERAL("names")) == JSON_VALUE_NONE);
+    CHECK(json_find_member(document, 0, STRING_LITERAL("a\nb")) == 10);
+    CHECK(json_find_member(document, 0, STRING_LITERAL("")) == JSON_VALUE_NONE);
 
-    list = json_member_find(document, 0, STRING_LITERAL("list"));
-    CHECK(json_kind_get(document, list) == JSON_KIND_ARRAY);
-    CHECK(json_member_find(document, list, STRING_LITERAL("list")) == JSON_VALUE_NONE);
-    CHECK(json_kind_get(document, json_child_first(document, list)) == JSON_KIND_TRUE);
-    CHECK(json_kind_get(document, json_child_next(document, json_child_first(document, list))) == JSON_KIND_FALSE);
+    list = json_find_member(document, 0, STRING_LITERAL("list"));
+    CHECK(json_get_kind(document, list) == JSON_KIND_ARRAY);
+    CHECK(json_find_member(document, list, STRING_LITERAL("list")) == JSON_VALUE_NONE);
+    CHECK(json_get_kind(document, json_child_first(document, list)) == JSON_KIND_TRUE);
+    CHECK(json_get_kind(document, json_child_next(document, json_child_first(document, list))) == JSON_KIND_FALSE);
     CHECK(json_child_next(document, json_child_next(document, json_child_first(document, list))) == JSON_VALUE_NONE);
     CHECK(json_child_first(document, json_child_first(document, list)) == JSON_VALUE_NONE);
     CHECK(json_child_first(document, 10) == JSON_VALUE_NONE);
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(json_text_get(document, JSON_VALUE_NONE).data == NULL);
+    CHECK(json_get_text(document, JSON_VALUE_NONE).data == NULL);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
     CHECK(!json_string_match(document, JSON_VALUE_NONE, STRING_LITERAL("")));
     CHECK(!json_string_match(document, 2, STRING_LITERAL("1")));
@@ -277,18 +277,18 @@ static bool32 test_string_failures_check(void) {
     CHECK(json_string_decode(SPAN_FROM_ARRAY(bytes), document, 2).data == NULL);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
     error_code_set(ERROR_CODE_NONE);
-    CHECK(json_string_decode(memory_span_make(NULL, 16), document, 1).data == NULL);
+    CHECK(json_string_decode(memory_make_span(NULL, 16), document, 1).data == NULL);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
     error_code_set(ERROR_CODE_NONE);
-    CHECK(json_string_decode(memory_span_make(bytes, 5), document, 1).data == NULL);
+    CHECK(json_string_decode(memory_make_span(bytes, 5), document, 1).data == NULL);
     CHECK(error_code_get() == ERROR_CODE_SPAN_TOO_SMALL);
     CHECK(test_guard_kept((const u8*)bytes, sizeof(bytes)));
 
     /* The characters of the value are in the text. A destination there overlaps them. */
     error_code_set(ERROR_CODE_NONE);
-    CHECK(json_string_decode(memory_span_make(text + 2, 6), document, 1).data == NULL);
+    CHECK(json_string_decode(memory_make_span(text + 2, 6), document, 1).data == NULL);
     CHECK(error_code_get() == ERROR_CODE_SPAN_OVERLAP);
-    CHECK(json_string_decode(memory_span_make(bytes, 6), document, 1).size == 6);
+    CHECK(json_string_decode(memory_make_span(bytes, 6), document, 1).size == 6);
     return TRUE;
 }
 
@@ -374,7 +374,7 @@ static bool32 test_numbers_check(void) {
 }
 
 /* Writes a number text: `head`, then the digit 0 `zeros` times, then `tail`. Gives the text. */
-static string test_long_number_make(char* bytes, const char* head, usize zeros, const char* tail) {
+static string test_make_long_number(char* bytes, const char* head, usize zeros, const char* tail) {
     string first = string_from_terminated(head);
     string last = string_from_terminated(tail);
 
@@ -411,9 +411,9 @@ static bool32 test_long_number_is(string text, bool32 passes) {
 static bool32 test_long_numbers_check(void) {
     static char bytes[TEST_LONG_DIGITS + 32];
 
-    CHECK(test_long_number_is(test_long_number_make(bytes, "1", TEST_LONG_DIGITS, "e-10000000"), TRUE));
-    CHECK(test_long_number_is(test_long_number_make(bytes, "0.", TEST_LONG_DIGITS - 1, "1e10000000"), TRUE));
-    CHECK(test_long_number_is(test_long_number_make(bytes, "1", TEST_LONG_DIGITS / 10, "e-10000000"), FALSE));
+    CHECK(test_long_number_is(test_make_long_number(bytes, "1", TEST_LONG_DIGITS, "e-10000000"), TRUE));
+    CHECK(test_long_number_is(test_make_long_number(bytes, "0.", TEST_LONG_DIGITS - 1, "1e10000000"), TRUE));
+    CHECK(test_long_number_is(test_make_long_number(bytes, "1", TEST_LONG_DIGITS / 10, "e-10000000"), FALSE));
     return TRUE;
 }
 
@@ -528,15 +528,15 @@ static bool32 test_failures_check(void) {
 #endif
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_parse_failure_is(json_parse(memory_span_make(NULL, total), text), ERROR_CODE_ARGUMENT_INVALID, &block));
+    CHECK(test_parse_failure_is(json_parse(memory_make_span(NULL, total), text), ERROR_CODE_ARGUMENT_INVALID, &block));
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_parse_failure_is(json_parse(memory_span_make(block.bytes, total - 1), text), ERROR_CODE_SPAN_TOO_SMALL,
+    CHECK(test_parse_failure_is(json_parse(memory_make_span(block.bytes, total - 1), text), ERROR_CODE_SPAN_TOO_SMALL,
                                 &block));
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_parse_failure_is(json_parse(memory_span_make(block.bytes, 0), text), ERROR_CODE_SPAN_TOO_SMALL, &block));
+    CHECK(test_parse_failure_is(json_parse(memory_make_span(block.bytes, 0), text), ERROR_CODE_SPAN_TOO_SMALL, &block));
     for (usize offset = 1; offset < COMPILER_ALIGN_OF(json_value); offset += 1) {
         error_code_set(ERROR_CODE_NONE);
-        CHECK(test_parse_failure_is(json_parse(memory_span_make(block.bytes + offset, total), text),
+        CHECK(test_parse_failure_is(json_parse(memory_make_span(block.bytes + offset, total), text),
                                     ERROR_CODE_SPAN_MISALIGNED, &block));
     }
     return TRUE;
@@ -553,12 +553,12 @@ static bool32 test_overlap_check(void) {
     text = string_make((const char*)block.bytes, 6);
     total = json_parse_size(text);
     error_code_set(ERROR_CODE_NONE);
-    document = json_parse(memory_span_make(block.bytes, total), text);
+    document = json_parse(memory_make_span(block.bytes, total), text);
     CHECK((document.values.data == NULL) && (error_code_get() == ERROR_CODE_SPAN_OVERLAP));
     CHECK(memory_match(block.bytes, "[1, 2]", 6));
 
     /* A destination directly after the text does not overlap it. */
-    document = json_parse(memory_span_make(block.values + 1, total), text);
+    document = json_parse(memory_make_span(block.values + 1, total), text);
     CHECK((document.values.data != NULL) && (document.values.size == 3));
     CHECK(memory_match(block.bytes, "[1, 2]", 6));
     return TRUE;
@@ -582,7 +582,7 @@ static bool32 test_writer_check(void) {
     string text;
     json_document document;
 
-    CHECK(arena_mark_get(&memory) == 0);
+    CHECK(arena_get_mark(&memory) == 0);
     json_write_object_start(&writer);
     json_write_name(&writer, STRING_LITERAL("a"));
     json_write_array_start(&writer);
@@ -615,7 +615,7 @@ static bool32 test_writer_check(void) {
 
     CHECK(text.data == (const char*)storage);
     CHECK(string_match(text, expected));
-    CHECK(arena_mark_get(&memory) == text.size);
+    CHECK(arena_get_mark(&memory) == text.size);
     document = test_parse(&block, text);
     CHECK((document.values.data != NULL) && (document.defect == JSON_DEFECT_NONE));
 
@@ -639,7 +639,7 @@ static bool32 test_writer_failure_is(json_writer* writer, const arena* memory, u
     CHECK(json_writer_end(writer).data == NULL);
     CHECK(error_code_get() == code);
     CHECK(writer->failure == code);
-    return arena_mark_get(memory) == mark;
+    return arena_get_mark(memory) == mark;
 }
 
 static bool32 test_writer_failures_check(void) {
@@ -660,7 +660,7 @@ static bool32 test_writer_failures_check(void) {
 
     /* The writer starts at the mark of the arena, and a failure gives back only its own bytes. */
     CHECK(arena_allocate(&memory, 3, 1) != NULL);
-    mark = arena_mark_get(&memory);
+    mark = arena_get_mark(&memory);
 
     writer = json_writer_start(&memory);
     error_code_set(ERROR_CODE_NONE);
@@ -788,7 +788,7 @@ static bool32 test_writer_failures_check(void) {
     for (usize limit = 0; limit <= size; limit += 1) {
         string text;
 
-        memory = arena_make(memory_span_make(block, limit));
+        memory = arena_make(memory_make_span(block, limit));
         writer = json_writer_start(&memory);
         json_write_array_start(&writer);
         json_write_string(&writer, STRING_LITERAL("a\n\x01"));
@@ -1143,7 +1143,7 @@ static bool32 test_fuzz_reference_check(void) {
         }
         test_reference_parse(&reference, string_make(text, size));
         total = json_parse_size(string_make(text, size));
-        document = json_parse(memory_span_make(block.bytes, total), string_make(text, size));
+        document = json_parse(memory_make_span(block.bytes, total), string_make(text, size));
 
         CHECK(document.values.data != NULL);
         CHECK(document.defect == reference.defect);
@@ -1153,7 +1153,7 @@ static bool32 test_fuzz_reference_check(void) {
             CHECK(total == (reference.count * sizeof(json_value)));
             CHECK(document.values.data[0].size <= size);
             error_code_set(ERROR_CODE_NONE);
-            CHECK(json_parse(memory_span_make(block.bytes, total - 1), string_make(text, size)).values.data == NULL);
+            CHECK(json_parse(memory_make_span(block.bytes, total - 1), string_make(text, size)).values.data == NULL);
             CHECK(error_code_get() == ERROR_CODE_SPAN_TOO_SMALL);
             passed += 1;
         } else {
@@ -1319,7 +1319,7 @@ static bool32 test_fuzz_round_trip_check(void) {
         for (u32 index = 0; index < tree.count; index += 1) {
             const test_written* item = &tree.written[index];
 
-            CHECK(json_kind_get(document, index) == item->kind);
+            CHECK(json_get_kind(document, index) == item->kind);
             if ((item->kind == JSON_KIND_ARRAY) || (item->kind == JSON_KIND_OBJECT)) {
                 CHECK(document.values.data[index].count == item->count);
             } else if (item->kind == JSON_KIND_STRING) {

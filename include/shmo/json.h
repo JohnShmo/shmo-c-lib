@@ -150,7 +150,7 @@ SHMO_API json_document json_parse(span destination, string text);
  * @param value The index of a value of the document, or `JSON_VALUE_NONE`.
  * @return The kind, or `JSON_KIND_NONE` for `JSON_VALUE_NONE`.
  */
-SHMO_API json_kind json_kind_get(json_document document, u32 value);
+SHMO_API json_kind json_get_kind(json_document document, u32 value);
 
 /**
  * Gives the first child of an array or of an object.
@@ -180,7 +180,7 @@ SHMO_API u32 json_child_next(json_document document, u32 value);
  * @return The index of the value of the member, or `JSON_VALUE_NONE`. A value that is not an
  *         object has no members.
  */
-SHMO_API u32 json_member_find(json_document document, u32 object, string name);
+SHMO_API u32 json_find_member(json_document document, u32 object, string name);
 
 /**
  * Gives the text of a value, as the document contains it. A string includes its quotation marks
@@ -192,7 +192,7 @@ SHMO_API u32 json_member_find(json_document document, u32 object, string name);
  * @param value The index of a value of the document.
  * @return The bytes of the value in the text, or a `string` that has `NULL` data on failure.
  */
-SHMO_API string json_text_get(json_document document, u32 value);
+SHMO_API string json_get_text(json_document document, u32 value);
 
 /**
  * Compares the characters of a string value with a text.
@@ -408,7 +408,7 @@ SHMO_API void json_write_null(json_writer* writer);
 
 /**
  * Writes a value that is already JSON text, with no change. The value of a document that
- * `json_text_get` gives is an example.
+ * `json_get_text` gives is an example.
  *
  * The failures are the failures of `json_write_object_start`. A text that is not exactly one
  * correct JSON value also gives `ERROR_CODE_ARGUMENT_INVALID`. White space before and after the

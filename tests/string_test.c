@@ -249,7 +249,7 @@ static bool32 test_find_agrees(string text, string pattern) {
 }
 
 /* Writes the bits of a number as the letters `a` and `b`. Gives the text. */
-static string test_letters_make(char* bytes, u32 bits, usize size) {
+static string test_make_letters(char* bytes, u32 bits, usize size) {
     for (usize index = 0; index < size; index += 1) {
         bytes[index] = (char)('a' + ((bits >> index) & 1u));
     }
@@ -268,11 +268,11 @@ static bool32 test_find_long_check(void) {
 
     for (usize pattern_size = 1; pattern_size <= 7; pattern_size += 1) {
         for (u32 pattern_bits = 0; pattern_bits < (1u << pattern_size); pattern_bits += 1) {
-            string pattern = test_letters_make(pattern_bytes, pattern_bits, pattern_size);
+            string pattern = test_make_letters(pattern_bytes, pattern_bits, pattern_size);
 
             for (usize text_size = 0; text_size <= 10; text_size += 1) {
                 for (u32 text_bits = 0; text_bits < (1u << text_size); text_bits += 1) {
-                    CHECK(test_find_agrees(test_letters_make(text_bytes, text_bits, text_size), pattern));
+                    CHECK(test_find_agrees(test_make_letters(text_bytes, text_bits, text_size), pattern));
                 }
             }
         }
@@ -422,21 +422,21 @@ static bool32 test_copy_check(void) {
     CHECK(result.data == block);
     CHECK(test_string_is(result, "copy me"));
     CHECK(block[7] == '#');
-    result = string_copy(memory_span_make(block, 7), text);
+    result = string_copy(memory_make_span(block, 7), text);
     CHECK(test_string_is(result, "copy me"));
     result = string_copy(destination, string_make(NULL, 0));
     CHECK(result.data == block);
     CHECK(result.size == 0);
-    result = string_copy(memory_span_make(block, 0), string_make(NULL, 0));
+    result = string_copy(memory_make_span(block, 0), string_make(NULL, 0));
     CHECK(result.data == block);
     CHECK(result.size == 0);
     CHECK(error_code_get() == ERROR_CODE_NONE);
 
     memory_fill(block, '#', sizeof(block));
-    CHECK(test_failure_is(string_copy(memory_span_make(block, 6), text), ERROR_CODE_SPAN_TOO_SMALL));
+    CHECK(test_failure_is(string_copy(memory_make_span(block, 6), text), ERROR_CODE_SPAN_TOO_SMALL));
     CHECK(block[0] == '#');
-    CHECK(test_failure_is(string_copy(memory_span_make(NULL, 0), text), ERROR_CODE_ARGUMENT_INVALID));
-    CHECK(test_failure_is(string_copy(memory_span_make(NULL, 0), string_make(NULL, 0)), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(string_copy(memory_make_span(NULL, 0), text), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(string_copy(memory_make_span(NULL, 0), string_make(NULL, 0)), ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(string_copy(destination, string_make(NULL, 3)), ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
     return TRUE;
@@ -460,7 +460,7 @@ static bool32 test_case_check(void) {
     CHECK(error_code_get() == ERROR_CODE_NONE);
 
     CHECK(test_failure_is(string_to_upper(destination, text), ERROR_CODE_SPAN_TOO_SMALL));
-    CHECK(test_failure_is(string_to_lower(memory_span_make(NULL, 16), word), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(string_to_lower(memory_make_span(NULL, 16), word), ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(string_to_lower(destination, string_make(NULL, 1)), ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
     return TRUE;
@@ -480,19 +480,19 @@ static bool32 test_terminated_check(void) {
     CHECK(block[7] == '\0');
     CHECK(string_match(string_from_terminated(result), text));
     memory_fill(block, '#', sizeof(block));
-    result = string_to_terminated(memory_span_make(block, 1), string_make(NULL, 0));
+    result = string_to_terminated(memory_make_span(block, 1), string_make(NULL, 0));
     CHECK(result == block);
     CHECK(block[0] == '\0');
     CHECK(block[1] == '#');
     CHECK(error_code_get() == ERROR_CODE_NONE);
 
     memory_fill(block, '#', sizeof(block));
-    CHECK(string_to_terminated(memory_span_make(block, 7), text) == NULL);
+    CHECK(string_to_terminated(memory_make_span(block, 7), text) == NULL);
     CHECK(error_code_get() == ERROR_CODE_SPAN_TOO_SMALL);
     CHECK(block[0] == '#');
-    CHECK(string_to_terminated(memory_span_make(NULL, 8), text) == NULL);
+    CHECK(string_to_terminated(memory_make_span(NULL, 8), text) == NULL);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
-    CHECK(string_to_terminated(memory_span_make(block, 0), string_make(NULL, 0)) == NULL);
+    CHECK(string_to_terminated(memory_make_span(block, 0), string_make(NULL, 0)) == NULL);
     CHECK(error_code_get() == ERROR_CODE_SPAN_TOO_SMALL);
     error_code_set(ERROR_CODE_NONE);
     return TRUE;
@@ -529,13 +529,13 @@ static bool32 test_concatenate_check(void) {
     /* Each half of the destination must move to the position of the other half. */
     result = string_copy(destination, STRING_LITERAL("12345678"));
     CHECK(test_failure_is(
-        string_concatenate(memory_span_make(block, 8), string_slice(result, 4, 8), string_slice(result, 0, 4)),
+        string_concatenate(memory_make_span(block, 8), string_slice(result, 4, 8), string_slice(result, 0, 4)),
         ERROR_CODE_SPAN_OVERLAP));
     CHECK(test_string_is(result, "12345678"));
     CHECK(
-        test_failure_is(string_concatenate(memory_span_make(block, 8), STRING_LITERAL("left"), STRING_LITERAL("right")),
+        test_failure_is(string_concatenate(memory_make_span(block, 8), STRING_LITERAL("left"), STRING_LITERAL("right")),
                         ERROR_CODE_SPAN_TOO_SMALL));
-    CHECK(test_failure_is(string_concatenate(memory_span_make(NULL, 0), none, none), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(string_concatenate(memory_make_span(NULL, 0), none, none), ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(string_concatenate(destination, string_make(NULL, 2), none), ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(string_concatenate(destination, none, string_make(NULL, 2)), ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
@@ -579,9 +579,9 @@ static bool32 test_join_check(void) {
     CHECK(test_string_is(result, "ab :: cd"));
     CHECK(error_code_get() == ERROR_CODE_NONE);
 
-    CHECK(test_failure_is(string_join(memory_span_make(block, 19), TEST_WORDS, 3, STRING_LITERAL(", ")),
+    CHECK(test_failure_is(string_join(memory_make_span(block, 19), TEST_WORDS, 3, STRING_LITERAL(", ")),
                           ERROR_CODE_SPAN_TOO_SMALL));
-    CHECK(test_failure_is(string_join(memory_span_make(NULL, 32), TEST_WORDS, 3, none), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(string_join(memory_make_span(NULL, 32), TEST_WORDS, 3, none), ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(string_join(destination, NULL, 2, none), ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(string_join(destination, TEST_WORDS, 3, string_make(NULL, 1)), ERROR_CODE_ARGUMENT_INVALID));
     moved[0] = STRING_LITERAL("valid");
@@ -594,7 +594,7 @@ static bool32 test_join_check(void) {
     moved[0] = STRING_LITERAL("first");
     moved[1] = STRING_LITERAL("second");
     CHECK(
-        test_failure_is(string_join(memory_span_make(moved, sizeof(moved)), moved, 2, none), ERROR_CODE_SPAN_OVERLAP));
+        test_failure_is(string_join(memory_make_span(moved, sizeof(moved)), moved, 2, none), ERROR_CODE_SPAN_OVERLAP));
     CHECK(test_string_is(moved[0], "first"));
     CHECK(test_string_is(moved[1], "second"));
     error_code_set(ERROR_CODE_NONE);
@@ -625,7 +625,7 @@ static bool32 test_repeat_check(void) {
     CHECK(error_code_get() == ERROR_CODE_NONE);
 
     CHECK(test_failure_is(string_repeat(destination, STRING_LITERAL("abc"), 6), ERROR_CODE_SPAN_TOO_SMALL));
-    CHECK(test_failure_is(string_repeat(memory_span_make(NULL, 0), none, 0), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(string_repeat(memory_make_span(NULL, 0), none, 0), ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(string_repeat(destination, string_make(NULL, 1), 2), ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
     return TRUE;
@@ -688,18 +688,18 @@ static bool32 test_replace_check(void) {
      * pattern is after the result but in the bytes that the string then has. */
     result = string_copy(destination, STRING_LITERAL("a-b-c-dx.-"));
     CHECK(test_failure_is(
-        string_replace(memory_span_make(block + 2, 10), string_slice(result, 0, 8), string_slice(result, 9, 10), none),
+        string_replace(memory_make_span(block + 2, 10), string_slice(result, 0, 8), string_slice(result, 9, 10), none),
         ERROR_CODE_SPAN_OVERLAP));
     CHECK(test_string_is(result, "a-b-c-dx.-"));
     error_code_set(ERROR_CODE_NONE);
-    result = string_replace(memory_span_make(block + 2, 10), string_slice(result, 0, 8), STRING_LITERAL("-"), none);
+    result = string_replace(memory_make_span(block + 2, 10), string_slice(result, 0, 8), STRING_LITERAL("-"), none);
     CHECK(result.data == block + 2);
     CHECK(test_string_is(result, "abcdx"));
     CHECK(error_code_get() == ERROR_CODE_NONE);
 
-    CHECK(test_failure_is(string_replace(memory_span_make(block, 10), text, STRING_LITERAL("-"), STRING_LITERAL("::")),
+    CHECK(test_failure_is(string_replace(memory_make_span(block, 10), text, STRING_LITERAL("-"), STRING_LITERAL("::")),
                           ERROR_CODE_SPAN_TOO_SMALL));
-    CHECK(test_failure_is(string_replace(memory_span_make(NULL, 24), text, STRING_LITERAL("-"), none),
+    CHECK(test_failure_is(string_replace(memory_make_span(NULL, 24), text, STRING_LITERAL("-"), none),
                           ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(string_replace(destination, text, none, STRING_LITERAL("y")), ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(string_replace(destination, text, STRING_LITERAL(""), STRING_LITERAL("y")),
@@ -853,7 +853,7 @@ static bool32 test_single_case_check(test_operation operation, usize source, usi
     }
 
     text = string_make(area.bytes + source, size);
-    destination = memory_span_make(area.bytes + target, needed);
+    destination = memory_make_span(area.bytes + target, needed);
     switch (operation) {
         case TEST_OPERATION_COPY:
             CHECK(string_copy_size(text) == needed);
@@ -951,7 +951,7 @@ static bool32 test_join_case_check(const usize* starts, const usize* sizes, usiz
 
     error_code_set(ERROR_CODE_NONE);
     CHECK(string_join_size(parts, count, separator) == total);
-    result = string_join(memory_span_make(area.bytes + target, total), parts, count, separator);
+    result = string_join(memory_make_span(area.bytes + target, total), parts, count, separator);
     if (forward || backward) {
         CHECK(result.data == area.bytes + target);
         CHECK(result.size == total);
@@ -1060,7 +1060,7 @@ static bool32 test_replace_case_check(usize source, usize size, usize target, us
     text = string_make(area.bytes + source, size);
     error_code_set(ERROR_CODE_NONE);
     CHECK(string_replace_size(text, pattern, replacement) == total);
-    result = string_replace(memory_span_make(area.bytes + target, capacity), text, pattern, replacement);
+    result = string_replace(memory_make_span(area.bytes + target, capacity), text, pattern, replacement);
     if (possible) {
         CHECK(result.data == area.bytes + target);
         CHECK(result.size == total);
@@ -1179,7 +1179,7 @@ static bool32 test_list_from_terminated_check(void) {
     CHECK(string_list_from_terminated_size(NULL, 0) == 0);
 
     /* The destination has exactly the size that the size function gives. */
-    list = string_list_from_terminated(memory_span_make(block.bytes, total), TEXTS, TEST_LIST_COUNT);
+    list = string_list_from_terminated(memory_make_span(block.bytes, total), TEXTS, TEST_LIST_COUNT);
     CHECK((list.data == block.strings) && (list.size == TEST_LIST_COUNT));
     CHECK((list.data[0].data == TEXTS[0]) && (list.data[0].size == 5));
     CHECK((list.data[1].data == TEXTS[1]) && (list.data[1].size == 0));
@@ -1188,9 +1188,9 @@ static bool32 test_list_from_terminated_check(void) {
     CHECK(test_list_block_is_guard(&block, total));
 
     /* A list that has no strings has the data of the destination. */
-    list = string_list_from_terminated(memory_span_make(block.bytes, 0), NULL, 0);
+    list = string_list_from_terminated(memory_make_span(block.bytes, 0), NULL, 0);
     CHECK((list.data == block.strings) && (list.size == 0));
-    list = string_list_from_terminated(memory_span_make(block.bytes, 0), TEXTS, 0);
+    list = string_list_from_terminated(memory_make_span(block.bytes, 0), TEXTS, 0);
     CHECK((list.data == block.strings) && (list.size == 0));
 
     /* A function that succeeds does not change the error code. */
@@ -1224,14 +1224,14 @@ static bool32 test_list_failure_check(void) {
                                ERROR_CODE_SIZE_OVERFLOW));
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_list_failure_is(string_list_from_terminated(memory_span_make(NULL, total), TEXTS, 2),
+    CHECK(test_list_failure_is(string_list_from_terminated(memory_make_span(NULL, total), TEXTS, 2),
                                ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
-    CHECK(test_list_failure_is(string_list_from_terminated(memory_span_make(block.bytes, total - 1), TEXTS, 2),
+    CHECK(test_list_failure_is(string_list_from_terminated(memory_make_span(block.bytes, total - 1), TEXTS, 2),
                                ERROR_CODE_SPAN_TOO_SMALL));
     for (usize offset = 1; offset < COMPILER_ALIGN_OF(string); offset += 1) {
         error_code_set(ERROR_CODE_NONE);
-        CHECK(test_list_failure_is(string_list_from_terminated(memory_span_make(block.bytes + offset, total), TEXTS, 2),
+        CHECK(test_list_failure_is(string_list_from_terminated(memory_make_span(block.bytes + offset, total), TEXTS, 2),
                                    ERROR_CODE_SPAN_MISALIGNED));
     }
     CHECK(test_list_block_is_guard(&block, 0));
@@ -1254,7 +1254,7 @@ static bool32 test_list_overlap_check(void) {
         block.texts[start + 1] = "b";
         saved = block;
         error_code_set(ERROR_CODE_NONE);
-        list = string_list_from_terminated(memory_span_make(block.bytes, total), block.texts + start, 2);
+        list = string_list_from_terminated(memory_make_span(block.bytes, total), block.texts + start, 2);
         CHECK(test_list_failure_is(list, ERROR_CODE_SPAN_OVERLAP));
         CHECK(memory_match(block.bytes, saved.bytes, sizeof(block.bytes)));
     }
@@ -1275,7 +1275,7 @@ static bool32 test_list_overlap_check(void) {
         saved = block;
         outside[1] = block.bytes + start;
         error_code_set(ERROR_CODE_NONE);
-        list = string_list_from_terminated(memory_span_make(block.bytes + first, total), outside, 2);
+        list = string_list_from_terminated(memory_make_span(block.bytes + first, total), outside, 2);
         if (overlap) {
             CHECK(test_list_failure_is(list, ERROR_CODE_SPAN_OVERLAP));
             CHECK(memory_match(block.bytes, saved.bytes, sizeof(block.bytes)));
@@ -1360,17 +1360,17 @@ static bool32 test_numbers_check(void) {
     CHECK(string_from_i64_size(I64_MIN) == STRING_NUMBER_SIZE_MAX);
 
     /* The result starts at the first byte of the destination, and a destination of the exact size is sufficient. */
-    CHECK(string_from_u64(memory_span_make(digits, 3), 123).data == digits);
+    CHECK(string_from_u64(memory_make_span(digits, 3), 123).data == digits);
 
     /* A destination that is too small stays the same. */
     memory_fill(digits, 'x', sizeof(digits));
     error_code_set(ERROR_CODE_NONE);
-    CHECK(string_from_u64(memory_span_make(digits, 2), 123).data == NULL);
+    CHECK(string_from_u64(memory_make_span(digits, 2), 123).data == NULL);
     CHECK(error_code_get() == ERROR_CODE_SPAN_TOO_SMALL);
-    CHECK(string_from_i64(memory_span_make(digits, 2), -12).data == NULL);
+    CHECK(string_from_i64(memory_make_span(digits, 2), -12).data == NULL);
     CHECK((digits[0] == 'x') && (digits[1] == 'x'));
     error_code_set(ERROR_CODE_NONE);
-    CHECK(string_from_i64(memory_span_make(NULL, 8), 5).data == NULL);
+    CHECK(string_from_i64(memory_make_span(NULL, 8), 5).data == NULL);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
     error_code_set(ERROR_CODE_NONE);
     return TRUE;

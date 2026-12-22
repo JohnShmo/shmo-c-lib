@@ -39,7 +39,7 @@ static u8* test_start(void) {
 /* Gives an arena for a part of the test block, with each byte of the block set to the guard value. */
 static arena test_arena_prepare(usize offset, usize size) {
     memory_fill(test_bytes, TEST_GUARD, sizeof(test_bytes));
-    return arena_make(memory_span_make(test_start() + offset, size));
+    return arena_make(memory_make_span(test_start() + offset, size));
 }
 
 /* Tells if each byte of a part is zero. */
@@ -77,7 +77,7 @@ static arena test_reserved_prepare(usize size, usize limit) {
     memory_fill(test_reserved, TEST_GUARD, sizeof(test_reserved));
     test_commit_count = 0;
     test_commit_limit = limit;
-    return arena_make_reserved(memory_span_make(test_reserved, size), test_commit);
+    return arena_make_reserved(memory_make_span(test_reserved, size), test_commit);
 }
 
 /* Tells if the calls of the commit function got these sizes. */
@@ -97,13 +97,13 @@ static bool32 test_make(void) {
     arena memory = test_arena_prepare(0, 100);
 
     CHECK(test_arena_is(&memory, test_start(), 100, 0));
-    CHECK(arena_mark_get(&memory) == 0);
+    CHECK(arena_get_mark(&memory) == 0);
 
     /* The arena has no reserved block and no commit function. */
     CHECK((memory.reserved == 0) && (memory.commit == NULL));
 
     /* A block that has no data gives an arena that has no bytes. */
-    memory = arena_make(memory_span_make(NULL, 100));
+    memory = arena_make(memory_make_span(NULL, 100));
     CHECK(test_arena_is(&memory, NULL, 0, 0));
     CHECK((memory.reserved == 0) && (memory.commit == NULL));
     return TRUE;
@@ -240,7 +240,7 @@ static bool32 test_full(void) {
 static bool32 test_arguments(void) {
     static const usize ALIGNMENTS[] = {0, 3, 6, 12, 24, USIZE_MAX};
     arena memory = test_arena_prepare(0, 64);
-    arena empty = arena_make(memory_span_make(NULL, 0));
+    arena empty = arena_make(memory_make_span(NULL, 0));
 
     error_code_set(ERROR_CODE_NONE);
     CHECK((arena_allocate(NULL, 1, 1) == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
@@ -288,7 +288,7 @@ static bool32 test_arrays(void) {
 /* A part with no initial bytes keeps the bytes of an earlier part. Its failures are those of a usual part. */
 static bool32 test_uninitialized(void) {
     arena memory = test_arena_prepare(0, 64);
-    usize mark = arena_mark_get(&memory);
+    usize mark = arena_get_mark(&memory);
     u8* first = (u8*)arena_allocate(&memory, 8, 1);
     u8* again;
     u32* numbers;
@@ -317,7 +317,7 @@ static bool32 test_uninitialized(void) {
 static bool32 test_reset(void) {
     arena memory = test_arena_prepare(0, 64);
     u8* first = (u8*)arena_allocate(&memory, 4, 1);
-    usize mark = arena_mark_get(&memory);
+    usize mark = arena_get_mark(&memory);
     u8* second = (u8*)arena_allocate(&memory, 20, 4);
     u8* again;
 
@@ -336,7 +336,7 @@ static bool32 test_reset(void) {
     CHECK(first[3] == 0x22);
 
     arena_reset(&memory, 0);
-    CHECK(arena_mark_get(&memory) == 0);
+    CHECK(arena_get_mark(&memory) == 0);
     CHECK(arena_allocate(&memory, 64, 1) == first);
     return TRUE;
 }
@@ -352,7 +352,7 @@ static bool32 test_reserved_make(void) {
     CHECK(test_commit_count == 0);
 
     /* A block that has no data gives an arena that has no bytes. */
-    memory = arena_make_reserved(memory_span_make(NULL, 100), test_commit);
+    memory = arena_make_reserved(memory_make_span(NULL, 100), test_commit);
     CHECK(test_arena_is(&memory, NULL, 0, 0));
     CHECK(memory.reserved == 0);
     return TRUE;
@@ -458,7 +458,7 @@ static bool32 test_reserved_refused(void) {
     CHECK(test_commit_count == 6);
 
     /* An arena that has no commit function cannot make bytes usable. */
-    memory = arena_make_reserved(memory_span_make(test_reserved, TEST_RESERVED_SIZE), NULL);
+    memory = arena_make_reserved(memory_make_span(test_reserved, TEST_RESERVED_SIZE), NULL);
     CHECK(arena_allocate(&memory, 0, 1) == test_reserved);
     error_code_set(ERROR_CODE_NONE);
     CHECK((arena_allocate(&memory, 1, 1) == NULL) && (error_code_get() == ERROR_CODE_ARENA_FULL));

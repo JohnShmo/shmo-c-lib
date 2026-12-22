@@ -67,25 +67,25 @@ static bool32 test_find_path_check(void) {
     static char bytes[PLATFORM_PATH_SIZE_MAX];
     string found;
 
-    CHECK(platform_program_find_size(test_path) == test_path.size);
-    found = platform_program_find(SPAN_FROM_ARRAY(bytes), test_path);
+    CHECK(platform_find_program_size(test_path) == test_path.size);
+    found = platform_find_program(SPAN_FROM_ARRAY(bytes), test_path);
     CHECK(string_match(found, test_path));
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(platform_program_find_size(STRING_LITERAL("missing/directory/tool")) == PLATFORM_SIZE_INVALID);
+    CHECK(platform_find_program_size(STRING_LITERAL("missing/directory/tool")) == PLATFORM_SIZE_INVALID);
     CHECK(error_code_get() == ERROR_CODE_FILE_NOT_FOUND);
     error_code_set(ERROR_CODE_NONE);
-    found = platform_program_find(SPAN_FROM_ARRAY(bytes), STRING_LITERAL("missing/directory/tool"));
+    found = platform_find_program(SPAN_FROM_ARRAY(bytes), STRING_LITERAL("missing/directory/tool"));
     CHECK((found.data == NULL) && (error_code_get() == ERROR_CODE_FILE_NOT_FOUND));
 
     error_code_set(ERROR_CODE_NONE);
-    found = platform_program_find(memory_span_make(NULL, sizeof(bytes)), test_path);
+    found = platform_find_program(memory_make_span(NULL, sizeof(bytes)), test_path);
     CHECK((found.data == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
-    found = platform_program_find(memory_span_make(bytes, test_path.size - 1), test_path);
+    found = platform_find_program(memory_make_span(bytes, test_path.size - 1), test_path);
     CHECK((found.data == NULL) && (error_code_get() == ERROR_CODE_SPAN_TOO_SMALL));
     error_code_set(ERROR_CODE_NONE);
-    found = platform_program_find(SPAN_FROM_ARRAY(bytes), STRING_LITERAL(""));
+    found = platform_find_program(SPAN_FROM_ARRAY(bytes), STRING_LITERAL(""));
     CHECK((found.data == NULL) && (error_code_get() == ERROR_CODE_PATH_INVALID));
     return TRUE;
 }
@@ -96,17 +96,17 @@ static bool32 test_find_search_check(void) {
     string found;
 
 #if PLATFORM_OS_WINDOWS
-    found = platform_program_find(SPAN_FROM_ARRAY(bytes), STRING_LITERAL("cmd"));
+    found = platform_find_program(SPAN_FROM_ARRAY(bytes), STRING_LITERAL("cmd"));
     CHECK(found.data != NULL);
     CHECK(string_ends_with(found, STRING_LITERAL("/cmd.exe")) || string_ends_with(found, STRING_LITERAL("/CMD.EXE")));
 #else
-    found = platform_program_find(SPAN_FROM_ARRAY(bytes), STRING_LITERAL("sh"));
+    found = platform_find_program(SPAN_FROM_ARRAY(bytes), STRING_LITERAL("sh"));
     CHECK(found.data != NULL);
     CHECK(string_ends_with(found, STRING_LITERAL("/sh")));
 #endif
 
     error_code_set(ERROR_CODE_NONE);
-    found = platform_program_find(SPAN_FROM_ARRAY(bytes), STRING_LITERAL("shmo-no-such-program"));
+    found = platform_find_program(SPAN_FROM_ARRAY(bytes), STRING_LITERAL("shmo-no-such-program"));
     CHECK((found.data == NULL) && (error_code_get() == ERROR_CODE_FILE_NOT_FOUND));
     return TRUE;
 }
@@ -141,13 +141,13 @@ static bool32 test_child_failures_check(void) {
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
 
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(memory_span_make(NULL, size), test_path, none);
+    child = platform_child_start(memory_make_span(NULL, size), test_path, none);
     CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(memory_span_make(test_memory.bytes, size - 1), test_path, none);
+    child = platform_child_start(memory_make_span(test_memory.bytes, size - 1), test_path, none);
     CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SPAN_TOO_SMALL));
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(memory_span_make(test_memory.bytes + 1, size), test_path, none);
+    child = platform_child_start(memory_make_span(test_memory.bytes + 1, size), test_path, none);
     CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SPAN_MISALIGNED));
 
     /* A file that does not exist, and a directory. */
@@ -199,11 +199,11 @@ static bool32 test_arguments_make_check(void) {
 
     CHECK(test_child_arguments.size >= 1);
     error_code_set(ERROR_CODE_NONE);
-    made = platform_process_arguments_make(-1, NULL);
+    made = platform_make_process_arguments(-1, NULL);
     CHECK((made.data == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
 #if PLATFORM_OS_WINDOWS
     /* Windows divides the command line of the process. */
-    made = platform_process_arguments_make(0, NULL);
+    made = platform_make_process_arguments(0, NULL);
     CHECK(made.size == test_child_arguments.size);
     for (usize index = 0; index < made.size; index += 1) {
         CHECK(string_match(made.data[index], test_child_arguments.data[index]));
@@ -212,16 +212,16 @@ static bool32 test_arguments_make_check(void) {
     {
         static const char* const TEXTS[] = {"tool", "a b", "", "\xC3\xA9"};
 
-        made = platform_process_arguments_make(ARRAY_COUNT(TEXTS), TEXTS);
+        made = platform_make_process_arguments(ARRAY_COUNT(TEXTS), TEXTS);
         CHECK(made.size == ARRAY_COUNT(TEXTS));
         for (usize index = 0; index < made.size; index += 1) {
             CHECK(string_match(made.data[index], string_from_terminated(TEXTS[index])));
         }
         error_code_set(ERROR_CODE_NONE);
-        made = platform_process_arguments_make(1, NULL);
+        made = platform_make_process_arguments(1, NULL);
         CHECK((made.data == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
         error_code_set(ERROR_CODE_NONE);
-        made = platform_process_arguments_make(PLATFORM_ARGUMENT_COUNT_MAX + 1, TEXTS);
+        made = platform_make_process_arguments(PLATFORM_ARGUMENT_COUNT_MAX + 1, TEXTS);
         CHECK((made.data == NULL) && (error_code_get() == ERROR_CODE_ARGUMENTS_TOO_MANY));
     }
 #endif
@@ -272,7 +272,7 @@ i32 main(string_list args) {
             return io_print(STRING_LITERAL("the child writes this line\n")) ? 0 : 1;
         }
     }
-    test_path = platform_process_path_get(SPAN_FROM_ARRAY(test_path_bytes));
+    test_path = platform_get_process_path(SPAN_FROM_ARRAY(test_path_bytes));
     if (test_path.data == NULL) {
         return (i32)ARRAY_COUNT(TESTS) + 1;
     }

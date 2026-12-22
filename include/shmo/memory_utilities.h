@@ -20,7 +20,7 @@ typedef struct span {
 } span;
 
 /** Gives a `span` that contains all bytes of an array. The argument must not be a pointer. */
-#define SPAN_FROM_ARRAY(Array) memory_span_make((Array), sizeof(Array))
+#define SPAN_FROM_ARRAY(Array) memory_make_span((Array), sizeof(Array))
 
 /**
  * Makes a `span` from its parts.
@@ -29,7 +29,7 @@ typedef struct span {
  * @param size The number of bytes.
  * @return The `span`.
  */
-static inline span memory_span_make(void* data, usize size) {
+static inline span memory_make_span(void* data, usize size) {
     span result;
 
     result.data = data;

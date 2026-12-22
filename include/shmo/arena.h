@@ -159,13 +159,13 @@ SHMO_API void* arena_allocate_array_uninitialized(arena* self, usize count, usiz
  * @param arena The arena.
  * @return The mark.
  */
-SHMO_API usize arena_mark_get(const arena* self);
+SHMO_API usize arena_get_mark(const arena* self);
 
 /**
  * Makes free each part that an arena gave after a mark.
  *
  * @param arena The arena.
- * @param mark A mark that `arena_mark_get` gave for this arena. It must not be after the
+ * @param mark A mark that `arena_get_mark` gave for this arena. It must not be after the
  *        mark of the free bytes.
  */
 SHMO_API void arena_reset(arena* self, usize mark);

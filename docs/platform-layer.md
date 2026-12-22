@@ -39,23 +39,23 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | --- | --- |
 | `platform_process_run` | Collects the arguments of the command line, calls the function of the program, and stops the process with its result |
 | `platform_process_exit` | Stops the process immediately and gives an exit status to the operating system |
-| `platform_memory_allocate` | Gets a block of memory from the system |
-| `platform_memory_reserve` | Gets a block of addresses from the system, with no usable byte |
+| `platform_allocate_memory` | Gets a block of memory from the system |
+| `platform_reserve_memory` | Gets a block of addresses from the system, with no usable byte |
 | `platform_memory_commit` | Makes the first bytes of a reserved block usable |
 | `platform_memory_release` | Gives a block of memory back to the system |
-| `platform_path_kind_get` | Tells if a path names a file, a directory, or nothing |
-| `platform_directory_open_size` | Gives the size of the state of an open directory |
-| `platform_directory_open` | Opens a directory, and writes its state into a destination |
+| `platform_get_path_kind` | Tells if a path names a file, a directory, or nothing |
+| `platform_open_directory_size` | Gives the size of the state of an open directory |
+| `platform_open_directory` | Opens a directory, and writes its state into a destination |
 | `platform_directory_read_size` | Gives the size of the next name of a directory |
 | `platform_directory_read` | Gives the next name of a directory |
 | `platform_directory_close` | Closes a directory |
-| `platform_process_path_get_size` | Gives the size of the path of the executable file |
-| `platform_process_path_get` | Gives the path of the executable file |
-| `platform_environment_get_size` | Gives the size of the value of an environment variable |
-| `platform_environment_get` | Gives the value of an environment variable |
-| `platform_process_arguments_make` | Gives the arguments of the command line to a program that uses the C runtime library |
-| `platform_program_find_size` | Gives the size of the path of the executable file of a program |
-| `platform_program_find` | Finds the executable file of a program, also in the directories of `PATH` |
+| `platform_get_process_path_size` | Gives the size of the path of the executable file |
+| `platform_get_process_path` | Gives the path of the executable file |
+| `platform_get_environment_size` | Gives the size of the value of an environment variable |
+| `platform_get_environment` | Gives the value of an environment variable |
+| `platform_make_process_arguments` | Gives the arguments of the command line to a program that uses the C runtime library |
+| `platform_find_program_size` | Gives the size of the path of the executable file of a program |
+| `platform_find_program` | Finds the executable file of a program, also in the directories of `PATH` |
 | `platform_child_start_size` | Gives the size of the work block of `platform_child_start` |
 | `platform_child_start` | Starts a program in a new process, the child |
 | `platform_child_wait` | Waits until a child stops, and gives its exit status |
@@ -172,15 +172,15 @@ The functions of the io module use the same rules for a path. Refer to [File inp
 
 ## Memory
 
-`platform_memory_allocate` gets a block of memory from the system. It is an allocator, which the interface rules permit. Each byte of the block is zero. The block starts at the start of a page. Thus each type can have its address.
+`platform_allocate_memory` gets a block of memory from the system. It is an allocator, which the interface rules permit. Each byte of the block is zero. The block starts at the start of a page. Thus each type can have its address.
 
-`platform_memory_reserve` gets a block of addresses from the system. It is also an allocator. No byte of the block is usable, and the system gives no memory to the block. The block starts at the start of a page.
+`platform_reserve_memory` gets a block of addresses from the system. It is also an allocator. No byte of the block is usable, and the system gives no memory to the block. The block starts at the start of a page.
 
 `platform_memory_commit` makes the first bytes of a reserved block usable. The system gives memory to those bytes. Each byte that becomes usable is zero. A byte that was usable before keeps its value. Thus a program can reserve a large block, and make its bytes usable when it needs them.
 
 The type of `platform_memory_commit` is `arena_commit_function`, thus an arena can use it. Refer to [Base layer](base-layer.md#reserved-arena).
 
-`platform_memory_release` gives the block back to the system. Give it the `span` that `platform_memory_allocate` or `platform_memory_reserve` gave, with the same data and the same size.
+`platform_memory_release` gives the block back to the system. Give it the `span` that `platform_allocate_memory` or `platform_reserve_memory` gave, with the same data and the same size.
 
 | Failure | Error code |
 | --- | --- |
@@ -192,7 +192,7 @@ The type of `platform_memory_commit` is `arena_commit_function`, thus an arena c
 
 ## Directories
 
-`platform_path_kind_get` gives the kind of the thing that a path names.
+`platform_get_path_kind` gives the kind of the thing that a path names.
 
 | Kind | Meaning |
 | --- | --- |
@@ -201,7 +201,7 @@ The type of `platform_memory_commit` is `arena_commit_function`, thus an arena c
 | `PLATFORM_PATH_KIND_FILE` | A thing that is not a directory |
 | `PLATFORM_PATH_KIND_DIRECTORY` | A directory |
 
-`platform_directory` is an open directory. Its state is in the destination of `platform_directory_open`. Thus keep that destination until the call of `platform_directory_close`. The destination must start at an address that a pointer permits.
+`platform_directory` is an open directory. Its state is in the destination of `platform_open_directory`. Thus keep that destination until the call of `platform_directory_close`. The destination must start at an address that a pointer permits.
 
 `platform_directory_read` gives one name for each call. It does not give the names `.` and `..`. The sequence of the names comes from the system. After the last name, the result is empty and has the data of the destination.
 
@@ -210,11 +210,11 @@ If the destination is too small for a name, the function fails with `ERROR_CODE_
 This example reads all names of a directory.
 
 ```c
-usize size = platform_directory_open_size(path);
+usize size = platform_open_directory_size(path);
 platform_directory directory;
 
 /* Get a destination `state` of `size` bytes or more, then open. */
-directory = platform_directory_open(state, path);
+directory = platform_open_directory(state, path);
 if (directory.handle == NULL) {
     return error_code_get();
 }
@@ -229,10 +229,10 @@ while (TRUE) {
 platform_directory_close(directory);
 ```
 
-| Failure of `platform_directory_open` | Error code |
+| Failure of `platform_open_directory` | Error code |
 | --- | --- |
 | The destination has `NULL` data. | `ERROR_CODE_ARGUMENT_INVALID` |
-| The destination is smaller than the size that `platform_directory_open_size` gives. | `ERROR_CODE_SPAN_TOO_SMALL` |
+| The destination is smaller than the size that `platform_open_directory_size` gives. | `ERROR_CODE_SPAN_TOO_SMALL` |
 | The destination does not start at an address that the state permits. | `ERROR_CODE_SPAN_MISALIGNED` |
 | Nothing has the path. | `ERROR_CODE_FILE_NOT_FOUND` |
 | The path names a thing that is not a directory. | `ERROR_CODE_PATH_NOT_DIRECTORY` |
@@ -240,19 +240,19 @@ platform_directory_close(directory);
 
 ## The process
 
-`platform_process_path_get` gives the path of the executable file of the process. The character `/` divides its parts on each system.
+`platform_get_process_path` gives the path of the executable file of the process. The character `/` divides its parts on each system.
 
-`platform_environment_get` gives the value of an environment variable. A name must have 1 to `PLATFORM_PATH_SIZE_MAX` bytes, and no zero byte and no `=`. A variable that the process does not have gives `ERROR_CODE_VARIABLE_NOT_FOUND`. A variable that has an empty value gives an empty result with the data of the destination.
+`platform_get_environment` gives the value of an environment variable. A name must have 1 to `PLATFORM_PATH_SIZE_MAX` bytes, and no zero byte and no `=`. A variable that the process does not have gives `ERROR_CODE_VARIABLE_NOT_FOUND`. A variable that has an empty value gives an empty result with the data of the destination.
 
 On Windows, the case of a letter in the name has no effect. On Linux, the case has an effect.
 
 ### Arguments of a program with the C runtime library
 
-In a program with the C runtime library, `platform_process_run` does not run. The C function `main` gets the arguments from the C runtime library. It gives its two parameters to `platform_process_arguments_make`. That function gives the arguments as a `string_list` in UTF-8, with the limit of `platform_process_run`.
+In a program with the C runtime library, `platform_process_run` does not run. The C function `main` gets the arguments from the C runtime library. It gives its two parameters to `platform_make_process_arguments`. That function gives the arguments as a `string_list` in UTF-8, with the limit of `platform_process_run`.
 
 ```c
 int main(int argc, char** argv) {
-    string_list args = platform_process_arguments_make(argc, (const char* const*)argv);
+    string_list args = platform_make_process_arguments(argc, (const char* const*)argv);
 
     if (args.data == NULL) {
         return PLATFORM_EXIT_ARGUMENTS_REFUSED;
@@ -272,14 +272,14 @@ The list uses the static object of the arguments. Call the function one time.
 
 A program can start a different program in a new process, the child. These steps start a child and wait for it:
 
-1. `platform_program_find` gives the path of the executable file from a name, for example `clang`.
+1. `platform_find_program` gives the path of the executable file from a name, for example `clang`.
 2. `platform_child_start` starts the child with that path and the arguments. The function does not wait.
 3. `platform_child_wait` waits until the child stops, and gives its exit status.
 
 ```c
 char path[PLATFORM_PATH_SIZE_MAX];
 void* block[512];
-string found = platform_program_find(SPAN_FROM_ARRAY(path), STRING_LITERAL("clang"));
+string found = platform_find_program(SPAN_FROM_ARRAY(path), STRING_LITERAL("clang"));
 platform_child child;
 i32 status;
 
@@ -294,7 +294,7 @@ if ((child.handle == NULL) || !platform_child_wait(child, &status)) {
 
 ### The path of a program
 
-`platform_program_find` applies these rules:
+`platform_find_program` applies these rules:
 
 - A name that contains `/` is a path. On Windows, a `\` also makes a path. The result is that path if it names a file.
 - Each other name is the name of a file in a directory of `PATH`. The function examines the directories in their sequence, and the first file is the result.
@@ -416,13 +416,13 @@ Windows uses UTF-16 for each path, name, and value. `MultiByteToWideChar` change
 | Memory | `VirtualAlloc`, `VirtualFree` |
 | Directories | `GetFileAttributesW`, `FindFirstFileW`, `FindNextFileW`, `FindClose` |
 
-`platform_memory_allocate` calls `VirtualAlloc` with `MEM_RESERVE` and `MEM_COMMIT`. `platform_memory_reserve` calls it with `MEM_RESERVE` and `PAGE_NOACCESS`. `platform_memory_commit` calls it with `MEM_COMMIT` for the first bytes of the block. Windows keeps memory for a page only after `MEM_COMMIT`.
+`platform_allocate_memory` calls `VirtualAlloc` with `MEM_RESERVE` and `MEM_COMMIT`. `platform_reserve_memory` calls it with `MEM_RESERVE` and `PAGE_NOACCESS`. `platform_memory_commit` calls it with `MEM_COMMIT` for the first bytes of the block. Windows keeps memory for a page only after `MEM_COMMIT`.
 
 `FindFirstFileW` gives the first entry when it opens the directory. Thus the state of a directory keeps the next entry until a read takes it. The pattern of the search is the path, a `\` if the path does not end with a separator or with `:`, and `*`. Thus a drive with no separator, such as `E:`, is the work directory of that drive. A path with the prefix `\\?\` keeps its form.
 
 A read that gives a name also moves the search to the next entry. If the system fails in that move, the read still gives its name, and the state keeps the error code. Each later read of the directory, and each later call of the size function, then fails with that code. A name that UTF-8 cannot hold gives `ERROR_CODE_PATH_INVALID`, and the read goes to the entry after it. Thus a later read gives the names after such a name.
 
-`platform_process_path_get` changes each `\` in the path into `/`.
+`platform_get_process_path` changes each `\` in the path into `/`.
 
 The name of an environment variable that is not correct UTF-8 gives `ERROR_CODE_ARGUMENT_INVALID`. A value that UTF-8 cannot hold gives `ERROR_CODE_SYSTEM_FAILED`.
 
@@ -530,7 +530,7 @@ On RISC-V, the start code of the C runtime library sets the global pointer regis
 
 ### Environment on Linux
 
-`platform_environment_get` looks for the name in a list of C strings of the form `NAME=value`. A null pointer follows the last string. The list comes from one of two sources:
+`platform_get_environment` looks for the name in a list of C strings of the form `NAME=value`. A null pointer follows the last string. The list comes from one of two sources:
 
 | Process | Source of the list |
 | --- | --- |
@@ -539,7 +539,7 @@ On RISC-V, the start code of the C runtime library sets the global pointer regis
 
 `platform_linux.c` declares `environ` with `COMPILER_WEAK`. If no image of the process defines `environ`, its address is `NULL`. The function then uses the list from the first stack.
 
-The C runtime library changes `environ` when the program sets a variable. `platform_environment_get` reads `environ` at each call. Thus it gives the value that the program set.
+The C runtime library changes `environ` when the program sets a variable. `platform_get_environment` reads `environ` at each call. Thus it gives the value that the program set.
 
 ### Thread-local objects on Linux
 
@@ -571,20 +571,20 @@ For some 32-bit ARM processors, the C compiler calls the function `__aeabi_read_
 
 Each function calls the kernel through `linux_system_call`.
 
-`platform_memory_allocate` uses the memory map call. It gets private memory that has no file. The kernel rounds the size up to a page. Thus the function refuses a size that is less than 64 KiB below `USIZE_MAX`. It gives `ERROR_CODE_MEMORY_UNAVAILABLE` for that size, and it does not call the kernel.
+`platform_allocate_memory` uses the memory map call. It gets private memory that has no file. The kernel rounds the size up to a page. Thus the function refuses a size that is less than 64 KiB below `USIZE_MAX`. It gives `ERROR_CODE_MEMORY_UNAVAILABLE` for that size, and it does not call the kernel.
 
-`platform_memory_reserve` uses the same call with no access rights. `platform_memory_commit` uses the protect call. It gives read and write access to the first bytes of the block. The kernel counts a private page as memory only when the process can write the page. Thus the commit can fail with `ENOMEM`, and the reservation does not use memory.
+`platform_reserve_memory` uses the same call with no access rights. `platform_memory_commit` uses the protect call. It gives read and write access to the first bytes of the block. The kernel counts a private page as memory only when the process can write the page. Thus the commit can fail with `ENOMEM`, and the reservation does not use memory.
 
 The kernel also gives `ENOMEM` for addresses that are not in a block. Thus `platform_memory_commit` gives `ERROR_CODE_MEMORY_UNAVAILABLE` for the two causes.
 
-The kernel has no call that gives the kind of a path without a `stat` struct. The layout of that struct is different for each processor. Thus `platform_path_kind_get` uses two calls:
+The kernel has no call that gives the kind of a path without a `stat` struct. The layout of that struct is different for each processor. Thus `platform_get_path_kind` uses two calls:
 
 1. `faccessat` with no access rights. `ENOENT` or `ENOTDIR` shows that nothing has the path.
 2. `openat` with the directory flag. Success shows a directory. `ENOTDIR` shows a file.
 
 The kernel examines the directory flag before the access rights. Thus a directory that the process cannot read gives `EACCES`, and the function gives `PLATFORM_PATH_KIND_DIRECTORY`.
 
-`platform_directory_open` opens the path with the directory flag. The kernel gives `ENOTDIR` for a file and for a path below a file. The function then gets the kind of the path to select `ERROR_CODE_PATH_NOT_DIRECTORY` or `ERROR_CODE_FILE_NOT_FOUND`.
+`platform_open_directory` opens the path with the directory flag. The kernel gives `ENOTDIR` for a file and for a path below a file. The function then gets the kind of the path to select `ERROR_CODE_PATH_NOT_DIRECTORY` or `ERROR_CODE_FILE_NOT_FOUND`.
 
 `platform_directory_read` reads the entries with `getdents64` into a block of 2048 bytes in the state. Each entry has the same layout on each processor:
 
@@ -596,11 +596,11 @@ The kernel examines the directory flag before the access rights. Thus a director
 | 18 | 1 | The type of the entry |
 | 19 | The remaining bytes | The name, with a zero byte after it |
 
-`platform_process_path_get` reads the link `/proc/self/exe` with `readlinkat`. The kernel cuts a path that does not fit into the block. Thus a full block shows a path that is too long.
+`platform_get_process_path` reads the link `/proc/self/exe` with `readlinkat`. The kernel cuts a path that does not fit into the block. Thus a full block shows a path that is too long.
 
 ### Other programs on Linux
 
-`platform_child_start` writes the work block before it starts the child. The block holds one pointer for the path, one for each argument, and a null pointer. The texts follow, each with a zero byte. The child gets the environment that `platform_environment_get` reads.
+`platform_child_start` writes the work block before it starts the child. The block holds one pointer for the path, one for each argument, and a null pointer. The texts follow, each with a zero byte. The child gets the environment that `platform_get_environment` reads.
 
 The function starts the child in these steps:
 
@@ -700,7 +700,7 @@ The test `c_runtime_program_passes` starts the program `shmo_c_runtime_test`. Th
 - It gets the value of the variable `PATH`, and it gets a variable that does not exist. On Linux, the values come from `environ` of the C runtime library.
 - It writes a line with `io_print`.
 
-The test gives the program the arguments `a b` and the letter U+00E9. The program gets them through `platform_process_arguments_make`. On Windows, the letter examines the conversion of the command line to UTF-8.
+The test gives the program the arguments `a b` and the letter U+00E9. The program gets them through `platform_make_process_arguments`. On Windows, the letter examines the conversion of the command line to UTF-8.
 
 A build for a different system has no C runtime library for that system. Thus a Linux build on a Windows computer does not have this test.
 
@@ -722,7 +722,7 @@ The test `child_functions_pass` does these tests:
 | Arguments | A child gets ten arguments with spaces, quotation marks, backslashes, an empty argument, a tab, and characters that are not ASCII. |
 | Exit status | A child gives the exit status 42. |
 | Failures | Each failure of a destination. An argument with a zero byte. A path that does not exist, and a directory. A wait with no child. |
-| Arguments with the C runtime library | Each failure of `platform_process_arguments_make`. On Linux, a list of texts. On Windows, the arguments of `main`. |
+| Arguments with the C runtime library | Each failure of `platform_make_process_arguments`. On Linux, a list of texts. On Windows, the arguments of `main`. |
 
 ## How to add a processor for Linux
 

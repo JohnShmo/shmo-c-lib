@@ -137,7 +137,7 @@ static usize json_utf8_size(const u8* bytes, usize remaining) {
 }
 
 /* Writes a code point in UTF-8 at `output`. Gives the number of bytes. */
-static usize json_code_point_write(u8* output, u32 code_point) {
+static usize json_write_code_point(u8* output, u32 code_point) {
     if (code_point < 0x80u) {
         output[0] = (u8)code_point;
         return 1;
@@ -164,7 +164,7 @@ static usize json_code_point_write(u8* output, u32 code_point) {
  * Examination of a text
  */
 
-static void json_defect_set(json_parse_state* parse, json_defect defect, usize position) {
+static void json_set_defect(json_parse_state* parse, json_defect defect, usize position) {
     parse->defect = defect;
     parse->defect_position = position;
 }
@@ -194,11 +194,11 @@ static usize json_string_scan(json_parse_state* parse, usize start) {
                     usize at = position + 2 + digit;
 
                     if (at == size) {
-                        json_defect_set(parse, JSON_DEFECT_END_UNEXPECTED, size);
+                        json_set_defect(parse, JSON_DEFECT_END_UNEXPECTED, size);
                         return 0;
                     }
                     if (json_hex_value(bytes[at]) > 15u) {
-                        json_defect_set(parse, JSON_DEFECT_ESCAPE_INVALID, position);
+                        json_set_defect(parse, JSON_DEFECT_ESCAPE_INVALID, position);
                         return 0;
                     }
                 }
@@ -207,34 +207,34 @@ static usize json_string_scan(json_parse_state* parse, usize start) {
                        (byte == 'n') || (byte == 'r') || (byte == 't')) {
                 position += 2;
             } else {
-                json_defect_set(parse, JSON_DEFECT_ESCAPE_INVALID, position);
+                json_set_defect(parse, JSON_DEFECT_ESCAPE_INVALID, position);
                 return 0;
             }
         } else if (byte < 0x20u) {
-            json_defect_set(parse, JSON_DEFECT_CONTROL_CHARACTER, position);
+            json_set_defect(parse, JSON_DEFECT_CONTROL_CHARACTER, position);
             return 0;
         } else {
             usize character_size = json_utf8_size(bytes + position, size - position);
 
             if (character_size == 0) {
-                json_defect_set(parse, JSON_DEFECT_UTF8_INVALID, position);
+                json_set_defect(parse, JSON_DEFECT_UTF8_INVALID, position);
                 return 0;
             }
             position += character_size;
         }
     }
-    json_defect_set(parse, JSON_DEFECT_END_UNEXPECTED, size);
+    json_set_defect(parse, JSON_DEFECT_END_UNEXPECTED, size);
     return 0;
 }
 
 /* Makes sure that a digit is at `position`. Records the defect if not. */
 static bool32 json_digit_require(json_parse_state* parse, usize position) {
     if (position == parse->size) {
-        json_defect_set(parse, JSON_DEFECT_END_UNEXPECTED, position);
+        json_set_defect(parse, JSON_DEFECT_END_UNEXPECTED, position);
         return FALSE;
     }
     if (!json_is_digit(parse->bytes[position])) {
-        json_defect_set(parse, JSON_DEFECT_NUMBER_INVALID, position);
+        json_set_defect(parse, JSON_DEFECT_NUMBER_INVALID, position);
         return FALSE;
     }
     return TRUE;
@@ -261,7 +261,7 @@ static usize json_number_scan(json_parse_state* parse, usize start) {
     if (bytes[position] == '0') {
         position += 1;
         if ((position < parse->size) && json_is_digit(bytes[position])) {
-            json_defect_set(parse, JSON_DEFECT_NUMBER_INVALID, position);
+            json_set_defect(parse, JSON_DEFECT_NUMBER_INVALID, position);
             return 0;
         }
     } else {
@@ -293,11 +293,11 @@ static usize json_literal_scan(json_parse_state* parse, usize start, string lite
         usize at = start + index;
 
         if (at == parse->size) {
-            json_defect_set(parse, JSON_DEFECT_END_UNEXPECTED, at);
+            json_set_defect(parse, JSON_DEFECT_END_UNEXPECTED, at);
             return 0;
         }
         if (parse->bytes[at] != (u8)literal.data[index]) {
-            json_defect_set(parse, JSON_DEFECT_CHARACTER_UNEXPECTED, at);
+            json_set_defect(parse, JSON_DEFECT_CHARACTER_UNEXPECTED, at);
             return 0;
         }
     }
@@ -309,7 +309,7 @@ static usize json_literal_scan(json_parse_state* parse, usize start, string lite
  * `counted` is true, the number of items or members of the level increases by one. Gives the
  * index of the value.
  */
-static u32 json_value_add(json_parse_state* parse, json_level* level, json_kind kind, usize start, usize size,
+static u32 json_add_value(json_parse_state* parse, json_level* level, json_kind kind, usize start, usize size,
                           bool32 counted) {
     u32 index = (u32)parse->count;
 
@@ -346,7 +346,7 @@ static json_state json_state_after(const json_level* levels, usize depth) {
 }
 
 /* Gives the closing bracket of the level a state waits for, or zero. */
-static u8 json_state_close_get(json_state state) {
+static u8 json_state_get_close(json_state state) {
     if ((state == JSON_STATE_ITEM_FIRST) || (state == JSON_STATE_ITEM_AFTER)) {
         return ']';
     }
@@ -378,12 +378,12 @@ static void json_examine(json_parse_state* parse) {
         }
         if (position == parse->size) {
             if (state != JSON_STATE_END) {
-                json_defect_set(parse, JSON_DEFECT_END_UNEXPECTED, position);
+                json_set_defect(parse, JSON_DEFECT_END_UNEXPECTED, position);
             }
             return;
         }
         byte = parse->bytes[position];
-        close = json_state_close_get(state);
+        close = json_state_get_close(state);
 
         if ((close != 0) && (byte == close)) {
             if (parse->values != NULL) {
@@ -397,14 +397,14 @@ static void json_examine(json_parse_state* parse) {
             continue;
         }
         if (state == JSON_STATE_END) {
-            json_defect_set(parse, JSON_DEFECT_CHARACTER_UNEXPECTED, position);
+            json_set_defect(parse, JSON_DEFECT_CHARACTER_UNEXPECTED, position);
             return;
         }
         if ((state == JSON_STATE_ITEM_AFTER) || (state == JSON_STATE_MEMBER_AFTER) || (state == JSON_STATE_COLON)) {
             u8 expected = (state == JSON_STATE_COLON) ? (u8)':' : (u8)',';
 
             if (byte != expected) {
-                json_defect_set(parse, JSON_DEFECT_CHARACTER_UNEXPECTED, position);
+                json_set_defect(parse, JSON_DEFECT_CHARACTER_UNEXPECTED, position);
                 return;
             }
             position += 1;
@@ -413,14 +413,14 @@ static void json_examine(json_parse_state* parse) {
         }
         if ((state == JSON_STATE_NAME_FIRST) || (state == JSON_STATE_NAME)) {
             if (byte != '"') {
-                json_defect_set(parse, JSON_DEFECT_CHARACTER_UNEXPECTED, position);
+                json_set_defect(parse, JSON_DEFECT_CHARACTER_UNEXPECTED, position);
                 return;
             }
             end = json_string_scan(parse, position);
             if (end == 0) {
                 return;
             }
-            json_value_add(parse, level, JSON_KIND_STRING, position, end - position, TRUE);
+            json_add_value(parse, level, JSON_KIND_STRING, position, end - position, TRUE);
             position = end;
             state = JSON_STATE_COLON;
             continue;
@@ -429,12 +429,12 @@ static void json_examine(json_parse_state* parse) {
         /* A value comes. Only the items of an array count as items: an object counts its names. */
         if ((byte == '[') || (byte == '{')) {
             if (depth == JSON_NESTING_MAX) {
-                json_defect_set(parse, JSON_DEFECT_NESTING_TOO_DEEP, position);
+                json_set_defect(parse, JSON_DEFECT_NESTING_TOO_DEEP, position);
                 return;
             }
             kind = (byte == '[') ? JSON_KIND_ARRAY : JSON_KIND_OBJECT;
             levels[depth].container =
-                json_value_add(parse, level, kind, position, 1, (level != NULL) && !level->object);
+                json_add_value(parse, level, kind, position, 1, (level != NULL) && !level->object);
             levels[depth].last = JSON_VALUE_NONE;
             levels[depth].object = (byte == '{');
             depth += 1;
@@ -459,13 +459,13 @@ static void json_examine(json_parse_state* parse) {
             kind = JSON_KIND_NULL;
             end = json_literal_scan(parse, position, LITERAL_NULL);
         } else {
-            json_defect_set(parse, JSON_DEFECT_CHARACTER_UNEXPECTED, position);
+            json_set_defect(parse, JSON_DEFECT_CHARACTER_UNEXPECTED, position);
             return;
         }
         if (end == 0) {
             return;
         }
-        json_value_add(parse, level, kind, position, end - position, (level != NULL) && !level->object);
+        json_add_value(parse, level, kind, position, end - position, (level != NULL) && !level->object);
         position = end;
         state = json_state_after(levels, depth);
     }
@@ -550,7 +550,7 @@ static const json_value* json_value_at(json_document document, u32 value) {
     return &document.values.data[value];
 }
 
-json_kind json_kind_get(json_document document, u32 value) {
+json_kind json_get_kind(json_document document, u32 value) {
     if (value == JSON_VALUE_NONE) {
         return JSON_KIND_NONE;
     }
@@ -577,10 +577,10 @@ u32 json_child_next(json_document document, u32 value) {
     return json_value_at(document, value)->next;
 }
 
-u32 json_member_find(json_document document, u32 object, string name) {
+u32 json_find_member(json_document document, u32 object, string name) {
     u32 key;
 
-    if (json_kind_get(document, object) != JSON_KIND_OBJECT) {
+    if (json_get_kind(document, object) != JSON_KIND_OBJECT) {
         return JSON_VALUE_NONE;
     }
     key = json_child_first(document, object);
@@ -595,7 +595,7 @@ u32 json_member_find(json_document document, u32 object, string name) {
     return JSON_VALUE_NONE;
 }
 
-string json_text_get(json_document document, u32 value) {
+string json_get_text(json_document document, u32 value) {
     const json_value* item;
 
     if (value == JSON_VALUE_NONE) {
@@ -660,7 +660,7 @@ static usize json_character_next(const u8* bytes, usize size, usize* position, u
                 memory_copy(character, JSON_REPLACEMENT, sizeof(JSON_REPLACEMENT));
                 return sizeof(JSON_REPLACEMENT);
             }
-            return json_code_point_write(character, code_point);
+            return json_write_code_point(character, code_point);
         default:
             character[0] = bytes[at + 1];
             break;
@@ -670,10 +670,10 @@ static usize json_character_next(const u8* bytes, usize size, usize* position, u
 }
 
 /* Gives the bytes between the quotation marks of a string value, or `NULL` data if the value is not a string. */
-static string json_string_content_get(json_document document, u32 value) {
+static string json_string_get_content(json_document document, u32 value) {
     const json_value* item;
 
-    if (json_kind_get(document, value) != JSON_KIND_STRING) {
+    if (json_get_kind(document, value) != JSON_KIND_STRING) {
         return string_make(NULL, 0);
     }
     item = json_value_at(document, value);
@@ -699,7 +699,7 @@ static usize json_string_characters(string content, u8* output) {
 }
 
 bool32 json_string_match(json_document document, u32 value, string expected) {
-    string content = json_string_content_get(document, value);
+    string content = json_string_get_content(document, value);
     const u8* bytes = (const u8*)content.data;
     usize position = 0;
     usize matched = 0;
@@ -720,7 +720,7 @@ bool32 json_string_match(json_document document, u32 value, string expected) {
 }
 
 usize json_string_decode_size(json_document document, u32 value) {
-    string content = json_string_content_get(document, value);
+    string content = json_string_get_content(document, value);
 
     if (content.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -730,7 +730,7 @@ usize json_string_decode_size(json_document document, u32 value) {
 }
 
 string json_string_decode(span destination, json_document document, u32 value) {
-    string content = json_string_content_get(document, value);
+    string content = json_string_get_content(document, value);
     usize size;
 
     if (content.data == NULL) {
@@ -758,7 +758,7 @@ string json_string_decode(span destination, json_document document, u32 value) {
  * Gives the digit at a position of the significant digits of a number: the digits of the integer
  * part, then the digits of the fraction.
  */
-static u32 json_significant_digit_get(const u8* bytes, usize integer_start, usize integer_count, usize fraction_start,
+static u32 json_get_significant_digit(const u8* bytes, usize integer_start, usize integer_count, usize fraction_start,
                                       usize index) {
     usize at = (index < integer_count) ? (integer_start + index) : (fraction_start + (index - integer_count));
 
@@ -770,7 +770,7 @@ static u32 json_significant_digit_get(const u8* bytes, usize integer_start, usiz
  * power of ten. The function removes the zeros at the start and at the end of the digits. If a
  * negative power then stays, the number is not an integer.
  */
-static bool32 json_number_magnitude_get(json_document document, u32 value, bool32* negative, u64* magnitude) {
+static bool32 json_number_get_magnitude(json_document document, u32 value, bool32* negative, u64* magnitude) {
     const json_value* item;
     const u8* bytes;
     usize integer_start;
@@ -784,7 +784,7 @@ static bool32 json_number_magnitude_get(json_document document, u32 value, bool3
     i64 scale;
     u64 result = 0;
 
-    if (json_kind_get(document, value) != JSON_KIND_NUMBER) {
+    if (json_get_kind(document, value) != JSON_KIND_NUMBER) {
         return json_fail(ERROR_CODE_ARGUMENT_INVALID);
     }
     item = json_value_at(document, value);
@@ -826,7 +826,7 @@ static bool32 json_number_magnitude_get(json_document document, u32 value, bool3
     first = 0;
     last = integer_count + fraction_count;
     while ((first < last) &&
-           (json_significant_digit_get(bytes, integer_start, integer_count, fraction_start, first) == 0)) {
+           (json_get_significant_digit(bytes, integer_start, integer_count, fraction_start, first) == 0)) {
         first += 1;
     }
     if (first == last) {
@@ -834,7 +834,7 @@ static bool32 json_number_magnitude_get(json_document document, u32 value, bool3
         return TRUE;
     }
     scale = exponent - (i64)fraction_count;
-    while (json_significant_digit_get(bytes, integer_start, integer_count, fraction_start, last - 1) == 0) {
+    while (json_get_significant_digit(bytes, integer_start, integer_count, fraction_start, last - 1) == 0) {
         last -= 1;
         scale += 1;
     }
@@ -842,7 +842,7 @@ static bool32 json_number_magnitude_get(json_document document, u32 value, bool3
         return json_fail(ERROR_CODE_NUMBER_OUT_OF_RANGE);
     }
     for (usize index = first; index < last; index += 1) {
-        u32 digit = json_significant_digit_get(bytes, integer_start, integer_count, fraction_start, index);
+        u32 digit = json_get_significant_digit(bytes, integer_start, integer_count, fraction_start, index);
 
         if (result > ((U64_MAX - digit) / 10u)) {
             return json_fail(ERROR_CODE_NUMBER_OUT_OF_RANGE);
@@ -866,7 +866,7 @@ bool32 json_number_to_i64(json_document document, u32 value, i64* result) {
     if (result == NULL) {
         return json_fail(ERROR_CODE_ARGUMENT_INVALID);
     }
-    if (!json_number_magnitude_get(document, value, &negative, &magnitude)) {
+    if (!json_number_get_magnitude(document, value, &negative, &magnitude)) {
         return FALSE;
     }
     if (negative) {
@@ -890,7 +890,7 @@ bool32 json_number_to_u64(json_document document, u32 value, u64* result) {
     if (result == NULL) {
         return json_fail(ERROR_CODE_ARGUMENT_INVALID);
     }
-    if (!json_number_magnitude_get(document, value, &negative, &magnitude)) {
+    if (!json_number_get_magnitude(document, value, &negative, &magnitude)) {
         return FALSE;
     }
     if (negative && (magnitude != 0)) {
@@ -904,9 +904,9 @@ bool32 json_number_to_u64(json_document document, u32 value, u64* result) {
  * The writer
  */
 
-static bool32 json_bit_get(const u8* bits, u32 level) { return ((bits[level >> 3] >> (level & 7u)) & 1u) != 0; }
+static bool32 json_get_bit(const u8* bits, u32 level) { return ((bits[level >> 3] >> (level & 7u)) & 1u) != 0; }
 
-static void json_bit_set(u8* bits, u32 level, bool32 on) {
+static void json_set_bit(u8* bits, u32 level, bool32 on) {
     u32 mask = 1u << (level & 7u);
 
     bits[level >> 3] = (u8)(on ? (bits[level >> 3] | mask) : (bits[level >> 3] & (0xFFu ^ mask)));
@@ -974,7 +974,7 @@ static bool32 json_value_begin(json_writer* writer) {
         return TRUE;
     }
     level = writer->depth - 1;
-    if (json_bit_get(writer->objects, level)) {
+    if (json_get_bit(writer->objects, level)) {
         if (!writer->pending) {
             json_writer_fail(writer, ERROR_CODE_ARGUMENT_INVALID);
             return FALSE;
@@ -982,10 +982,10 @@ static bool32 json_value_begin(json_writer* writer) {
         writer->pending = FALSE;
         return TRUE;
     }
-    if (json_bit_get(writer->children, level)) {
+    if (json_get_bit(writer->children, level)) {
         json_writer_append(writer, STRING_LITERAL(","));
     }
-    json_bit_set(writer->children, level, TRUE);
+    json_set_bit(writer->children, level, TRUE);
     return writer->failure == ERROR_CODE_NONE;
 }
 
@@ -1018,7 +1018,7 @@ static usize json_escaped_character_size(const u8* bytes, usize size, usize posi
 }
 
 /* Writes a text as a JSON string with its quotation marks. */
-static void json_writer_string_append(json_writer* writer, string text) {
+static void json_writer_append_string(json_writer* writer, string text) {
     static const char HEX[] = "0123456789abcdef";
     const u8* bytes = (const u8*)text.data;
     usize total = 2;
@@ -1100,7 +1100,7 @@ json_writer json_writer_start(arena* memory) {
         json_writer_fail(&writer, ERROR_CODE_ARGUMENT_INVALID);
         return writer;
     }
-    writer.mark = arena_mark_get(memory);
+    writer.mark = arena_get_mark(memory);
     return writer;
 }
 
@@ -1117,8 +1117,8 @@ static void json_level_open(json_writer* writer, bool32 object) {
         return;
     }
     json_writer_append(writer, object ? STRING_LITERAL("{") : STRING_LITERAL("["));
-    json_bit_set(writer->objects, writer->depth, object);
-    json_bit_set(writer->children, writer->depth, FALSE);
+    json_set_bit(writer->objects, writer->depth, object);
+    json_set_bit(writer->children, writer->depth, FALSE);
     writer->depth += 1;
     writer->pending = FALSE;
 }
@@ -1128,7 +1128,7 @@ static void json_level_close(json_writer* writer, bool32 object) {
     if (writer->failure != ERROR_CODE_NONE) {
         return;
     }
-    if ((writer->depth == 0) || (json_bit_get(writer->objects, writer->depth - 1) != object) ||
+    if ((writer->depth == 0) || (json_get_bit(writer->objects, writer->depth - 1) != object) ||
         (object && writer->pending)) {
         json_writer_fail(writer, ERROR_CODE_ARGUMENT_INVALID);
         return;
@@ -1153,16 +1153,16 @@ void json_write_name(json_writer* writer, string name) {
         return;
     }
     if (((name.data == NULL) && (name.size != 0)) || (writer->depth == 0) ||
-        !json_bit_get(writer->objects, writer->depth - 1) || writer->pending) {
+        !json_get_bit(writer->objects, writer->depth - 1) || writer->pending) {
         json_writer_fail(writer, ERROR_CODE_ARGUMENT_INVALID);
         return;
     }
     level = writer->depth - 1;
-    if (json_bit_get(writer->children, level)) {
+    if (json_get_bit(writer->children, level)) {
         json_writer_append(writer, STRING_LITERAL(","));
     }
-    json_bit_set(writer->children, level, TRUE);
-    json_writer_string_append(writer, name);
+    json_set_bit(writer->children, level, TRUE);
+    json_writer_append_string(writer, name);
     json_writer_append(writer, STRING_LITERAL(":"));
     writer->pending = (writer->failure == ERROR_CODE_NONE);
 }
@@ -1178,7 +1178,7 @@ void json_write_string(json_writer* writer, string text) {
     if (!json_value_begin(writer)) {
         return;
     }
-    json_writer_string_append(writer, text);
+    json_writer_append_string(writer, text);
     json_value_finish(writer);
 }
 

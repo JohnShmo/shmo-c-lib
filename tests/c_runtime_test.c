@@ -5,7 +5,7 @@
  * The program includes headers of the C standard library next to the headers of the library.
  * Its function `main` is the function of the C runtime library. It does not link the start
  * library or the runtime library of shmo. The test starts it with the arguments `a b` and the
- * letter U+00E9. It gets them in UTF-8 through `platform_process_arguments_make`.
+ * letter U+00E9. It gets them in UTF-8 through `platform_make_process_arguments`.
  */
 
 #include <string.h>
@@ -25,7 +25,7 @@ int main(int argc, char** argv) {
     arena memory = arena_make(SPAN_FROM_ARRAY(block));
     char* part = ARENA_ALLOCATE_ARRAY(&memory, char, 8);
     usize size;
-    string_list args = platform_process_arguments_make(argc, (const char* const*)argv);
+    string_list args = platform_make_process_arguments(argc, (const char* const*)argv);
 
     if (!string_match(number, STRING_LITERAL("-42")) || (strlen(text) != 10) || (part == NULL)) {
         return 1;
@@ -36,11 +36,11 @@ int main(int argc, char** argv) {
     }
 
     /* The environment of the C runtime library holds the variables of the process. */
-    size = platform_environment_get_size(STRING_LITERAL("PATH"));
+    size = platform_get_environment_size(STRING_LITERAL("PATH"));
     if ((size == PLATFORM_SIZE_INVALID) || (size == 0)) {
         return 3;
     }
-    if ((platform_environment_get_size(STRING_LITERAL("SHMO_NO_SUCH_VARIABLE")) != PLATFORM_SIZE_INVALID) ||
+    if ((platform_get_environment_size(STRING_LITERAL("SHMO_NO_SUCH_VARIABLE")) != PLATFORM_SIZE_INVALID) ||
         (error_code_get() != ERROR_CODE_VARIABLE_NOT_FOUND)) {
         return 4;
     }
