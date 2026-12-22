@@ -11,7 +11,7 @@ The io module gives input and output through files. Each input and each output g
 | File | Contents |
 | --- | --- |
 | `include/shmo/file_io.h` | The interface |
-| `src/file_io.c` | `io_read_full`, `io_print`, and `io_scan` |
+| `src/file_io.c` | `io_read_full`, `io_read_full_in_arena`, `io_print`, and `io_scan` |
 | `src/platform_windows.c` | The other functions for Windows |
 | `src/platform_linux.c` | The other functions for Linux |
 | `tests/platform_test.c` | The test program for files and streams. It also examines the platform layer. |
@@ -28,6 +28,7 @@ The functions are in the shared library `shmo`. Refer to [Build](build.md).
 | `io_read_size` | Gives the number of bytes from the position of a file to its end |
 | `io_read` | Reads bytes from a file into a destination with one read of the system |
 | `io_read_full` | Reads bytes from a file until the destination is full or the file ends |
+| `io_read_full_in_arena` | Reads the bytes from the position of a file to its end into memory from an arena |
 | `io_write` | Writes all bytes of a `string` to a file |
 | `io_remove` | Removes a file |
 | `io_get_stream` | Gives a standard stream as an open file |
@@ -96,6 +97,25 @@ bytes = io_read_full(destination, file);
 io_close(file);
 ```
 
+### Read into an arena
+
+`io_read_full_in_arena` reads the bytes to the end of the file, and takes the memory from an arena. The size of the file is only an aid for the function: it reads until a read gives an empty result. Thus it also reads a pipe, and a file whose size changes during the call.
+
+```c
+io_file file = io_open(path, IO_FILE_MODE_READ);
+string bytes;
+
+if (file.handle == NULL) {
+    return error_code_get();
+}
+bytes = io_read_full_in_arena(memory, file);
+io_close(file);
+```
+
+An arena that has too few free bytes gives `ERROR_CODE_ARENA_FULL`. If the size of the file shows this, the function does not read. If not, the function finds it after a part of the read. On failure, the arena gets its bytes back, but the position of the file can be different.
+
+A console and a terminal have no end until the user gives one. Thus do not use the function for them if the program must answer each line.
+
 | Failure of a read | Error code |
 | --- | --- |
 | The handle is `NULL`, or the destination has `NULL` data. | `ERROR_CODE_ARGUMENT_INVALID` |
@@ -105,7 +125,7 @@ io_close(file);
 | Failure of `io_read_size` | Error code |
 | --- | --- |
 | The handle is `NULL`. | `ERROR_CODE_ARGUMENT_INVALID` |
-| The file has no size. | `ERROR_CODE_FILE_SIZE_UNKNOWN` |
+| The file has no size, or the system does not know the size. | `ERROR_CODE_FILE_SIZE_UNKNOWN` |
 | On a 32-bit processor, the number is 4 GiB or more. | `ERROR_CODE_SIZE_OVERFLOW` |
 
 ## Write
@@ -119,7 +139,7 @@ io_close(file);
 | The device has no space for the bytes. | `ERROR_CODE_STORAGE_FULL` |
 | A different error of the system | `ERROR_CODE_SYSTEM_FAILED` |
 
-A failure of the system in `io_read_full` or in `io_write` can occur after a part of the bytes. The destination or the file then contains that part. This is the only condition in which a function of the io module writes to its destination and fails.
+A failure of the system in `io_read_full`, in `io_read_full_in_arena`, or in `io_write` can occur after a part of the bytes. The destination or the file then contains that part. This is the only condition in which a function of the io module writes to its destination and fails.
 
 ## Standard streams
 
@@ -226,6 +246,8 @@ The kernel opens a directory for a read with no error. Thus `io_open` calls `get
 
 `io_read_size` uses three seek calls. They get the position, get the end, and then move back to the position. On a 32-bit processor, the seek call gives the 64-bit position through a pointer. Thus the function can give the size of a file of 2 GiB or more. A pipe and a terminal give `ESPIPE`.
 
+The kernel makes the text of some files in `/proc` during the read. For such a file, the seek to the end gives `EINVAL` or the size zero. `EINVAL` gives `ERROR_CODE_FILE_SIZE_UNKNOWN`.
+
 `io_read` does one `read` call. A read that the kernel stops with `EINTR` starts again. The kernel transfers a maximum of `0x7FFFF000` bytes for each call. `io_write` calls `write` again until it has written all bytes.
 
 `io_get_stream` gives the descriptors 0, 1, and 2. It does not call the kernel.
@@ -252,6 +274,7 @@ The test `platform_functions_pass` does these tests of the io module:
 | --- | --- |
 | Files | A write and a read of 0, 1, 4095, 4096, 4097 bytes, and of 1 MiB. The size function before and after a read. An empty result at the end. |
 | Files | `io_read_full` with a destination that is smaller than the file, then with a destination that is larger than the remaining bytes, and then at the end. A destination with `NULL` data. |
+| Files | `io_read_full_in_arena` with files of 0 bytes to 1 MiB, from different positions, and with an arena that has exactly the bytes. An arena that is one byte too small. On Linux, a file of `/proc` whose size is not known. |
 | Files | A read in parts with a small destination, and the size function after the first part |
 | Files | A second write that removes the old bytes. Writes of 0, 1, and 2 bytes to one file. A remove, and an open and a remove after the remove. |
 | Files | A read of each file in `fixture`. The names include characters that are not ASCII. |
@@ -264,6 +287,8 @@ The test `platform_streams_match` keeps the standard output and error streams in
 In the test `platform_input_matches`, the script writes the file `input.txt` with text that is not ASCII. The text has no line end. The script gives the file to the standard input stream of the program. The program reads the stream with `io_scan` and a destination of 7 bytes until the end. Then it writes the number of bytes, a colon, and the bytes with `io_print`. The script compares the output with the expected bytes.
 
 On Windows, the program reads the file. In WSL, the script `tests/wsl_run.py` gets the option `--input`. It then puts the bytes in the shell command, and the program reads them from a pipe. Refer to [Build](build.md).
+
+In the test `platform_pipe_matches`, the script gives a text of 200 KB to the program through a pipe. The program makes sure that the pipe has no size, and reads it with `io_read_full_in_arena`. Then it writes the bytes to the standard output stream, and the script compares them. In the test `platform_pipe_full_stops`, the arena has 100 bytes. The program makes sure that the read fails with `ERROR_CODE_ARENA_FULL` and that the arena gets its bytes back.
 
 No automatic test examines a console. To examine the output to a console, run the program in a console. The code page of the console must not be UTF-8.
 

@@ -18,6 +18,7 @@
  * A function that fails sets the error code of the thread. Refer to error_code.h.
  */
 
+#include "shmo/arena.h"
 #include "shmo/base.h"
 #include "shmo/memory_utilities.h"
 #include "shmo/platform.h"
@@ -122,6 +123,25 @@ SHMO_API string io_read(span destination, io_file file);
  * @return The bytes, or a `string` that has `NULL` data on failure.
  */
 SHMO_API string io_read_full(span destination, io_file file);
+
+/**
+ * Reads bytes from the position of a file to its end into memory from an arena, and moves the position after them.
+ *
+ * The function reads until a read gives no bytes. Thus it also reads a file that has no size, such as a pipe, and a
+ * file whose size changes during the call.
+ *
+ * The function can fail with the error codes of `io_read`, and with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes for the bytes of the file.
+ * The code `ERROR_CODE_SIZE_OVERFLOW` shows that the number of bytes is too large for a `usize`.
+ * On failure, the position of the file can be different.
+ *
+ * @param memory The arena that gives the memory for the bytes.
+ * @param file The open file.
+ * @return The bytes, or a `string` that has `NULL` data on failure. A file that has no more bytes gives an empty
+ *         result.
+ */
+SHMO_API string io_read_full_in_arena(arena* memory, io_file file);
 
 /**
  * Writes all bytes to the position of a file, and moves the position after them.

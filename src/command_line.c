@@ -205,16 +205,28 @@ usize command_line_split_size(const u16* text, usize size) {
     return (output.count * sizeof(string)) + output.size;
 }
 
+/* Writes the arguments into a block. `measured` has the counts of `command_line_measure`. */
+static string_list command_line_split_write(void* block, const command_line_output* measured, const u16* text,
+                                            usize size) {
+    command_line_output output;
+
+    output.strings = (string*)block;
+    output.bytes = (char*)block + (measured->count * sizeof(string));
+    output.count = 0;
+    output.size = 0;
+    output.pending = 0;
+    command_line_examine(&output, text, size);
+    return string_list_make(output.strings, output.count);
+}
+
 string_list command_line_split(span destination, const u16* text, usize size) {
     command_line_output output;
-    usize strings_size;
     usize total;
 
     if (!command_line_measure(&output, text, size)) {
         return string_list_make(NULL, 0);
     }
-    strings_size = output.count * sizeof(string);
-    total = strings_size + output.size;
+    total = (output.count * sizeof(string)) + output.size;
 
     if (destination.data == NULL) {
         return command_line_fail(ERROR_CODE_ARGUMENT_INVALID);
@@ -228,13 +240,23 @@ string_list command_line_split(span destination, const u16* text, usize size) {
     if (memory_overlap(text, size * sizeof(text[0]), destination.data, total)) {
         return command_line_fail(ERROR_CODE_SPAN_OVERLAP);
     }
+    return command_line_split_write(destination.data, &output, text, size);
+}
 
-    output.strings = (string*)destination.data;
-    output.bytes = (char*)destination.data + strings_size;
-    output.count = 0;
-    output.size = 0;
-    command_line_examine(&output, text, size);
-    return string_list_make(output.strings, output.count);
+string_list command_line_split_in_arena(arena* memory, const u16* text, usize size) {
+    command_line_output output;
+    span rest = arena_get_free(memory);
+    void* block;
+
+    if (!command_line_measure(&output, text, size)) {
+        return string_list_make(NULL, 0);
+    }
+    if (memory_overlap(text, size * sizeof(text[0]), rest.data, rest.size)) {
+        return command_line_fail(ERROR_CODE_SPAN_OVERLAP);
+    }
+    block =
+        arena_allocate_uninitialized(memory, (output.count * sizeof(string)) + output.size, COMPILER_ALIGN_OF(string));
+    return (block != NULL) ? command_line_split_write(block, &output, text, size) : string_list_make(NULL, 0);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -467,8 +489,18 @@ usize command_line_join_size(string name, string_list arguments) {
     return join.count * sizeof(u16);
 }
 
-static bool32 command_line_join_overlaps(span destination, usize size, string text) {
-    return (text.size > 0) && memory_overlap(text.data, text.size, destination.data, size);
+/* Tells if the first bytes of a block overlap the name, the list, or an argument. */
+static bool32 command_line_join_overlaps(span block, usize size, string name, string_list arguments) {
+    if (memory_overlap(name.data, name.size, block.data, size) ||
+        memory_overlap(arguments.data, arguments.size * sizeof(string), block.data, size)) {
+        return TRUE;
+    }
+    for (usize index = 0; index < arguments.size; index += 1) {
+        if (memory_overlap(arguments.data[index].data, arguments.data[index].size, block.data, size)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 const u16* command_line_join(span destination, string name, string_list arguments) {
@@ -491,20 +523,32 @@ const u16* command_line_join(span destination, string name, string_list argument
         error_code_set(ERROR_CODE_SPAN_MISALIGNED);
         return NULL;
     }
-    if (command_line_join_overlaps(destination, size, name) ||
-        ((arguments.size > 0) &&
-         memory_overlap(arguments.data, arguments.size * sizeof(string), destination.data, size))) {
+    if (command_line_join_overlaps(destination, size, name, arguments)) {
         error_code_set(ERROR_CODE_SPAN_OVERLAP);
         return NULL;
-    }
-    for (usize index = 0; index < arguments.size; index += 1) {
-        if (command_line_join_overlaps(destination, size, arguments.data[index])) {
-            error_code_set(ERROR_CODE_SPAN_OVERLAP);
-            return NULL;
-        }
     }
     join.units = (u16*)destination.data;
     join.count = 0;
     command_line_join_write(&join, name, arguments);
+    return join.units;
+}
+
+const u16* command_line_join_in_arena(arena* memory, string name, string_list arguments) {
+    usize size = command_line_join_size(name, arguments);
+    span rest = arena_get_free(memory);
+    command_line_join_output join;
+
+    if (size == COMMAND_LINE_SIZE_INVALID) {
+        return NULL;
+    }
+    if (command_line_join_overlaps(rest, rest.size, name, arguments)) {
+        error_code_set(ERROR_CODE_SPAN_OVERLAP);
+        return NULL;
+    }
+    join.units = (u16*)arena_allocate_uninitialized(memory, size, COMPILER_ALIGN_OF(u16));
+    join.count = 0;
+    if (join.units != NULL) {
+        command_line_join_write(&join, name, arguments);
+    }
     return join.units;
 }

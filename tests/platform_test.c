@@ -15,6 +15,9 @@
  * With `--input`, the program reads the standard input stream in small parts with `io_scan`.
  * Then it writes the number of bytes, a colon, and the bytes with `io_print`.
  *
+ * With `--pipe`, the script gives the standard input stream through a pipe. The program reads it to its end with
+ * `io_read_full_in_arena`, and writes the bytes to the standard output stream.
+ *
  * With `--names`, the program reads a file that the script made. Then it writes a file that
  * the script reads.
  *
@@ -26,6 +29,7 @@
 
 #include "shmo/platform.h"
 
+#include "arena_check.h"
 #include "shmo/arena.h"
 #include "shmo/error_code.h"
 #include "shmo/file_io.h"
@@ -182,6 +186,88 @@ static bool32 test_files_full(void) {
     CHECK(test_failure_is(io_read_full(memory_make_span(NULL, 4), file).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
     CHECK(io_close(file));
     CHECK(io_remove(path));
+    return TRUE;
+}
+
+/* A file, and the bytes from a position to its end. */
+typedef struct test_file_part {
+    string path;
+    usize position;
+    usize size;
+} test_file_part;
+
+/* Opens the file, goes to the position, and reads the other bytes into the arena. */
+static bool32 test_read_full_call(arena* memory, const void* input, span* result) {
+    const test_file_part* part = (const test_file_part*)input;
+    io_file file = io_open(part->path, IO_FILE_MODE_READ);
+    string bytes;
+
+    CHECK(file.handle != NULL);
+    CHECK((part->position == 0) || (io_read_full(test_destination(part->position), file).size == part->position));
+    bytes = io_read_full_in_arena(memory, file);
+    *result = memory_make_span((void*)bytes.data, bytes.size);
+    if (bytes.data != NULL) {
+        CHECK(bytes.size == part->size);
+        CHECK((bytes.size == 0) || memory_match(bytes.data, test_source + part->position, bytes.size));
+        /* The file is at its end. */
+        CHECK(io_read_size(file) == 0);
+    }
+    return io_close(file);
+}
+
+static bool32 test_files_full_arena(void) {
+    static const usize SIZES[] = {0, 1, 4096, TEST_ARENA_RESULT_MAX};
+    string path = STRING_LITERAL("arena.bin");
+    test_file_part part;
+    io_file file;
+    arena memory;
+
+    test_source_fill(TEST_LARGE_SIZE);
+    part.path = path;
+    for (usize index = 0; index < ARRAY_COUNT(SIZES); index += 1) {
+        CHECK(test_file_write(path, string_make((const char*)test_source, SIZES[index])));
+        for (usize position = 0; position <= SIZES[index]; position += (SIZES[index] / 2) + 1) {
+            part.position = position;
+            part.size = SIZES[index] - position;
+            CHECK(test_arena_check(test_read_full_call, &part, part.size, 1));
+        }
+    }
+
+    /* A file that is larger than one read, in an arena with exactly its size. */
+    CHECK(test_file_write(path, string_make((const char*)test_source, TEST_LARGE_SIZE)));
+    memory = arena_make(memory_make_span(test_destination_bytes, TEST_LARGE_SIZE));
+    file = io_open(path, IO_FILE_MODE_READ);
+    CHECK(file.handle != NULL);
+    CHECK(io_read_full_in_arena(&memory, file).size == TEST_LARGE_SIZE);
+    CHECK(memory_match(test_destination_bytes, test_source, TEST_LARGE_SIZE));
+    CHECK(io_close(file));
+
+    /* A handle that is not correct, and a file that is open for writes only. */
+    file.handle = NULL;
+    memory = arena_make(memory_make_span(test_destination_bytes, 64));
+    CHECK(test_failure_is(io_read_full_in_arena(&memory, file).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
+    file = io_open(path, IO_FILE_MODE_WRITE);
+    CHECK(file.handle != NULL);
+    CHECK(io_read_full_in_arena(&memory, file).data == NULL);
+    CHECK((error_code_get() != ERROR_CODE_NONE) && (memory.used == 0));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(io_close(file));
+    CHECK(io_remove(path));
+
+#if PLATFORM_OS_LINUX
+    /* The system makes the text of this file during the read, and it does not give the size of the text. */
+    file = io_open(STRING_LITERAL("/proc/self/maps"), IO_FILE_MODE_READ);
+    if (file.handle != NULL) {
+        string bytes;
+
+        memory = arena_make(SPAN_FROM_ARRAY(test_destination_bytes));
+        bytes = io_read_full_in_arena(&memory, file);
+        CHECK((bytes.size > 0) && (memory.used == bytes.size));
+        CHECK(string_find(bytes, STRING_LITERAL("shmo_platform_test")) != STRING_INDEX_NONE);
+        CHECK(io_close(file));
+    }
+    error_code_set(ERROR_CODE_NONE);
+#endif
     return TRUE;
 }
 
@@ -574,6 +660,94 @@ static bool32 test_directory_small(void) {
     return TRUE;
 }
 
+/* Opens a directory, and reads and closes it. The state is the only part that the call takes. */
+static bool32 test_directory_open_call(arena* memory, const void* input, span* result) {
+    const string* path = (const string*)input;
+    platform_directory directory = platform_open_directory_in_arena(memory, *path);
+
+    *result = memory_make_span(directory.handle, (directory.handle != NULL) ? platform_open_directory_size(*path) : 0);
+    if (directory.handle == NULL) {
+        return TRUE;
+    }
+    CHECK(string_match(platform_directory_read(test_destination(PLATFORM_NAME_SIZE_MAX), directory),
+                       STRING_LITERAL("deep.txt")));
+    CHECK(platform_directory_read_size(directory) == 0);
+    return platform_directory_close(directory);
+}
+
+static bool32 test_directory_arena(void) {
+    static const usize STATE_ALIGNMENT = sizeof(void*);
+    static const struct {
+        string path;
+        error_code code;
+    } FAILURES[] = {
+        {STRING_INITIALIZER("missing"), ERROR_CODE_FILE_NOT_FOUND},
+        {STRING_INITIALIZER("fixture/alpha.txt"), ERROR_CODE_PATH_NOT_DIRECTORY},
+        {STRING_INITIALIZER("fixture/alpha.txt/below"), ERROR_CODE_FILE_NOT_FOUND},
+        {STRING_INITIALIZER(""), ERROR_CODE_PATH_INVALID},
+    };
+    string path = STRING_LITERAL("fixture/inner");
+    usize size = platform_open_directory_size(path);
+    platform_directory directory;
+    platform_directory expected;
+    arena memory;
+    arena small;
+    string name;
+    usize count = 0;
+
+    CHECK(size <= TEST_ARENA_RESULT_MAX);
+    CHECK(test_arena_check(test_directory_open_call, &path, size, STATE_ALIGNMENT));
+    for (usize index = 0; index < ARRAY_COUNT(FAILURES); index += 1) {
+        memory = test_arena_make(8, TEST_ARENA_RESULT_MAX, TRUE);
+        CHECK(test_arena_failure_is(test_directory_open_call, &FAILURES[index].path, &memory, FAILURES[index].code));
+    }
+
+    /* The names come in the sequence of the reads that have a destination. */
+    path = STRING_LITERAL("fixture");
+    memory = arena_make(SPAN_FROM_ARRAY(test_source));
+    directory = platform_open_directory_in_arena(&memory, path);
+    expected = platform_open_directory(SPAN_FROM_ARRAY(test_directory_memory.bytes), path);
+    CHECK((directory.handle != NULL) && (expected.handle != NULL));
+    for (;;) {
+        usize name_size = platform_directory_read_size(directory);
+        usize mark;
+
+        CHECK(name_size != PLATFORM_SIZE_INVALID);
+        CHECK(test_failure_is(platform_directory_read_in_arena(NULL, directory).data == NULL,
+                              ERROR_CODE_ARGUMENT_INVALID));
+        if (name_size > 0) {
+            /* An arena that is too small keeps the entry. */
+            small = test_arena_make(2, 2 + name_size - 1, (count % 2) != 0);
+            CHECK(test_failure_is(platform_directory_read_in_arena(&small, directory).data == NULL,
+                                  ERROR_CODE_ARENA_FULL));
+            CHECK(small.used == 2);
+        }
+        small = test_arena_make(3, 3 + name_size, (count % 2) != 0);
+        name = platform_directory_read_in_arena(&small, directory);
+        CHECK((name.data == (const char*)small.data + 3) && (name.size == name_size));
+        CHECK((small.used == 3 + name_size) &&
+              test_arena_is_guard(&small, 3 + name_size, 3 + name_size + TEST_ARENA_REST));
+        CHECK(string_match(name, platform_directory_read(test_destination(PLATFORM_NAME_SIZE_MAX), expected)));
+        if (name.size == 0) {
+            break;
+        }
+        /* A name that stays in the arena of the state does not change the state. */
+        mark = arena_get_mark(&memory);
+        CHECK(string_copy_in_arena(&memory, name).size == name_size);
+        CHECK(arena_get_mark(&memory) == (mark + name_size));
+        count += 1;
+    }
+    CHECK(count == TEST_NAME_COUNT);
+    CHECK(platform_directory_close(directory) && platform_directory_close(expected));
+
+    directory.handle = NULL;
+    memory = test_arena_make(0, 16, FALSE);
+    CHECK(test_failure_is(platform_directory_read_in_arena(&memory, directory).data == NULL,
+                          ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(memory.used == 0);
+    return TRUE;
+}
+
 static bool32 test_directory_failures(void) {
     span block = SPAN_FROM_ARRAY(test_directory_memory.bytes);
     usize size = platform_open_directory_size(STRING_LITERAL("fixture"));
@@ -692,6 +866,74 @@ static bool32 test_process_path(void) {
     return TRUE;
 }
 
+static bool32 test_process_path_call(arena* memory, const void* input, span* result) {
+    string path = platform_get_process_path_in_arena(memory);
+
+    UNUSED(input);
+    *result = memory_make_span((void*)path.data, path.size);
+    return (path.data == NULL) ||
+           string_match(path, platform_get_process_path(test_destination(sizeof(test_destination_bytes))));
+}
+
+static bool32 test_environment_call(arena* memory, const void* input, span* result) {
+    const string* name = (const string*)input;
+    string value = platform_get_environment_in_arena(memory, *name);
+
+    *result = memory_make_span((void*)value.data, value.size);
+    return (value.data == NULL) ||
+           string_match(value, platform_get_environment(test_destination(sizeof(test_destination_bytes)), *name));
+}
+
+static bool32 test_process_arena(void) {
+    static const struct {
+        string name;
+        error_code code;
+    } FAILURES[] = {
+        {STRING_INITIALIZER("SHMO_NO_SUCH_VARIABLE"), ERROR_CODE_VARIABLE_NOT_FOUND},
+        {STRING_INITIALIZER(""), ERROR_CODE_ARGUMENT_INVALID},
+        {STRING_INITIALIZER("PA=TH"), ERROR_CODE_ARGUMENT_INVALID},
+        {{NULL, 0}, ERROR_CODE_ARGUMENT_INVALID},
+    };
+    string name = STRING_LITERAL("PATH");
+    usize size = platform_get_environment_size(name);
+
+    CHECK(test_arena_check(test_process_path_call, NULL, platform_get_process_path_size(), 1));
+    if (size <= TEST_ARENA_RESULT_MAX) {
+        CHECK(test_arena_check(test_environment_call, &name, size, 1));
+    }
+    for (usize index = 0; index < ARRAY_COUNT(FAILURES); index += 1) {
+        arena memory = test_arena_make(1, 1, FALSE);
+
+        CHECK(test_arena_failure_is(test_environment_call, &FAILURES[index].name, &memory, FAILURES[index].code));
+    }
+
+    /* The functions read a name or a path before they take memory. Thus the input can be in the free bytes. */
+    {
+        arena memory = arena_make(SPAN_FROM_ARRAY(test_source));
+        platform_directory directory;
+
+        memory_copy(test_source, "PATH", 4);
+        name = platform_get_environment_in_arena(&memory, string_make((const char*)test_source, 4));
+        CHECK((name.data == (const char*)test_source) && (name.size == size));
+        CHECK(string_match(
+            name, platform_get_environment(test_destination(sizeof(test_destination_bytes)), STRING_LITERAL("PATH"))));
+
+        memory.used = 0;
+        memory_copy(test_source, "fixture/inner", 13);
+        directory = platform_open_directory_in_arena(&memory, string_make((const char*)test_source, 13));
+        CHECK(directory.handle == test_source);
+        CHECK(string_match(platform_directory_read_in_arena(&memory, directory), STRING_LITERAL("deep.txt")));
+        CHECK(platform_directory_close(directory));
+
+        memory.used = 0;
+        name = platform_get_process_path(SPAN_FROM_ARRAY(test_source));
+        name = platform_find_program_in_arena(&memory, name);
+        CHECK((name.data == (const char*)test_source) &&
+              string_match(name, platform_get_process_path(test_destination(sizeof(test_destination_bytes)))));
+    }
+    return TRUE;
+}
+
 static bool32 test_environment(void) {
     string name = STRING_LITERAL("PATH");
     usize size = platform_get_environment_size(name);
@@ -728,6 +970,7 @@ static bool32 test_environment(void) {
 static test_function* const TESTS[] = {
     test_files_sizes,
     test_files_full,
+    test_files_full_arena,
     test_files_parts,
     test_files_rewrite,
     test_files_fixture,
@@ -743,12 +986,14 @@ static test_function* const TESTS[] = {
     test_path_kinds,
     test_directory_names,
     test_directory_small,
+    test_directory_arena,
     test_directory_failures,
 #if PLATFORM_OS_WINDOWS
     test_directory_forms,
 #endif
     test_process_path,
     test_environment,
+    test_process_arena,
 };
 
 /* ---------------------------------------------------------------------------------------------
@@ -802,6 +1047,41 @@ static i32 test_mode_input(void) {
         return TEST_MODE_FAILED + 2;
     }
     return 0;
+}
+
+/* Copies the standard input stream, which is a pipe, to the standard output stream. */
+static i32 test_mode_pipe(void) {
+    io_file input = io_get_stream(IO_STREAM_INPUT);
+    arena memory = arena_make_reserved(SPAN_FROM_ARRAY(test_destination_bytes), test_arena_commit);
+    string bytes;
+
+    if ((input.handle == NULL) || (io_read_size(input) != PLATFORM_SIZE_INVALID) ||
+        (error_code_get() != ERROR_CODE_FILE_SIZE_UNKNOWN)) {
+        return TEST_MODE_FAILED;
+    }
+    error_code_set(ERROR_CODE_STREAM_UNAVAILABLE);
+    (void)arena_allocate(&memory, 3, 1);
+    bytes = io_read_full_in_arena(&memory, input);
+    if ((bytes.data != (const char*)test_destination_bytes + 3) || (memory.used != (bytes.size + 3)) ||
+        (error_code_get() != ERROR_CODE_STREAM_UNAVAILABLE)) {
+        return TEST_MODE_FAILED + 1;
+    }
+    /* The pipe is at its end. */
+    if (io_read_full_in_arena(&memory, input).size != 0) {
+        return TEST_MODE_FAILED + 2;
+    }
+    return io_print(bytes) ? 0 : (TEST_MODE_FAILED + 3);
+}
+
+/* Reads a pipe into an arena that has fewer bytes than the pipe. */
+static i32 test_mode_pipe_full(void) {
+    arena memory = arena_make(memory_make_span(test_destination_bytes, 100));
+
+    if ((io_read_full_in_arena(&memory, io_get_stream(IO_STREAM_INPUT)).data != NULL) ||
+        (error_code_get() != ERROR_CODE_ARENA_FULL) || (memory.used != 0)) {
+        return TEST_MODE_FAILED;
+    }
+    return io_print(STRING_LITERAL("full")) ? 0 : (TEST_MODE_FAILED + 1);
 }
 
 /* Reads the file that platform_run.cmake made, finds its name in the directory, and writes a file. */
@@ -858,6 +1138,12 @@ i32 main(string_list args) {
         }
         if (string_match(mode, STRING_LITERAL("--input"))) {
             return test_mode_input();
+        }
+        if (string_match(mode, STRING_LITERAL("--pipe"))) {
+            return test_mode_pipe();
+        }
+        if (string_match(mode, STRING_LITERAL("--pipe-full"))) {
+            return test_mode_pipe_full();
         }
         if (string_match(mode, STRING_LITERAL("--names"))) {
             return test_mode_names();

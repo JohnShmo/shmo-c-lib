@@ -2,7 +2,7 @@
 #
 # Give these values with the option -D before the option -P:
 #   PROGRAM  The file of the program shmo_platform_test.
-#   MODE     The tests to do: functions, streams, input, names, or environment.
+#   MODE     The tests to do: functions, streams, input, pipe, pipe-full, names, or environment.
 #   WORK     The directory that holds the work directory of each mode.
 #
 # EMULATOR is optional. It is the command that starts a program for a different system.
@@ -47,6 +47,15 @@ elseif(MODE STREQUAL "input")
     if(EMULATOR MATCHES "wsl_run\\.py")
         list(APPEND EMULATOR --input)
     endif()
+elseif(MODE MATCHES "^pipe")
+    set(arguments --${MODE})
+    # The text is larger than the bytes that one read of a pipe gives.
+    string(REPEAT "0123456789abcde${characters}" 9000 text)
+    file(WRITE "${directory}/input.txt" "${text}")
+    set(input_command COMMAND "${CMAKE_COMMAND}" -E cat "${directory}/input.txt")
+    if(EMULATOR MATCHES "wsl_run\\.py")
+        list(APPEND EMULATOR --input)
+    endif()
 elseif(MODE STREQUAL "names")
     set(arguments --names)
     # The text has no line end, because CMake writes a line end as CR LF on Windows.
@@ -61,10 +70,11 @@ elseif(MODE STREQUAL "environment")
         set(ENV{WSLENV} "SHMO_PLATFORM_VALUE")
     endif()
 else()
-    message(FATAL_ERROR "MODE must be functions, streams, input, names, or environment.")
+    message(FATAL_ERROR "MODE must be functions, streams, input, pipe, pipe-full, names, or environment.")
 endif()
 
-execute_process(COMMAND ${EMULATOR} "${PROGRAM}" ${arguments}
+execute_process(${input_command}
+    COMMAND ${EMULATOR} "${PROGRAM}" ${arguments}
     WORKING_DIRECTORY "${directory}"
     ${input_option}
     OUTPUT_FILE "${output_file}"
@@ -94,6 +104,12 @@ if(MODE STREQUAL "streams")
 elseif(MODE STREQUAL "input")
     # "20:", then "input text " and the characters.
     platform_bytes_compare("${output_file}" "32303a696e707574207465787420c3a9e4b8adf09f9880")
+elseif(MODE STREQUAL "pipe")
+    file(READ "${directory}/input.txt" expected HEX)
+    platform_bytes_compare("${output_file}" "${expected}")
+elseif(MODE STREQUAL "pipe-full")
+    # "full"
+    platform_bytes_compare("${output_file}" "66756c6c")
 elseif(MODE STREQUAL "names")
     set(written "${directory}/${characters}-out.txt")
     if(NOT EXISTS "${written}")

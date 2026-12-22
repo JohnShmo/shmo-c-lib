@@ -4,7 +4,8 @@
  *
  * One function examines a text. The function `json_parse_size` starts it one time to find the
  * defect and to count the values. Then `json_parse` starts it a second time to write the values.
- * Thus the two functions calculate the size with the same code. The examination keeps the open arrays and
+ * Thus the two functions calculate the size with the same code. `json_parse_in_arena` starts it one time: the list of
+ * the values grows in the arena. The examination keeps the open arrays and
  * objects in a stack on the C stack. It does not call itself.
  *
  * The functions that read a document trust the document: `json_parse` examined each string and
@@ -57,6 +58,8 @@ typedef struct json_parse_state {
     const u8* bytes;
     usize size;
     json_value* values;
+    /* The arena that gives the memory of each value, or NULL for values that have their memory. */
+    arena* memory;
     usize count;
     /* The deepest level of an array or an object of the text. */
     usize depth;
@@ -305,6 +308,18 @@ static usize json_literal_scan(json_parse_state* parse, usize start, string lite
 }
 
 /*
+ * Takes the memory of the next value from the arena. The size of a value is a multiple of its alignment, thus the
+ * values are adjacent. After a failure, the examination only counts: the text can still have a defect.
+ */
+static void json_take_value(json_parse_state* parse) {
+    if ((parse->memory != NULL) &&
+        (arena_allocate_uninitialized(parse->memory, sizeof(json_value), COMPILER_ALIGN_OF(json_value)) == NULL)) {
+        parse->memory = NULL;
+        parse->values = NULL;
+    }
+}
+
+/*
  * Adds a value at the end of the list. The value becomes the last child of the open level. If
  * `counted` is true, the number of items or members of the level increases by one. Gives the
  * index of the value.
@@ -313,6 +328,7 @@ static u32 json_add_value(json_parse_state* parse, json_level* level, json_kind 
                           bool32 counted) {
     u32 index = (u32)parse->count;
 
+    json_take_value(parse);
     if (parse->values != NULL) {
         json_value* value = &parse->values[index];
 
@@ -471,8 +487,8 @@ static void json_examine(json_parse_state* parse) {
     }
 }
 
-/* Examines the arguments and the text, and counts the values. */
-static bool32 json_measure(json_parse_state* parse, string text) {
+/* Examines the arguments, and prepares an examination that only counts. */
+static bool32 json_parse_prepare(json_parse_state* parse, string text) {
     if ((text.data == NULL) && (text.size != 0)) {
         return json_fail(ERROR_CODE_ARGUMENT_INVALID);
     }
@@ -484,10 +500,19 @@ static bool32 json_measure(json_parse_state* parse, string text) {
     parse->bytes = (const u8*)text.data;
     parse->size = text.size;
     parse->values = NULL;
+    parse->memory = NULL;
     parse->count = 0;
     parse->depth = 0;
     parse->defect = JSON_DEFECT_NONE;
     parse->defect_position = 0;
+    return TRUE;
+}
+
+/* Examines the arguments and the text, and counts the values. */
+static bool32 json_measure(json_parse_state* parse, string text) {
+    if (!json_parse_prepare(parse, text)) {
+        return FALSE;
+    }
     json_examine(parse);
     if (parse->defect != JSON_DEFECT_NONE) {
         parse->count = 0;
@@ -536,6 +561,47 @@ json_document json_parse(span destination, string text) {
     }
     document.text = text;
     document.values = json_value_list_make((const json_value*)destination.data, parse.count);
+    document.defect = parse.defect;
+    document.defect_position = parse.defect_position;
+    return document;
+}
+
+json_document json_parse_in_arena(arena* memory, string text) {
+    error_code code = error_code_get();
+    span rest = arena_get_free(memory);
+    json_document document;
+    json_parse_state parse;
+    json_value* values;
+    usize mark;
+
+    if (memory == NULL) {
+        return json_document_fail(text, ERROR_CODE_ARGUMENT_INVALID);
+    }
+    if (!json_parse_prepare(&parse, text)) {
+        return json_document_fail(text, error_code_get());
+    }
+    if (memory_overlap(text.data, text.size, rest.data, rest.size)) {
+        return json_document_fail(text, ERROR_CODE_SPAN_OVERLAP);
+    }
+    mark = arena_get_mark(memory);
+    values = (json_value*)arena_allocate_uninitialized(memory, 0, COMPILER_ALIGN_OF(json_value));
+    if (values == NULL) {
+        return json_document_fail(text, error_code_get());
+    }
+    parse.values = values;
+    parse.memory = memory;
+    json_examine(&parse);
+    if (parse.defect != JSON_DEFECT_NONE) {
+        /* A text that has a defect has no values. A full arena is then not a failure. */
+        arena_reset(memory, mark);
+        parse.count = 0;
+        error_code_set(code);
+    } else if (parse.values == NULL) {
+        arena_reset(memory, mark);
+        return json_document_fail(text, ERROR_CODE_ARENA_FULL);
+    }
+    document.text = text;
+    document.values = json_value_list_make(values, parse.count);
     document.defect = parse.defect;
     document.defect_position = parse.defect_position;
     return document;
@@ -752,6 +818,38 @@ string json_string_decode(span destination, json_document document, u32 value) {
     }
     json_string_characters(content, (u8*)destination.data);
     return string_make((const char*)destination.data, size);
+}
+
+string json_string_decode_in_arena(arena* memory, json_document document, u32 value) {
+    string content = json_string_get_content(document, value);
+    span rest = arena_get_free(memory);
+    error_code code = error_code_get();
+    usize size = content.size;
+    usize mark;
+    u8* output;
+
+    if ((memory == NULL) || (content.data == NULL)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_make(NULL, 0);
+    }
+    if (memory_overlap(content.data, content.size, rest.data, rest.size)) {
+        error_code_set(ERROR_CODE_SPAN_OVERLAP);
+        return string_make(NULL, 0);
+    }
+    mark = arena_get_mark(memory);
+    /* An escape sequence has more bytes than its character. Thus the bytes of the value are sufficient, and the arena
+     * gets back the bytes that stay. The function counts the characters only for an arena with fewer free bytes. */
+    output = (u8*)arena_allocate_uninitialized(memory, size, 1);
+    if (output == NULL) {
+        output = (u8*)arena_allocate_uninitialized(memory, json_string_characters(content, NULL), 1);
+        if (output == NULL) {
+            return string_make(NULL, 0);
+        }
+        error_code_set(code);
+    }
+    size = json_string_characters(content, output);
+    arena_reset(memory, mark + size);
+    return string_make((const char*)output, size);
 }
 
 /*

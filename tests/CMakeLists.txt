@@ -51,6 +51,8 @@ endfunction()
 shmo_add_platform_test(platform_functions_pass functions)
 shmo_add_platform_test(platform_streams_match streams)
 shmo_add_platform_test(platform_input_matches input)
+shmo_add_platform_test(platform_pipe_matches pipe)
+shmo_add_platform_test(platform_pipe_full_stops pipe-full)
 shmo_add_platform_test(platform_names_match names)
 shmo_add_platform_test(platform_environment_matches environment)
 

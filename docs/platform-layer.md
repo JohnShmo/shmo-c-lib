@@ -46,18 +46,24 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `platform_get_path_kind` | Tells if a path names a file, a directory, or nothing |
 | `platform_open_directory_size` | Gives the size of the state of an open directory |
 | `platform_open_directory` | Opens a directory, and writes its state into a destination |
+| `platform_open_directory_in_arena` | Opens a directory, and takes the memory for its state from an arena |
 | `platform_directory_read_size` | Gives the size of the next name of a directory |
 | `platform_directory_read` | Gives the next name of a directory |
+| `platform_directory_read_in_arena` | Gives the next name of a directory in memory from an arena |
 | `platform_directory_close` | Closes a directory |
 | `platform_get_process_path_size` | Gives the size of the path of the executable file |
 | `platform_get_process_path` | Gives the path of the executable file |
+| `platform_get_process_path_in_arena` | Gives the path of the executable file in memory from an arena |
 | `platform_get_environment_size` | Gives the size of the value of an environment variable |
 | `platform_get_environment` | Gives the value of an environment variable |
+| `platform_get_environment_in_arena` | Gives the value of an environment variable in memory from an arena |
 | `platform_make_process_arguments` | Gives the arguments of the command line to a program that uses the C runtime library |
 | `platform_find_program_size` | Gives the size of the path of the executable file of a program |
 | `platform_find_program` | Finds the executable file of a program, also in the directories of `PATH` |
+| `platform_find_program_in_arena` | Finds the executable file as `platform_find_program` does, and gives its path in memory from an arena |
 | `platform_child_start_size` | Gives the size of the work block of `platform_child_start` |
 | `platform_child_start` | Starts a program in a new process, the child |
+| `platform_child_start_in_arena` | Starts a child, and takes the memory for its work from an arena |
 | `platform_child_wait` | Waits until a child stops, and gives its exit status |
 
 `start.h` declares two more functions. The start library defines `platform_process_start`, and the program defines `main`. Refer to [Start of a program](#start-of-a-program).
@@ -207,19 +213,18 @@ The type of `platform_memory_commit` is `arena_commit_function`, thus an arena c
 
 If the destination is too small for a name, the function fails with `ERROR_CODE_SPAN_TOO_SMALL`. The entry then stays the next entry. `platform_directory_read_size` gives the size of the next name, or zero after the last name. A destination of `PLATFORM_NAME_SIZE_MAX` bytes is sufficient for each name.
 
+`platform_open_directory_in_arena` keeps the state in an arena, thus do not give that memory back before the call of `platform_directory_close`. `platform_directory_read_in_arena` can take the memory for the names from the same arena. If the arena is too small for a name, the entry stays the next entry.
+
 This example reads all names of a directory.
 
 ```c
-usize size = platform_open_directory_size(path);
-platform_directory directory;
+platform_directory directory = platform_open_directory_in_arena(memory, path);
 
-/* Get a destination `state` of `size` bytes or more, then open. */
-directory = platform_open_directory(state, path);
 if (directory.handle == NULL) {
     return error_code_get();
 }
 while (TRUE) {
-    string name = platform_directory_read(SPAN_FROM_ARRAY(nameBytes), directory);
+    string name = platform_directory_read_in_arena(memory, directory);
 
     if ((name.data == NULL) || (name.size == 0)) {
         break;
@@ -277,16 +282,14 @@ A program can start a different program in a new process, the child. These steps
 3. `platform_child_wait` waits until the child stops, and gives its exit status.
 
 ```c
-char path[PLATFORM_PATH_SIZE_MAX];
-void* block[512];
-string found = platform_find_program(SPAN_FROM_ARRAY(path), STRING_LITERAL("clang"));
+string found = platform_find_program_in_arena(memory, STRING_LITERAL("clang"));
 platform_child child;
 i32 status;
 
 if (found.data == NULL) {
     return error_code_get();
 }
-child = platform_child_start(SPAN_FROM_ARRAY(block), found, arguments);
+child = platform_child_start_in_arena(memory, found, arguments);
 if ((child.handle == NULL) || !platform_child_wait(child, &status)) {
     return error_code_get();
 }
@@ -313,7 +316,7 @@ The child gets the path as its first argument, and then the arguments. The child
 - The work directory
 - The three standard streams
 
-`platform_child_start` uses its destination only during the call. The destination must start at an address that a pointer permits. `platform_child_start_size` gives its size.
+`platform_child_start` uses its destination only during the call. The destination must start at an address that a pointer permits. `platform_child_start_size` gives its size. The path, the list, and the arguments must not have bytes in the destination. The function fails with `ERROR_CODE_SPAN_OVERLAP` for such an input. `platform_child_start_in_arena` takes the same memory from an arena, and gives it back before it returns.
 
 `platform_child_wait` waits until the child stops. After the call, the handle of the child is not correct, also on failure. Call `platform_child_wait` one time for each child.
 
@@ -340,7 +343,7 @@ The platform layer and the io module change each error of the system into a code
 | `ERROR_CODE_PATH_TOO_LONG` | `ERROR_FILENAME_EXCED_RANGE` | `ENAMETOOLONG` |
 | `ERROR_CODE_STORAGE_FULL` | `ERROR_DISK_FULL`, `ERROR_HANDLE_DISK_FULL` | `ENOSPC`, `EDQUOT`, `EFBIG` |
 | `ERROR_CODE_MEMORY_UNAVAILABLE` | `ERROR_NOT_ENOUGH_MEMORY`, `ERROR_OUTOFMEMORY`, `ERROR_COMMITMENT_LIMIT` | `ENOMEM` |
-| `ERROR_CODE_FILE_SIZE_UNKNOWN` | A file that is not a disk file | `ESPIPE` |
+| `ERROR_CODE_FILE_SIZE_UNKNOWN` | A file that is not a disk file | `ESPIPE`, and `EINVAL` from a seek |
 | `ERROR_CODE_SIZE_OVERFLOW` | A size of 4 GiB or more on a 32-bit processor | `EOVERFLOW`, and a size of 4 GiB or more on a 32-bit processor |
 | `ERROR_CODE_STREAM_UNAVAILABLE` | `GetStdHandle` gives no handle | None |
 | `ERROR_CODE_ARGUMENT_INVALID` | `ERROR_INVALID_HANDLE`, and `ERROR_ACCESS_DENIED` for a read or a write in the incorrect mode | `EBADF` |
@@ -667,6 +670,8 @@ The script `tests/platform_run.cmake` starts the test program `shmo_platform_tes
 | `platform_functions_pass` | No argument | The functions, with the test functions in `platform_test.c` |
 | `platform_streams_match` | `--streams` | The bytes of the standard output and error streams |
 | `platform_input_matches` | `--input` | The bytes that the program reads from the standard input stream |
+| `platform_pipe_matches` | `--pipe` | The bytes that the program reads from a pipe into an arena |
+| `platform_pipe_full_stops` | `--pipe-full` | The failure of a read of a pipe into an arena that is too small |
 | `platform_names_match` | `--names` | Paths with characters of 2, 3, and 4 bytes in UTF-8 |
 | `platform_environment_matches` | `--environment` | The bytes of an environment variable that is not ASCII |
 
@@ -683,10 +688,12 @@ Before the test `platform_functions_pass`, the script makes the directory `fixtu
 | Paths | The kind of a file, a directory, a path that does not exist, and a path below a file |
 | Directories | All names of `fixture`, each one time. The size functions and the end. |
 | Directories | A destination that is too small for a name, and each failure of an open |
+| Directories | The state and each name in an arena. The names are the same as the names of the functions that have a destination. An arena that is one byte too small keeps the entry. |
 | The process | The path of the executable ends with the name of the test program, contains no `\`, and has the kind `FILE`. |
 | The process | The variable `PATH` has a value. A variable that does not exist is a failure. Each failure of a name. |
+| The process | The path and the variable `PATH` in an arena, with `test_arena_check` of `arena_check.h` |
 
-The program also examines the files and the streams. The tests `platform_streams_match` and `platform_input_matches` examine only the io module. Refer to [File input and output](file-io.md#tests).
+The program also examines the files and the streams. The tests `platform_streams_match`, `platform_input_matches`, `platform_pipe_matches`, and `platform_pipe_full_stops` examine only the io module. Refer to [File input and output](file-io.md#tests).
 
 In the test `platform_names_match`, CMake writes a file with a name that is not ASCII. The program reads the file, and it finds its name in the work directory. Then the program writes a second file, and CMake reads it. Thus a different program examines each conversion of a path.
 
@@ -722,6 +729,8 @@ The test `child_functions_pass` does these tests:
 | Arguments | A child gets ten arguments with spaces, quotation marks, backslashes, an empty argument, a tab, and characters that are not ASCII. |
 | Exit status | A child gives the exit status 42. |
 | Failures | Each failure of a destination. An argument with a zero byte. A path that does not exist, and a directory. A wait with no child. |
+| Results in an arena | The path of the test program and the search in `PATH`. Two children from one arena that has exactly the bytes for one start. An arena that is one byte too small. |
+| Overlap | The path, the list, and an argument in the bytes that the start writes, and after these bytes |
 | Arguments with the C runtime library | Each failure of `platform_make_process_arguments`. On Linux, a list of texts. On Windows, the arguments of `main`. |
 
 ## How to add a processor for Linux

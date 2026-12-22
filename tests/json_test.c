@@ -10,10 +10,13 @@
  * run. One test makes texts from random parts, and compares the result of each parse with the
  * result of a reference function in this file. One test writes random values with the writer,
  * parses the text, and compares the values.
+ *
+ * The tests of a correct parse also call the function that has the suffix `_in_arena`.
  */
 
 #include "shmo/json.h"
 
+#include "arena_check.h"
 #include "shmo/arena.h"
 #include "shmo/error_code.h"
 #include "shmo/memory_utilities.h"
@@ -58,15 +61,57 @@ static u64 test_random_u64(u32* state) {
     return (high << 32) | test_random_next(state);
 }
 
-/* Parses a text into a block. The function examines that the size function agrees. */
+/* Parses the text of a document in an arena, and compares the two documents. */
+static bool32 test_parse_call(arena* memory, const void* input, span* result) {
+    const json_document* expected = (const json_document*)input;
+    json_document document = json_parse_in_arena(memory, expected->text);
+
+    CHECK((document.text.data == expected->text.data) && (document.text.size == expected->text.size));
+    *result = memory_make_span((void*)document.values.data, document.values.size * sizeof(json_value));
+    if (document.values.data == NULL) {
+        return document.values.size == 0;
+    }
+    CHECK((document.defect == expected->defect) && (document.defect_position == expected->defect_position));
+    CHECK(document.values.size == expected->values.size);
+    for (usize index = 0; index < document.values.size; index += 1) {
+        const json_value* actual = document.values.data + index;
+        const json_value* value = expected->values.data + index;
+
+        CHECK((actual->kind == value->kind) && (actual->start == value->start) && (actual->size == value->size));
+        CHECK((actual->next == value->next) && (actual->count == value->count));
+    }
+    return TRUE;
+}
+
+/* Parses a text into a block. The function examines that the size function and the parse in an arena agree. */
 static json_document test_parse(test_block* block, string text) {
     usize size = json_parse_size(text);
     json_document document = json_parse(SPAN_FROM_ARRAY(block->bytes), text);
 
-    if ((document.values.data != NULL) && (size != (document.values.size * sizeof(json_value)))) {
+    if ((document.values.data != NULL) &&
+        ((size != (document.values.size * sizeof(json_value))) ||
+         ((text.size <= TEST_ARENA_SIZE) &&
+          !test_arena_check(test_parse_call, &document, size, COMPILER_ALIGN_OF(json_value))))) {
         document.values = json_value_list_make(NULL, 0);
     }
     return document;
+}
+
+/* Examines the parse of a text that has a defect in an arena of each size to `limit` bytes. The arena keeps its free
+ * bytes. A list that did not get its memory is not a failure, because such a text has no values. */
+static bool32 test_arena_defect_is(string text, json_defect defect, usize position, usize limit) {
+    for (usize size = 0; size <= limit; size += 1) {
+        arena memory = test_arena_make(4, 4 + size, (size % 2) != 0);
+        json_document document;
+
+        error_code_set(ERROR_CODE_STREAM_UNAVAILABLE);
+        document = json_parse_in_arena(&memory, text);
+        CHECK((document.values.data != NULL) && (document.values.size == 0));
+        CHECK((document.defect == defect) && (document.defect_position == position));
+        CHECK((memory.used == 4) && (error_code_get() == ERROR_CODE_STREAM_UNAVAILABLE));
+        CHECK(test_arena_is_guard(&memory, 4 + size, 4 + size + TEST_ARENA_REST));
+    }
+    return TRUE;
 }
 
 /* Makes sure that a text has a defect at a position, and that the parse does not set the error code. */
@@ -82,7 +127,7 @@ static bool32 test_defect_is(string text, json_defect defect, usize position) {
     CHECK(document.defect == defect);
     CHECK(document.defect_position == position);
     CHECK(error_code_get() == ERROR_CODE_NONE);
-    return TRUE;
+    return test_arena_defect_is(text, defect, position, 3 * sizeof(json_value));
 }
 
 static bool32 test_guard_kept(const u8* bytes, usize size) {
@@ -106,16 +151,36 @@ static bool32 test_text_is(json_document document, u32 value, string expected) {
     return string_match(text, expected);
 }
 
+/* A string value and its characters. */
+typedef struct test_decoded {
+    json_document document;
+    u32 value;
+    string expected;
+} test_decoded;
+
+static bool32 test_decode_call(arena* memory, const void* input, span* result) {
+    const test_decoded* decoded = (const test_decoded*)input;
+    string text = json_string_decode_in_arena(memory, decoded->document, decoded->value);
+
+    *result = memory_make_span((void*)text.data, text.size);
+    return (text.data == NULL) ? (text.size == 0) : string_match(text, decoded->expected);
+}
+
 static bool32 test_decoded_is(json_document document, u32 value, string expected) {
     char bytes[TEST_TEXT_SIZE];
     usize size = json_string_decode_size(document, value);
     string text;
+    test_decoded decoded;
 
     CHECK(size == expected.size);
     text = json_string_decode(memory_make_span(bytes, size), document, value);
     CHECK(text.data == bytes);
     CHECK(json_string_match(document, value, expected));
-    return string_match(text, expected);
+    CHECK(string_match(text, expected));
+    decoded.document = document;
+    decoded.value = value;
+    decoded.expected = expected;
+    return test_arena_check(test_decode_call, &decoded, size, 1);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -561,6 +626,64 @@ static bool32 test_overlap_check(void) {
     document = json_parse(memory_make_span(block.values + 1, total), text);
     CHECK((document.values.data != NULL) && (document.values.size == 3));
     CHECK(memory_match(block.bytes, "[1, 2]", 6));
+    return TRUE;
+}
+
+static bool32 test_arena_failures_check(void) {
+    static u8 block[256];
+    static const char TEXT[] = "[\"a\\n\", 1]";
+    const usize FREE_START = 32;
+    const usize FREE_END = 192;
+    json_document document;
+    test_decoded decoded;
+    arena memory = arena_make(memory_make_span(block, FREE_END));
+
+    memory.used = FREE_START;
+    document.text = string_make(NULL, 1);
+    CHECK(test_arena_failure_is(test_parse_call, &document, &memory, ERROR_CODE_ARGUMENT_INVALID));
+#if PLATFORM_POINTER_BITS > 32
+    document.text = string_make(TEXT, (usize)JSON_TEXT_SIZE_MAX + 1u);
+    CHECK(test_arena_failure_is(test_parse_call, &document, &memory, ERROR_CODE_INPUT_TOO_LARGE));
+#endif
+
+    /* Each position of the text near the free bytes. The characters of the string value are the three bytes after the
+     * first two. The decode does not read the other bytes of the text, thus only these three must not be free. */
+    for (usize start = 0; start < (sizeof(block) - sizeof(TEXT)); start += 1) {
+        usize size = sizeof(TEXT) - 1;
+        arena other = test_arena_make(0, 256, FALSE);
+        bool32 string_overlaps = ((start + 5) > FREE_START) && ((start + 2) < FREE_END);
+        string text;
+
+        memory_fill(block, TEST_GUARD, sizeof(block));
+        memory_copy(block + start, TEXT, size);
+        document.text = string_make((const char*)block + start, size);
+        memory.used = FREE_START;
+        if (((start + size) > FREE_START) && (start < FREE_END)) {
+            CHECK(test_arena_failure_is(test_parse_call, &document, &memory, ERROR_CODE_SPAN_OVERLAP));
+        } else {
+            CHECK(json_parse_in_arena(&memory, document.text).values.size == 3);
+            memory.used = FREE_START;
+        }
+        CHECK(memory_match(block + start, TEXT, size));
+        decoded.document = json_parse_in_arena(&other, document.text);
+        CHECK(decoded.document.values.size == 3);
+        decoded.value = 1;
+        decoded.expected = STRING_LITERAL("a\n");
+        if (string_overlaps) {
+            CHECK(test_arena_failure_is(test_decode_call, &decoded, &memory, ERROR_CODE_SPAN_OVERLAP));
+        } else {
+            text = json_string_decode_in_arena(&memory, decoded.document, 1);
+            CHECK(string_match(text, decoded.expected) && (memory.used == (FREE_START + 2)));
+        }
+        CHECK(memory_match(block + start + 2, TEXT + 2, 3));
+
+        /* A value that is not a string, and an index with no value. */
+        memory.used = FREE_START;
+        decoded.value = 2;
+        CHECK(test_arena_failure_is(test_decode_call, &decoded, &memory, ERROR_CODE_ARGUMENT_INVALID));
+        decoded.value = JSON_VALUE_NONE;
+        CHECK(test_arena_failure_is(test_decode_call, &decoded, &memory, ERROR_CODE_ARGUMENT_INVALID));
+    }
     return TRUE;
 }
 
@@ -1156,8 +1279,11 @@ static bool32 test_fuzz_reference_check(void) {
             CHECK(json_parse(memory_make_span(block.bytes, total - 1), string_make(text, size)).values.data == NULL);
             CHECK(error_code_get() == ERROR_CODE_SPAN_TOO_SMALL);
             passed += 1;
+            CHECK(test_parse(&block, string_make(text, size)).values.data != NULL);
         } else {
             CHECK(total == 0);
+            CHECK(test_arena_defect_is(string_make(text, size), reference.defect, reference.defect_position,
+                                       test_random_next(&state) % 4));
         }
     }
 
@@ -1333,10 +1459,10 @@ static bool32 test_fuzz_round_trip_check(void) {
 }
 
 static test_function* const TESTS[] = {
-    test_values_check,          test_access_check,       test_strings_check,         test_string_failures_check,
-    test_numbers_check,         test_long_numbers_check, test_defects_check,         test_failures_check,
-    test_overlap_check,         test_writer_check,       test_writer_failures_check, test_fuzz_reference_check,
-    test_fuzz_round_trip_check,
+    test_values_check,          test_access_check,         test_strings_check,         test_string_failures_check,
+    test_numbers_check,         test_long_numbers_check,   test_defects_check,         test_failures_check,
+    test_overlap_check,         test_writer_check,         test_writer_failures_check, test_fuzz_reference_check,
+    test_fuzz_round_trip_check, test_arena_failures_check,
 };
 
 i32 main(string_list args) {

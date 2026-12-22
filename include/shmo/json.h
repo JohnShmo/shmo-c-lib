@@ -144,6 +144,24 @@ SHMO_API usize json_parse_size(string text);
 SHMO_API json_document json_parse(span destination, string text);
 
 /**
+ * Parses a text, and takes the memory for its values from an arena.
+ *
+ * The function examines the text one time: the list of the values grows in the arena. A text that has a defect takes
+ * no memory.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`, or that the text has bytes and `NULL` data.
+ * The code `ERROR_CODE_INPUT_TOO_LARGE` shows that the text has more bytes than `JSON_TEXT_SIZE_MAX`.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes for the values.
+ * The code `ERROR_CODE_SPAN_OVERLAP` shows that the text is in the free bytes of the arena.
+ *
+ * @param memory The arena that gives the memory for the values.
+ * @param text The text. It can be `NULL` only if its size is zero.
+ * @return The document. On failure, the data of its values is `NULL`.
+ */
+SHMO_API json_document json_parse_in_arena(arena* memory, string text);
+
+/**
  * Gives the kind of a value.
  *
  * @param document A document that `json_parse` gave.
@@ -229,6 +247,21 @@ SHMO_API usize json_string_decode_size(json_document document, u32 value);
  * @return The characters in the destination, or a `string` that has `NULL` data on failure.
  */
 SHMO_API string json_string_decode(span destination, json_document document, u32 value);
+
+/**
+ * Writes the characters of a string value in UTF-8 into memory from an arena, as `json_string_decode` does.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`, or that the value is not a string.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes for the characters.
+ * The code `ERROR_CODE_SPAN_OVERLAP` shows that the text of the value is in the free bytes of the arena.
+ *
+ * @param memory The arena that gives the memory for the characters.
+ * @param document A document that `json_parse` or `json_parse_in_arena` gave.
+ * @param value The index of a value of the document.
+ * @return The characters, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string json_string_decode_in_arena(arena* memory, json_document document, u32 value);
 
 /**
  * Gives the value of a number as an `i64`.

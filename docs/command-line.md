@@ -20,15 +20,17 @@ The functions call no function of an operating system. Thus the build compiles t
 | --- | --- |
 | `command_line_split` | Divides a command line into its arguments, and writes them into a destination |
 | `command_line_split_size` | Gives the size of the destination that `command_line_split` needs |
+| `command_line_split_in_arena` | Divides a command line into its arguments, and takes the memory from an arena |
 | `command_line_split_count` | Gives the number of arguments in a command line |
 | `command_line_join` | Makes a command line from the name of a program and its arguments |
 | `command_line_join_size` | Gives the size of the destination that `command_line_join` needs |
+| `command_line_join_in_arena` | Makes a command line as `command_line_join` does, and takes the memory from an arena |
 
 Each function gets the command line as a pointer to 16-bit units and a number of units. The number does not include a terminator. A zero unit in the text is a usual character.
 
 `command_line_split` gives a `string_list`. Refer to [String utilities](string-utilities.md). The first string is the name of the program. Thus the list always has one or more strings.
 
-The three functions examine the command line with the same code. Thus the size function gives exactly the size that `command_line_split` writes.
+The functions examine the command line with the same code. Thus the size function gives exactly the size that `command_line_split` writes.
 
 This example divides a command line in a block on the stack.
 
@@ -48,6 +50,8 @@ The destination holds two parts. The first part is one `string` for each argumen
 A zero byte follows the bytes of each argument. Thus each argument is also a C string. The size of a `string` does not include the zero byte. The size function includes it.
 
 The destination must start at an address that a `string` permits. An array of `string` objects always does.
+
+The result of `command_line_split_in_arena` has the same two parts, in memory from the arena. Refer to [Interface rules](interface-rules.md#the-suffix-_in_arena) for its failures.
 
 ### Failures
 
@@ -156,7 +160,7 @@ The tests have three groups:
 - Tests of each failure. They make sure that the function sets the error code and does not write to the destination.
 - Fuzzer tests. They make many command lines from a sequence of random numbers. The sequence is the same in each run.
 
-Each test examines the three functions together. It gives `command_line_split` a destination that has exactly the size from the size function. It also makes sure that a destination with one byte less fails. Then it makes sure that a zero byte follows the bytes of each argument.
+Each test examines the three functions together. It gives `command_line_split` a destination that has exactly the size from the size function. It also makes sure that a destination with one byte less fails. Then it makes sure that a zero byte follows the bytes of each argument. It also compares the result of `command_line_split_in_arena` with the same arguments. The tests of the join do the same with `command_line_join_in_arena`.
 
 ### Fuzzer tests
 

@@ -170,6 +170,8 @@ The check script does these three steps for each available preset with one comma
 | `platform_functions_pass` | Runs the tests of the files, streams, memory, directories, and process functions in a new work directory |
 | `platform_streams_match` | Compares the bytes of the standard output and error streams of `shmo_platform_test` |
 | `platform_input_matches` | Gives a file to the standard input stream of `shmo_platform_test`, and compares the bytes that it reads |
+| `platform_pipe_matches` | Gives a text of 200 KB to `shmo_platform_test` through a pipe, and compares the bytes that it writes |
+| `platform_pipe_full_stops` | Gives the same text to a read into an arena that is too small |
 | `platform_names_match` | Reads and writes files with names that are not ASCII, in `shmo_platform_test` and in CMake |
 | `platform_environment_matches` | Gives an environment variable that is not ASCII to `shmo_platform_test` |
 

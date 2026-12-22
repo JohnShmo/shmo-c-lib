@@ -20,6 +20,7 @@ The functions call no function of an operating system. Thus the build compiles t
 | --- | --- |
 | `json_parse` | Parses a text, and writes its values into a destination |
 | `json_parse_size` | Gives the size of the destination that `json_parse` needs |
+| `json_parse_in_arena` | Parses a text, and takes the memory for its values from an arena |
 | `json_get_kind` | Gives the kind of a value |
 | `json_child_first` | Gives the first child of an array or of an object |
 | `json_child_next` | Gives the next child of the same parent |
@@ -28,6 +29,7 @@ The functions call no function of an operating system. Thus the build compiles t
 | `json_string_match` | Compares the characters of a string with a text |
 | `json_string_decode` | Writes the characters of a string in UTF-8 into a destination |
 | `json_string_decode_size` | Gives the size of the destination that `json_string_decode` needs |
+| `json_string_decode_in_arena` | Writes the characters of a string in UTF-8 into memory from an arena |
 | `json_number_to_i64` | Gives the value of a number as an `i64` |
 | `json_number_to_u64` | Gives the value of a number as a `u64` |
 | `json_writer_start` | Starts a writer in an arena |
@@ -41,6 +43,8 @@ The functions call no function of an operating system. Thus the build compiles t
 ## Parse
 
 `json_parse` examines the text two times with the same code. The first time, it finds the defect and counts the values. The second time, it writes the values. `json_parse_size` does only the first examination. Thus the size function gives exactly the size that `json_parse` writes.
+
+`json_parse_in_arena` examines the text one time. It takes the memory of each value from the arena when it finds the value. If the text has a defect, the arena gets the memory back. Thus the defect is the result also when the arena is too small for the values before it.
 
 This example parses a text in a block on the stack.
 
@@ -151,7 +155,7 @@ if (json_get_kind(document, uri) != JSON_KIND_STRING) {
 | `json_get_kind` | `JSON_KIND_NONE` |
 | `json_child_first`, `json_child_next`, `json_find_member` | `JSON_VALUE_NONE` |
 | `json_string_match` | `FALSE` |
-| `json_get_text`, `json_string_decode_size`, `json_string_decode`, `json_number_to_i64`, `json_number_to_u64` | A failure with `ERROR_CODE_ARGUMENT_INVALID` |
+| `json_get_text`, `json_string_decode_size`, `json_string_decode`, `json_string_decode_in_arena`, `json_number_to_i64`, `json_number_to_u64` | A failure with `ERROR_CODE_ARGUMENT_INVALID` |
 
 An index that is not `JSON_VALUE_NONE` must be the index of a value of the document. The functions examine this with `ASSERT`.
 
@@ -170,6 +174,8 @@ An index that is not `JSON_VALUE_NONE` must be the index of a value of the docum
 | `ERROR_CODE_ARGUMENT_INVALID` | The value is not a string, or the data of the destination is `NULL`. |
 | `ERROR_CODE_SPAN_TOO_SMALL` | The destination has fewer bytes than the result. |
 | `ERROR_CODE_SPAN_OVERLAP` | The destination overlaps the text of the value. |
+
+`json_string_decode_in_arena` takes the memory for the characters from an arena. It decodes the string one time if the arena has sufficient free bytes for the text of the value. If not, it counts the characters first. Refer to [Interface rules](interface-rules.md#the-suffix-_in_arena) for its failures.
 
 ## Numbers
 
@@ -247,6 +253,7 @@ The tests have these groups:
 - Tests of each failure. They make sure that the function sets the error code and does not write to the destination.
 - Tests of the writer: each kind of value, the escape sequences, and the replacement of bytes that are not correct UTF-8
 - Tests of each rule of the sequence of the writes, and of an arena that is one byte too small
+- Tests of the functions with the suffix `_in_arena`. Each correct parse and each decode of the other tests also runs in an arena. Each text that has a defect gives the same defect in an arena that is too small.
 - Fuzzer tests. They use a sequence of random numbers that is the same in each run.
 
 The first fuzzer test makes texts from random parts of the grammar and from random bytes. It compares the defect, its position, and the number of values with the result of a reference parse in the test file. The reference parse is recursive, and its code is different. The test also makes sure that the size function agrees with the parse, and that a destination with one value less fails.

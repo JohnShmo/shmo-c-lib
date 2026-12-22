@@ -153,6 +153,15 @@ SHMO_API void* arena_allocate_uninitialized(arena* self, usize size, usize align
 SHMO_API void* arena_allocate_array_uninitialized(arena* self, usize count, usize size, usize alignment);
 
 /**
+ * Gives the free bytes of an arena. The next part comes from these bytes, and the function does not take them. In an
+ * arena from `arena_make_reserved`, some of the bytes can be not usable yet.
+ *
+ * @param self The arena, or `NULL`.
+ * @return The free bytes. An arena that is `NULL` or that has no block gives a `span` that has `NULL` data.
+ */
+SHMO_API span arena_get_free(const arena* self);
+
+/**
  * Gives the mark of the free bytes of an arena. `arena_reset` with the mark makes free each
  * part that the arena gives after this call.
  *
