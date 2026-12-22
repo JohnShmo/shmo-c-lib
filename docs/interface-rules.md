@@ -9,7 +9,7 @@ The rules have four subjects:
 - The report of a failure
 - The mark of a function of the interface
 
-A function gets the memory for its result in one of two forms: a destination `span` with a size function, or an arena.
+A function gets the memory for its result in one of two forms: a destination `span` with a size function, or an arena. Each function that has a size function also has a second function that gets an arena. The name of that function has the suffix `_in_arena`.
 
 ## Memory for a result
 
@@ -56,9 +56,40 @@ joined = string_join(SPAN_FROM_ARRAY(block), parts, count, separator);
 
 The size of a result is not always known before the call. A file can grow after the call of its size function. Such a function must have a different way to tell the caller the necessary size. `io_read_size` gives the size for `io_read_full`. `io_read_full` gives a result that is smaller than the destination at the end of the file. Refer to [File input and output](file-io.md).
 
+## The suffix `_in_arena`
+
+A caller that has an arena does not need the size before the call. Thus each function that has a size function also has a function with the suffix `_in_arena`. That function takes exactly the memory for its result from an arena.
+
+This example joins strings in an arena.
+
+```c
+string joined = string_join_in_arena(memory, parts, count, separator);
+
+if (joined.data == NULL) {
+    return FALSE;
+}
+```
+
+These rules apply, together with the rules of [Memory from an arena](#memory-from-an-arena):
+
+- The arena replaces the destination as the first parameter. The other parameters are the same, and their sequence is the same.
+- The result is equal to the result of the function that has a destination. It starts at the first free address that its type permits, and it takes no other bytes after it.
+- An incorrect argument gives the same error code as in the function that has a destination. An arena that is `NULL` gives `ERROR_CODE_ARGUMENT_INVALID`.
+- An input must not have bytes in the free bytes of the arena. The function fails with `ERROR_CODE_SPAN_OVERLAP` for such an input. An input in a part of the same arena is correct.
+- A function of the platform layer that gets one path or one name reads it before it takes memory. Such a function permits each position of that input.
+
+The function does less work than the size function and the function that has a destination together. For example, `json_parse_in_arena` examines the text one time, and `platform_find_program_in_arena` examines the directories one time.
+
+Two functions use their memory in a different way:
+
+| Function | Use of the memory |
+| --- | --- |
+| `platform_open_directory_in_arena` | The arena holds the state of the directory. Do not reset the arena to a mark before the state until the directory is closed. |
+| `platform_child_start_in_arena` | The memory is only for the work of the function. The arena gets it back before the function returns. |
+
 ## Memory from an arena
 
-Some functions cannot know the size of their result before they do the work. A function that makes a tree of objects from a text is an example. A size function for such a function must do all of the work two times. Thus such a function gets its memory from an arena, and it has no size function.
+Some functions cannot know the size of their result before they do the work. A function that makes a tree of objects from a text is an example. A size function for such a function must do all of the work two times. Thus such a function gets its memory from an arena. It has no size function, and its name has no suffix.
 
 An arena is a block of memory that gives its bytes in parts, from the start to the end. The caller owns the block. `arena.h` defines the type `arena`. Refer to [Base layer](base-layer.md).
 
@@ -123,7 +154,7 @@ if (copy.data == NULL) {
 | `ERROR_CODE_RANGE_INVALID` | A range of positions is not in the object, or its start is after its end. |
 | `ERROR_CODE_SIZE_OVERFLOW` | The size of the result is too large for a `usize`. |
 | `ERROR_CODE_SPAN_TOO_SMALL` | The destination has fewer bytes than the result. |
-| `ERROR_CODE_SPAN_OVERLAP` | The destination overlaps the inputs, and the function cannot keep the inputs. |
+| `ERROR_CODE_SPAN_OVERLAP` | The destination overlaps the inputs, and the function cannot keep the inputs. Or an input is in the free bytes of the arena. |
 | `ERROR_CODE_SPAN_MISALIGNED` | The destination does not start at an address that the type of the result permits. |
 | `ERROR_CODE_PATH_INVALID` | The path is empty, contains a zero byte, or is not text that the system permits. |
 | `ERROR_CODE_PATH_TOO_LONG` | The path has more bytes than the platform layer or the system permits. |
@@ -184,12 +215,15 @@ With a C compiler that `compiler.h` does not know, `THREAD_LOCAL` is empty. All 
 6. Find out which inputs can overlap the destination. Refer to [String utilities](string-utilities.md) for examples.
 7. In the header, document each error code that the function can set.
 8. Add tests for each failure, for the size function, and for inputs that overlap the destination.
+9. Add the function with the suffix `_in_arena`. Obey the procedure that follows.
 
 ## How to add a library function that gets an arena
 
 1. Make the arena the first parameter. Its type is `arena*`.
 2. Mark the declaration in the header with `SHMO_API`.
 3. At the start of the function, get the mark of the arena with `arena_get_mark`.
-4. On each failure, reset the arena to that mark, set the error code, and give a `NULL` result.
-5. In the header, document each error code that the function can set. Include `ERROR_CODE_ARENA_FULL`.
-6. Add tests for each failure. Make sure that an arena that is one byte too small fails. After the failure, the arena must have the mark of the start of the call.
+4. Examine each argument before the function takes memory. Compare each input with the bytes that `arena_get_free` gives.
+5. On each failure, reset the arena to that mark, set the error code, and give a `NULL` result.
+6. In the header, document each error code that the function can set. Include `ERROR_CODE_ARENA_FULL`.
+7. Add tests for each failure. Make sure that an arena that is one byte too small fails. After the failure, the arena must have the mark of the start of the call.
+8. For a function with the suffix `_in_arena`, use `test_arena_check` of `tests/arena_check.h`. Compare the result with the result of the function that has a destination.

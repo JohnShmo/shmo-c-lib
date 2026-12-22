@@ -53,6 +53,32 @@ static void string_bytes_move(char* destination, const char* source, usize size)
     }
 }
 
+/* Makes sure that a string is not in the free bytes of an arena. A result can change such a string before its read. */
+static bool32 string_arena_check(const arena* memory, string text) {
+    span rest = arena_get_free(memory);
+
+    if (!string_is_valid(text)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    if (memory_overlap(text.data, text.size, rest.data, rest.size)) {
+        error_code_set(ERROR_CODE_SPAN_OVERLAP);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static char* string_arena_take(arena* memory, usize size) {
+    return (char*)arena_allocate_uninitialized(memory, size, 1);
+}
+
+/* Takes the bytes for a result that comes from one string. Gives a `span` that has `NULL` data on failure. */
+static span string_arena_take_result(arena* memory, string text, usize size) {
+    char* output = string_arena_check(memory, text) ? string_arena_take(memory, size) : NULL;
+
+    return memory_make_span(output, (output != NULL) ? size : 0);
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Strings that use the bytes of their inputs
  * ------------------------------------------------------------------------------------------ */
@@ -346,6 +372,12 @@ string string_copy(span destination, string text) {
     return string_make(output, text.size);
 }
 
+string string_copy_in_arena(arena* memory, string text) {
+    span part = string_arena_take_result(memory, text, text.size);
+
+    return (part.data != NULL) ? string_copy(part, text) : string_make(NULL, 0);
+}
+
 static char string_byte_shift(char byte, char first, char last, i32 change) {
     return ((byte >= first) && (byte <= last)) ? (char)(byte + change) : byte;
 }
@@ -379,10 +411,22 @@ string string_to_upper(span destination, string text) {
     return string_change_case(destination, text, 'a', 'z', 'A' - 'a');
 }
 
+string string_to_upper_in_arena(arena* memory, string text) {
+    span part = string_arena_take_result(memory, text, text.size);
+
+    return (part.data != NULL) ? string_to_upper(part, text) : string_make(NULL, 0);
+}
+
 usize string_to_lower_size(string text) { return text.size; }
 
 string string_to_lower(span destination, string text) {
     return string_change_case(destination, text, 'A', 'Z', 'a' - 'A');
+}
+
+string string_to_lower_in_arena(arena* memory, string text) {
+    span part = string_arena_take_result(memory, text, text.size);
+
+    return (part.data != NULL) ? string_to_lower(part, text) : string_make(NULL, 0);
 }
 
 usize string_to_terminated_size(string text) {
@@ -410,6 +454,17 @@ char* string_to_terminated(span destination, string text) {
     string_bytes_move(output, text.data, text.size);
     output[text.size] = '\0';
     return output;
+}
+
+char* string_to_terminated_in_arena(arena* memory, string text) {
+    usize total = string_to_terminated_size(text);
+    span part;
+
+    if (total == STRING_SIZE_INVALID) {
+        return NULL;
+    }
+    part = string_arena_take_result(memory, text, total);
+    return (part.data != NULL) ? string_to_terminated(part, text) : NULL;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -456,6 +511,20 @@ static void string_piece_examine(const char* output, usize total, usize offset, 
     }
 }
 
+/* Writes the pieces from the first to the last. */
+static void string_pieces_write(char* output, const string* parts, usize count, string separator) {
+    usize offset = 0;
+
+    for (usize index = 0; index < count; index += 1) {
+        if (index > 0) {
+            string_bytes_move(output + offset, separator.data, separator.size);
+            offset += separator.size;
+        }
+        string_bytes_move(output + offset, parts[index].data, parts[index].size);
+        offset += parts[index].size;
+    }
+}
+
 string string_join(span destination, const string* parts, usize count, string separator) {
     char* output = (char*)destination.data;
     usize total = string_join_size(parts, count, separator);
@@ -479,15 +548,7 @@ string string_join(span destination, const string* parts, usize count, string se
     }
 
     if (forward) {
-        offset = 0;
-        for (usize index = 0; index < count; index += 1) {
-            if (index > 0) {
-                string_bytes_move(output + offset, separator.data, separator.size);
-                offset += separator.size;
-            }
-            string_bytes_move(output + offset, parts[index].data, parts[index].size);
-            offset += parts[index].size;
-        }
+        string_pieces_write(output, parts, count, separator);
     } else if (backward) {
         offset = total;
         for (usize index = count; index > 0; index -= 1) {
@@ -501,6 +562,33 @@ string string_join(span destination, const string* parts, usize count, string se
     } else {
         return string_fail(ERROR_CODE_SPAN_OVERLAP);
     }
+    return string_make(output, total);
+}
+
+string string_join_in_arena(arena* memory, const string* parts, usize count, string separator) {
+    usize total = string_join_size(parts, count, separator);
+    span rest = arena_get_free(memory);
+    char* output;
+
+    if (total == STRING_SIZE_INVALID) {
+        return string_make(NULL, 0);
+    }
+    if (memory_overlap(parts, count * sizeof(string), rest.data, rest.size)) {
+        return string_fail(ERROR_CODE_SPAN_OVERLAP);
+    }
+    if (!string_arena_check(memory, separator)) {
+        return string_make(NULL, 0);
+    }
+    for (usize index = 0; index < count; index += 1) {
+        if (!string_arena_check(memory, parts[index])) {
+            return string_make(NULL, 0);
+        }
+    }
+    output = string_arena_take(memory, total);
+    if (output == NULL) {
+        return string_make(NULL, 0);
+    }
+    string_pieces_write(output, parts, count, separator);
     return string_make(output, total);
 }
 
@@ -518,6 +606,14 @@ string string_concatenate(span destination, string left, string right) {
     parts[0] = left;
     parts[1] = right;
     return string_join(destination, parts, ARRAY_COUNT(parts), string_make(NULL, 0));
+}
+
+string string_concatenate_in_arena(arena* memory, string left, string right) {
+    string parts[2];
+
+    parts[0] = left;
+    parts[1] = right;
+    return string_join_in_arena(memory, parts, ARRAY_COUNT(parts), string_make(NULL, 0));
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -557,6 +653,17 @@ string string_repeat(span destination, string text, usize count) {
         filled += size;
     }
     return string_make(output, total);
+}
+
+string string_repeat_in_arena(arena* memory, string text, usize count) {
+    usize total = string_repeat_size(text, count);
+    span part;
+
+    if (total == STRING_SIZE_INVALID) {
+        return string_make(NULL, 0);
+    }
+    part = string_arena_take_result(memory, text, total);
+    return (part.data != NULL) ? string_repeat(part, text, count) : string_make(NULL, 0);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -664,6 +771,53 @@ string string_replace(span destination, string text, string pattern, string repl
     return string_make(output, total);
 }
 
+/* Adds bytes after the last part of an arena. The parts have the alignment 1, thus they are adjacent. */
+static bool32 string_arena_append(arena* memory, const char* data, usize size) {
+    char* output = string_arena_take(memory, size);
+
+    if (output == NULL) {
+        return FALSE;
+    }
+    if (size > 0) {
+        memory_copy(output, data, size);
+    }
+    return TRUE;
+}
+
+/* The arena grows while the function finds the occurrences. Thus it looks for each occurrence one time only. */
+string string_replace_in_arena(arena* memory, string text, string pattern, string replacement) {
+    const char* output;
+    usize mark;
+    usize position = 0;
+
+    if ((memory == NULL) || (pattern.data == NULL) || (pattern.size == 0)) {
+        return string_fail(ERROR_CODE_ARGUMENT_INVALID);
+    }
+    if (!string_arena_check(memory, text) || !string_arena_check(memory, pattern) ||
+        !string_arena_check(memory, replacement)) {
+        return string_make(NULL, 0);
+    }
+    mark = arena_get_mark(memory);
+    output = string_arena_take(memory, 0);
+    if (output == NULL) {
+        return string_make(NULL, 0);
+    }
+    while (position < text.size) {
+        string rest = string_make(text.data + position, text.size - position);
+        usize index = string_find(rest, pattern);
+        bool32 found = index != STRING_INDEX_NONE;
+        usize kept = found ? index : rest.size;
+
+        if (!string_arena_append(memory, rest.data, kept) ||
+            (found && !string_arena_append(memory, replacement.data, replacement.size))) {
+            arena_reset(memory, mark);
+            return string_make(NULL, 0);
+        }
+        position += kept + (found ? pattern.size : 0u);
+    }
+    return string_make(output, arena_get_mark(memory) - mark);
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Numbers as text
  * ------------------------------------------------------------------------------------------ */
@@ -700,6 +854,19 @@ static string string_number_copy(span destination, u64 magnitude, bool32 negativ
     return string_make((const char*)destination.data, size);
 }
 
+static string string_number_in_arena(arena* memory, u64 magnitude, bool32 negative) {
+    char digits[STRING_NUMBER_SIZE_MAX];
+    usize start = string_write_number(digits, magnitude, negative);
+    usize size = STRING_NUMBER_SIZE_MAX - start;
+    char* output = string_arena_take(memory, size);
+
+    if (output == NULL) {
+        return string_make(NULL, 0);
+    }
+    memory_copy(output, digits + start, size);
+    return string_make(output, size);
+}
+
 usize string_from_u64_size(u64 value) {
     char digits[STRING_NUMBER_SIZE_MAX];
 
@@ -707,6 +874,8 @@ usize string_from_u64_size(u64 value) {
 }
 
 string string_from_u64(span destination, u64 value) { return string_number_copy(destination, value, FALSE); }
+
+string string_from_u64_in_arena(arena* memory, u64 value) { return string_number_in_arena(memory, value, FALSE); }
 
 usize string_from_i64_size(i64 value) {
     char digits[STRING_NUMBER_SIZE_MAX];
@@ -716,6 +885,10 @@ usize string_from_i64_size(i64 value) {
 
 string string_from_i64(span destination, i64 value) {
     return string_number_copy(destination, string_i64_magnitude(value), value < 0);
+}
+
+string string_from_i64_in_arena(arena* memory, i64 value) {
+    return string_number_in_arena(memory, string_i64_magnitude(value), value < 0);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -739,9 +912,31 @@ usize string_list_from_terminated_size(const char* const* texts, usize count) {
     return count * sizeof(string);
 }
 
+/* Tells if a block overlaps the array of the C strings or one of the C strings. */
+static bool32 string_texts_overlap(const char* const* texts, usize count, const void* block, usize size) {
+    if (memory_overlap(texts, count * sizeof(texts[0]), block, size)) {
+        return TRUE;
+    }
+    for (usize index = 0; index < count; index += 1) {
+        string text = string_from_terminated(texts[index]);
+
+        /* The zero byte after the string is a byte of the C string. */
+        if ((text.data != NULL) && memory_overlap(text.data, text.size + 1, block, size)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static string_list string_list_write(string* output, const char* const* texts, usize count) {
+    for (usize index = 0; index < count; index += 1) {
+        output[index] = string_from_terminated(texts[index]);
+    }
+    return string_list_make(output, count);
+}
+
 string_list string_list_from_terminated(span destination, const char* const* texts, usize count) {
     usize total = string_list_from_terminated_size(texts, count);
-    string* output;
 
     if ((total == STRING_SIZE_INVALID) || !string_destination_check(destination, total)) {
         return string_list_make(NULL, 0);
@@ -749,21 +944,23 @@ string_list string_list_from_terminated(span destination, const char* const* tex
     if (((uptr)destination.data % COMPILER_ALIGN_OF(string)) != 0) {
         return string_list_fail(ERROR_CODE_SPAN_MISALIGNED);
     }
-    if (memory_overlap(texts, count * sizeof(texts[0]), destination.data, total)) {
+    if (string_texts_overlap(texts, count, destination.data, total)) {
         return string_list_fail(ERROR_CODE_SPAN_OVERLAP);
     }
-    for (usize index = 0; index < count; index += 1) {
-        string text = string_from_terminated(texts[index]);
+    return string_list_write((string*)destination.data, texts, count);
+}
 
-        /* The zero byte after the string is a byte of the C string. */
-        if ((text.data != NULL) && memory_overlap(text.data, text.size + 1, destination.data, total)) {
-            return string_list_fail(ERROR_CODE_SPAN_OVERLAP);
-        }
-    }
+string_list string_list_from_terminated_in_arena(arena* memory, const char* const* texts, usize count) {
+    usize total = string_list_from_terminated_size(texts, count);
+    span rest = arena_get_free(memory);
+    string* output;
 
-    output = (string*)destination.data;
-    for (usize index = 0; index < count; index += 1) {
-        output[index] = string_from_terminated(texts[index]);
+    if (total == STRING_SIZE_INVALID) {
+        return string_list_make(NULL, 0);
     }
-    return string_list_make(output, count);
+    if (string_texts_overlap(texts, count, rest.data, rest.size)) {
+        return string_list_fail(ERROR_CODE_SPAN_OVERLAP);
+    }
+    output = (string*)arena_allocate_uninitialized(memory, total, COMPILER_ALIGN_OF(string));
+    return (output != NULL) ? string_list_write(output, texts, count) : string_list_make(NULL, 0);
 }

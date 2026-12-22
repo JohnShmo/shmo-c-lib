@@ -118,6 +118,8 @@ Each of these functions writes its result at the start of the destination. The r
 
 `string_to_terminated` writes a zero byte after the last byte of the string. Its size function includes that byte.
 
+Each function also has a function with the suffix `_in_arena`, for example `string_join_in_arena`. It gets an arena in the place of the destination. Refer to [Interface rules](interface-rules.md#the-suffix-_in_arena).
+
 ### Failures
 
 On failure, the data of the result is `NULL`, and the function does not write to the destination. A size function gives `STRING_SIZE_INVALID` on failure.
@@ -129,9 +131,17 @@ On failure, the data of the result is `NULL`, and the function does not write to
 | `ERROR_CODE_SPAN_TOO_SMALL` | The destination has fewer bytes than the result. |
 | `ERROR_CODE_SPAN_OVERLAP` | The destination overlaps the inputs, and the function cannot keep the inputs. |
 
+A function with the suffix `_in_arena` has no destination. The other causes are the same, and these causes also apply:
+
+| Code | Cause |
+| --- | --- |
+| `ERROR_CODE_ARGUMENT_INVALID` | The arena is `NULL`, or it has no block. |
+| `ERROR_CODE_ARENA_FULL` | The arena has too few free bytes for the result. |
+| `ERROR_CODE_SPAN_OVERLAP` | A string has bytes in the free bytes of the arena. For `string_join_in_arena`, the cause can also be the array of strings. |
+
 ## Numbers as text
 
-These functions write an integer as decimal digits into a destination.
+These functions write an integer as decimal digits into a destination. `string_from_u64_in_arena` and `string_from_i64_in_arena` take the memory from an arena.
 
 | Function | Size function | Result |
 | --- | --- | --- |
@@ -165,7 +175,7 @@ On failure, the data of the result is `NULL`, and the function does not write to
 | --- | --- | --- |
 | `string_list_from_terminated` | `string_list_from_terminated_size` | A `string_list` for an array of C strings |
 
-`string_list_from_terminated` writes one `string` for each C string into the destination. It does not copy the bytes of the C strings. Thus the list is correct only while the C strings stay in memory. An element that is `NULL` gives an empty string.
+`string_list_from_terminated` writes one `string` for each C string into the destination. `string_list_from_terminated_in_arena` writes them into memory from an arena. The functions do not copy the bytes of the C strings. Thus the list is correct only while the C strings stay in memory. An element that is `NULL` gives an empty string.
 
 On failure, the data of the list is `NULL`. A list that has no strings is not a failure. Such a list has the data of the destination.
 
@@ -191,6 +201,8 @@ A function writes to the destination only. Thus it changes the bytes of an input
 | `string_replace` | The string to examine can overlap the destination. The pattern and the replacement must not be in the bytes that the function writes. |
 
 `string_from_u64` and `string_from_i64` have no input bytes. Thus their destination can be at each position.
+
+A function with the suffix `_in_arena` writes only into free bytes, and no input can be there. Thus it does not change an input, and it writes from the first byte to the last.
 
 ### `string_concatenate` and `string_join`
 
@@ -241,12 +253,13 @@ path = string_replace(destination, path, STRING_LITERAL("/"), STRING_LITERAL("::
 
 The program `shmo_string_test` examines the functions. The CMake test `string_functions_pass` runs it.
 
-The tests have four groups:
+The tests have five groups:
 
 - Tests of the result of each function for usual inputs and for limits.
 - Tests of each failure. They make sure that the function sets the error code and does not write to the destination.
 - Tests of overlap. They put the inputs and the destination at each possible position in a small area of memory.
 - Tests of the collection types and of `string_list_from_terminated`. One test makes lists from random positions in an area of random bytes.
+- Tests of the functions with the suffix `_in_arena`. They compare each result with the result of the function that has a destination. They also put each input at each position near the free bytes of an arena.
 
 Each overlap test calculates the correct result from a copy of the area. It also calculates if the function must fail. Then it compares these values with the result of the function.
 

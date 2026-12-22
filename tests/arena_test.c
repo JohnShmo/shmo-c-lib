@@ -341,6 +341,33 @@ static bool32 test_reset(void) {
     return TRUE;
 }
 
+/* The free bytes start after the last part. They include the bytes that are not usable yet. */
+static bool32 test_free(void) {
+    arena none = arena_make(memory_make_span(NULL, 0));
+    arena memory = test_arena_prepare(3, 100);
+    u8* data = memory.data;
+
+    CHECK((arena_get_free(NULL).data == NULL) && (arena_get_free(NULL).size == 0));
+    CHECK((arena_get_free(&none).data == NULL) && (arena_get_free(&none).size == 0));
+    CHECK((arena_get_free(&memory).data == data) && (arena_get_free(&memory).size == 100));
+    CHECK(arena_allocate(&memory, 5, 1) != NULL);
+    CHECK((arena_get_free(&memory).data == (data + 5)) && (arena_get_free(&memory).size == 95));
+    CHECK(memory.used == 5);
+    CHECK(arena_allocate(&memory, 95, 1) != NULL);
+    CHECK((arena_get_free(&memory).data == (data + 100)) && (arena_get_free(&memory).size == 0));
+
+    test_commit_count = 0;
+    test_commit_limit = TEST_RESERVED_SIZE;
+    memory = arena_make_reserved(SPAN_FROM_ARRAY(test_reserved), test_commit);
+    CHECK((arena_get_free(&memory).data == test_reserved) && (arena_get_free(&memory).size == TEST_RESERVED_SIZE));
+    CHECK(test_commit_count == 0);
+    CHECK(arena_allocate(&memory, 9, 1) != NULL);
+    CHECK(arena_get_free(&memory).size == (TEST_RESERVED_SIZE - 9));
+    memory = arena_make_reserved(SPAN_FROM_ARRAY(test_reserved), NULL);
+    CHECK(arena_get_free(&memory).size == 0);
+    return TRUE;
+}
+
 static bool32 test_reserved_make(void) {
     arena memory = test_reserved_prepare(KILOBYTES(100), USIZE_MAX);
 
@@ -499,6 +526,7 @@ static test_function* const TESTS[] = {
     test_arrays,
     test_uninitialized,
     test_reset,
+    test_free,
     test_reserved_make,
     test_reserved_growth,
     test_reserved_large_part,

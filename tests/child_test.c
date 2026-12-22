@@ -12,6 +12,7 @@
  * starts a child with `--print` and gives its exit status. Thus a test can find the line.
  */
 
+#include "arena_check.h"
 #include "shmo/error_code.h"
 #include "shmo/file_io.h"
 #include "shmo/platform.h"
@@ -108,6 +109,148 @@ static bool32 test_find_search_check(void) {
     error_code_set(ERROR_CODE_NONE);
     found = platform_find_program(SPAN_FROM_ARRAY(bytes), STRING_LITERAL("shmo-no-such-program"));
     CHECK((found.data == NULL) && (error_code_get() == ERROR_CODE_FILE_NOT_FOUND));
+    return TRUE;
+}
+
+static bool32 test_find_call(arena* memory, const void* input, span* result) {
+    static char bytes[PLATFORM_PATH_SIZE_MAX];
+    const string* name = (const string*)input;
+    string found = platform_find_program_in_arena(memory, *name);
+
+    *result = memory_make_span((void*)found.data, found.size);
+    return (found.data == NULL) || string_match(found, platform_find_program(SPAN_FROM_ARRAY(bytes), *name));
+}
+
+static bool32 test_find_arena_check(void) {
+    static const struct {
+        string name;
+        error_code code;
+    } FAILURES[] = {
+        {STRING_INITIALIZER("missing/directory/tool"), ERROR_CODE_FILE_NOT_FOUND},
+        {STRING_INITIALIZER("shmo-no-such-program"), ERROR_CODE_FILE_NOT_FOUND},
+        {STRING_INITIALIZER(""), ERROR_CODE_PATH_INVALID},
+        {{NULL, 1}, ERROR_CODE_ARGUMENT_INVALID},
+    };
+#if PLATFORM_OS_WINDOWS
+    string name = STRING_LITERAL("cmd");
+#else
+    string name = STRING_LITERAL("sh");
+#endif
+
+    CHECK(test_arena_check(test_find_call, &test_path, test_path.size, 1));
+    CHECK(test_arena_check(test_find_call, &name, platform_find_program_size(name), 1));
+    for (usize index = 0; index < ARRAY_COUNT(FAILURES); index += 1) {
+        arena memory = test_arena_make(1, 1, FALSE);
+
+        CHECK(test_arena_failure_is(test_find_call, &FAILURES[index].name, &memory, FAILURES[index].code));
+    }
+    return TRUE;
+}
+
+/* Starts this program with an arena, and gives the exit status, or -1 on failure. */
+static i32 test_child_run_in_arena(arena* memory, string_list arguments) {
+    platform_child child = platform_child_start_in_arena(memory, test_path, arguments);
+    i32 status = -1;
+
+    return ((child.handle != NULL) && platform_child_wait(child, &status)) ? status : -1;
+}
+
+static bool32 test_child_start_fails(arena* memory, string path, string_list arguments, error_code code) {
+    usize used = (memory != NULL) ? memory->used : 0;
+
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(platform_child_start_in_arena(memory, path, arguments).handle == NULL);
+    CHECK(error_code_get() == code);
+    return (memory == NULL) || (memory->used == used);
+}
+
+static bool32 test_child_arena_check(void) {
+    static const usize STARTS[] = {0, 1, 24};
+    static const string ZERO[] = {{"a\0b", 3}};
+    string_list arguments = string_list_make(TEST_CHILD_ARGUMENTS, ARRAY_COUNT(TEST_CHILD_ARGUMENTS));
+    string_list none = string_list_make(NULL, 0);
+    usize size = platform_child_start_size(test_path, arguments);
+#if PLATFORM_OS_WINDOWS
+    usize alignment = COMPILER_ALIGN_OF(u16);
+#else
+    usize alignment = COMPILER_ALIGN_OF(char*);
+#endif
+    arena memory;
+
+    CHECK((size != PLATFORM_SIZE_INVALID) && (size <= TEST_ARENA_RESULT_MAX));
+    for (usize index = 0; index < ARRAY_COUNT(STARTS); index += 1) {
+        usize total = ALIGN_UP(STARTS[index], alignment) + size;
+
+        /* The arena gets its bytes back when the child runs, thus the same arena can start the next child. */
+        memory = test_arena_make(STARTS[index], total, (index % 2) != 0);
+        error_code_set(ERROR_CODE_STREAM_UNAVAILABLE);
+        CHECK(test_child_run_in_arena(&memory, arguments) == TEST_CHILD_PASSES);
+        CHECK(memory.used == STARTS[index]);
+        CHECK(test_child_run_in_arena(&memory, arguments) == TEST_CHILD_PASSES);
+        CHECK((memory.used == STARTS[index]) && (error_code_get() == ERROR_CODE_STREAM_UNAVAILABLE));
+        CHECK(test_arena_is_guard(&memory, 0, STARTS[index]));
+        CHECK(test_arena_is_guard(&memory, total, total + TEST_ARENA_REST));
+
+        memory = test_arena_make(STARTS[index], total - 1, (index % 2) != 0);
+        CHECK(test_child_start_fails(&memory, test_path, arguments, ERROR_CODE_ARENA_FULL));
+    }
+
+    memory = test_arena_make(8, TEST_ARENA_RESULT_MAX, FALSE);
+    CHECK(test_child_start_fails(NULL, test_path, none, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_child_start_fails(&memory, test_path, string_list_make(ZERO, 1), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_child_start_fails(&memory, test_path, string_list_make(NULL, 1), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_child_start_fails(&memory, STRING_LITERAL("missing/directory/tool"), none, ERROR_CODE_FILE_NOT_FOUND));
+#if PLATFORM_OS_WINDOWS
+    CHECK(test_child_start_fails(&memory, STRING_LITERAL("tool.bat"), none, ERROR_CODE_SYSTEM_FAILED));
+#endif
+    return TRUE;
+}
+
+/* The path, the list, and an argument must not be in the bytes that the function writes. */
+static bool32 test_child_overlap_check(void) {
+    static union {
+        string strings[512];
+        char bytes[512 * sizeof(string)];
+    } block;
+    static const string EXIT_ARGUMENTS[] = {{"--exit", 6}};
+
+    for (usize part = 0; part < 3; part += 1) {
+        for (usize place = 0; place < 2; place += 1) {
+            /* The first place is in the bytes of the call, and the second place is after them. */
+            usize first = (place == 0) ? 0 : (sizeof(block.bytes) / 2);
+            span destination = memory_make_span(block.bytes, sizeof(block.bytes) / 2);
+            arena memory = arena_make(destination);
+            string path = test_path;
+            string_list arguments = string_list_make(EXIT_ARGUMENTS, 1);
+            string moved[1];
+            platform_child child;
+            i32 status = 0;
+
+            CHECK(path.size <= (sizeof(block.bytes) / 2));
+            if (part == 0) {
+                memory_copy(block.bytes + first, test_path.data, test_path.size);
+                path.data = block.bytes + first;
+            } else if (part == 1) {
+                block.strings[first / sizeof(string)] = EXIT_ARGUMENTS[0];
+                arguments.data = block.strings + (first / sizeof(string));
+            } else {
+                memory_copy(block.bytes + first, "--exit", 6);
+                moved[0] = string_make(block.bytes + first, 6);
+                arguments.data = moved;
+            }
+            if (place == 0) {
+                CHECK(test_child_start_fails(&memory, path, arguments, ERROR_CODE_SPAN_OVERLAP));
+                error_code_set(ERROR_CODE_NONE);
+                child = platform_child_start(destination, path, arguments);
+                CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SPAN_OVERLAP));
+            } else {
+                child = platform_child_start_in_arena(&memory, path, arguments);
+                CHECK((child.handle != NULL) && platform_child_wait(child, &status) && (status == TEST_EXIT_STATUS));
+                child = platform_child_start(destination, path, arguments);
+                CHECK((child.handle != NULL) && platform_child_wait(child, &status) && (status == TEST_EXIT_STATUS));
+            }
+        }
+    }
     return TRUE;
 }
 
@@ -231,6 +374,7 @@ static bool32 test_arguments_make_check(void) {
 static test_function* const TESTS[] = {
     test_find_path_check,    test_find_search_check,    test_child_arguments_check,
     test_child_status_check, test_child_failures_check, test_arguments_make_check,
+    test_find_arena_check,   test_child_arena_check,    test_child_overlap_check,
 #if PLATFORM_OS_WINDOWS
     test_child_batch_check,
 #endif

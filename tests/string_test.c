@@ -9,8 +9,12 @@
  * Some tests put the input strings and the destination at each possible position in one
  * area of memory. They compare each result with a result that a simple function calculates
  * from a copy of the area. Thus they examine each way in which the blocks can overlap.
+ *
+ * The tests of the functions that have the suffix `_in_arena` compare each result with the
+ * result of the function that has a destination.
  */
 
+#include "arena_check.h"
 #include "shmo/error_code.h"
 #include "shmo/memory_utilities.h"
 #include "shmo/string_utilities.h"
@@ -1376,6 +1380,377 @@ static bool32 test_numbers_check(void) {
     return TRUE;
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * Results in an arena
+ * ------------------------------------------------------------------------------------------ */
+
+typedef enum test_arena_operation {
+    TEST_ARENA_COPY,
+    TEST_ARENA_UPPER,
+    TEST_ARENA_LOWER,
+    TEST_ARENA_TERMINATED,
+    TEST_ARENA_CONCATENATE,
+    TEST_ARENA_JOIN,
+    TEST_ARENA_REPEAT,
+    TEST_ARENA_REPLACE,
+    TEST_ARENA_OPERATION_COUNT
+} test_arena_operation;
+
+/* The arguments of one call. Each operation uses the texts from the first, and `count`. */
+typedef struct test_arena_input {
+    test_arena_operation operation;
+    string texts[3];
+    usize count;
+} test_arena_input;
+
+/* The number of texts that each operation uses. `join` uses two parts and a separator. */
+static const usize TEST_ARENA_TEXTS[TEST_ARENA_OPERATION_COUNT] = {1, 1, 1, 1, 2, 3, 1, 3};
+
+static const string TEST_ARENA_WORDS[] = {
+    STRING_INITIALIZER(""),   STRING_INITIALIZER("a"),       STRING_INITIALIZER("aa"),
+    STRING_INITIALIZER("aB"), STRING_INITIALIZER("xaAaaZz"), STRING_INITIALIZER("\xC3\xA9z\0b"),
+};
+
+static usize test_arena_size(const test_arena_input* input) {
+    const string* texts = input->texts;
+
+    switch (input->operation) {
+        case TEST_ARENA_COPY:
+            return string_copy_size(texts[0]);
+        case TEST_ARENA_UPPER:
+            return string_to_upper_size(texts[0]);
+        case TEST_ARENA_LOWER:
+            return string_to_lower_size(texts[0]);
+        case TEST_ARENA_TERMINATED:
+            return string_to_terminated_size(texts[0]);
+        case TEST_ARENA_CONCATENATE:
+            return string_concatenate_size(texts[0], texts[1]);
+        case TEST_ARENA_JOIN:
+            return string_join_size(texts, 2, texts[2]);
+        case TEST_ARENA_REPEAT:
+            return string_repeat_size(texts[0], input->count);
+        default:
+            return string_replace_size(texts[0], texts[1], texts[2]);
+    }
+}
+
+/* Calls the function that has a destination. A C string gives its bytes with the terminator. */
+static string test_arena_expect(span destination, const test_arena_input* input) {
+    const string* texts = input->texts;
+
+    switch (input->operation) {
+        case TEST_ARENA_COPY:
+            return string_copy(destination, texts[0]);
+        case TEST_ARENA_UPPER:
+            return string_to_upper(destination, texts[0]);
+        case TEST_ARENA_LOWER:
+            return string_to_lower(destination, texts[0]);
+        case TEST_ARENA_TERMINATED:
+            return string_make(string_to_terminated(destination, texts[0]), texts[0].size + 1);
+        case TEST_ARENA_CONCATENATE:
+            return string_concatenate(destination, texts[0], texts[1]);
+        case TEST_ARENA_JOIN:
+            return string_join(destination, texts, 2, texts[2]);
+        case TEST_ARENA_REPEAT:
+            return string_repeat(destination, texts[0], input->count);
+        default:
+            return string_replace(destination, texts[0], texts[1], texts[2]);
+    }
+}
+
+static string test_arena_call(arena* memory, const test_arena_input* input) {
+    const string* texts = input->texts;
+    const char* terminated;
+
+    switch (input->operation) {
+        case TEST_ARENA_COPY:
+            return string_copy_in_arena(memory, texts[0]);
+        case TEST_ARENA_UPPER:
+            return string_to_upper_in_arena(memory, texts[0]);
+        case TEST_ARENA_LOWER:
+            return string_to_lower_in_arena(memory, texts[0]);
+        case TEST_ARENA_TERMINATED:
+            terminated = string_to_terminated_in_arena(memory, texts[0]);
+            return string_make(terminated, (terminated != NULL) ? (texts[0].size + 1) : 0);
+        case TEST_ARENA_CONCATENATE:
+            return string_concatenate_in_arena(memory, texts[0], texts[1]);
+        case TEST_ARENA_JOIN:
+            return string_join_in_arena(memory, texts, 2, texts[2]);
+        case TEST_ARENA_REPEAT:
+            return string_repeat_in_arena(memory, texts[0], input->count);
+        default:
+            return string_replace_in_arena(memory, texts[0], texts[1], texts[2]);
+    }
+}
+
+/* Compares the results of the two functions. */
+static bool32 test_arena_string(arena* memory, const void* input, span* result) {
+    static char expected[TEST_ARENA_RESULT_MAX];
+    string text = test_arena_call(memory, (const test_arena_input*)input);
+
+    *result = memory_make_span((void*)text.data, text.size);
+    if (text.data == NULL) {
+        return text.size == 0;
+    }
+    return string_match(text, test_arena_expect(SPAN_FROM_ARRAY(expected), (const test_arena_input*)input));
+}
+
+/* Each operation with each combination of texts, and with a text that is larger than the usual parts. */
+static bool32 test_arena_results_check(void) {
+    static char large[4000];
+    usize count = ARRAY_COUNT(TEST_ARENA_WORDS);
+    test_arena_input input;
+
+    for (usize index = 0; index < sizeof(large); index += 1) {
+        large[index] = ((index % 5) == 0) ? 'a' : (char)('B' + (index % 7));
+    }
+    for (usize operation = 0; operation < TEST_ARENA_OPERATION_COUNT; operation += 1) {
+        usize texts = TEST_ARENA_TEXTS[operation];
+        usize total = (texts == 1) ? count : ((texts == 2) ? (count * count) : (count * count * count));
+
+        input.operation = (test_arena_operation)operation;
+        input.count = 3;
+        for (usize index = 0; index < total; index += 1) {
+            input.texts[0] = TEST_ARENA_WORDS[index % count];
+            input.texts[1] = TEST_ARENA_WORDS[(index / count) % count];
+            input.texts[2] = TEST_ARENA_WORDS[(index / count / count) % count];
+            if ((operation == TEST_ARENA_REPLACE) && (input.texts[1].size == 0)) {
+                continue;
+            }
+            CHECK(test_arena_check(test_arena_string, &input, test_arena_size(&input), 1));
+        }
+        input.texts[0] = string_make(large, sizeof(large));
+        input.texts[1] = STRING_LITERAL("a");
+        input.texts[2] = STRING_LITERAL("--");
+        CHECK(test_arena_check(test_arena_string, &input, test_arena_size(&input), 1));
+    }
+
+    input.operation = TEST_ARENA_REPEAT;
+    input.texts[0] = STRING_LITERAL("aB");
+    input.count = 0;
+    CHECK(test_arena_check(test_arena_string, &input, 0, 1));
+
+    /* A result can be an input of the next call. */
+    {
+        arena memory = test_arena_make(5, 200, TRUE);
+        string parts[3];
+
+        parts[0] = string_copy_in_arena(&memory, STRING_LITERAL("one"));
+        parts[1] = string_to_upper_in_arena(&memory, parts[0]);
+        parts[2] = string_join_in_arena(&memory, parts, 2, parts[0]);
+        CHECK(test_string_is(parts[2], "oneoneONE"));
+        CHECK(test_string_is(string_join_in_arena(&memory, parts, 3, STRING_LITERAL(" ")), "one ONE oneoneONE"));
+        CHECK(test_string_is(string_replace_in_arena(&memory, parts[2], parts[0], parts[1]), "ONEONEONE"));
+    }
+    {
+        arena memory = test_arena_make(0, 8, FALSE);
+
+        CHECK(test_string_is(string_join_in_arena(&memory, NULL, 0, STRING_LITERAL("x")), ""));
+    }
+    return TRUE;
+}
+
+/* An incorrect argument has its own code, also with an arena that has no free byte. No failure takes a byte. */
+static bool32 test_arena_failures_check(void) {
+    static const usize SIZES[] = {0, 100};
+    test_arena_input input;
+
+    for (usize index = 0; index < ARRAY_COUNT(SIZES); index += 1) {
+        for (usize operation = 0; operation < TEST_ARENA_OPERATION_COUNT; operation += 1) {
+            input.operation = (test_arena_operation)operation;
+            input.count = 2;
+            for (usize text = 0; text < TEST_ARENA_TEXTS[operation]; text += 1) {
+                arena memory = test_arena_make(3, 3 + SIZES[index], FALSE);
+
+                input.texts[0] = STRING_LITERAL("abc");
+                input.texts[1] = STRING_LITERAL("b");
+                input.texts[2] = STRING_LITERAL("cd");
+                input.texts[text] = string_make(NULL, 1);
+                CHECK(test_arena_failure_is(test_arena_string, &input, &memory, ERROR_CODE_ARGUMENT_INVALID));
+            }
+        }
+        {
+            arena memory = test_arena_make(3, 3 + SIZES[index], FALSE);
+
+            input.operation = TEST_ARENA_REPLACE;
+            input.texts[0] = STRING_LITERAL("abc");
+            input.texts[1] = STRING_LITERAL("");
+            input.texts[2] = STRING_LITERAL("x");
+            CHECK(test_arena_failure_is(test_arena_string, &input, &memory, ERROR_CODE_ARGUMENT_INVALID));
+            input.operation = TEST_ARENA_REPEAT;
+            input.count = USIZE_MAX / 2;
+            CHECK(test_arena_failure_is(test_arena_string, &input, &memory, ERROR_CODE_SIZE_OVERFLOW));
+            CHECK(test_failure_is(string_join_in_arena(&memory, NULL, 1, STRING_LITERAL("")),
+                                  ERROR_CODE_ARGUMENT_INVALID));
+        }
+    }
+    return TRUE;
+}
+
+/* Puts each text of each operation at each position near an arena. A text must not have a byte in the free bytes. */
+static bool32 test_arena_overlap_check(void) {
+    static char block[48];
+    const usize ARENA_START = 8;
+    const usize FREE_START = 12;
+    const usize ARENA_END = 40;
+
+    for (usize operation = 0; operation < TEST_ARENA_OPERATION_COUNT; operation += 1) {
+        for (usize text = 0; text < TEST_ARENA_TEXTS[operation]; text += 1) {
+            for (usize size = 0; size <= 2; size += 1) {
+                for (usize position = 0; (position + size) <= sizeof(block); position += 1) {
+                    arena memory = arena_make(memory_make_span(block + ARENA_START, ARENA_END - ARENA_START));
+                    bool32 overlaps = test_ranges_overlap(position, size, FREE_START, ARENA_END - FREE_START);
+                    test_arena_input input;
+
+                    if ((operation == TEST_ARENA_REPLACE) && (text == 1) && (size == 0)) {
+                        continue;
+                    }
+                    memory_fill(block, 'q', sizeof(block));
+                    memory.used = FREE_START - ARENA_START;
+                    input.operation = (test_arena_operation)operation;
+                    input.count = 2;
+                    input.texts[0] = STRING_LITERAL("aqqb");
+                    input.texts[1] = STRING_LITERAL("q");
+                    input.texts[2] = STRING_LITERAL("cd");
+                    input.texts[text] = string_make(block + position, size);
+                    if (overlaps) {
+                        CHECK(test_arena_failure_is(test_arena_string, &input, &memory, ERROR_CODE_SPAN_OVERLAP));
+                        for (usize index = 0; index < sizeof(block); index += 1) {
+                            CHECK(block[index] == 'q');
+                        }
+                    } else {
+                        span result;
+
+                        CHECK(test_arena_string(&memory, &input, &result));
+                        CHECK(result.data == (block + FREE_START));
+                    }
+                }
+            }
+        }
+    }
+
+    /* The array of the parts must not be in the free bytes also. */
+    {
+        string parts[4];
+        arena memory = arena_make(memory_make_span(parts + 1, 2 * sizeof(string)));
+
+        for (usize index = 0; index < ARRAY_COUNT(parts); index += 1) {
+            parts[index] = STRING_LITERAL("ab");
+        }
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(test_failure_is(string_join_in_arena(&memory, parts, 2, STRING_LITERAL("")), ERROR_CODE_SPAN_OVERLAP));
+        CHECK(
+            test_failure_is(string_join_in_arena(&memory, parts + 2, 2, STRING_LITERAL("")), ERROR_CODE_SPAN_OVERLAP));
+        CHECK(memory.used == 0);
+        CHECK(test_string_is(string_join_in_arena(&memory, parts, 1, STRING_LITERAL("")), "ab"));
+        CHECK(test_string_is(string_join_in_arena(&memory, parts + 3, 1, STRING_LITERAL("")), "ab"));
+    }
+    return TRUE;
+}
+
+typedef struct test_arena_number {
+    bool32 is_signed;
+    u64 bits;
+} test_arena_number;
+
+static bool32 test_arena_number_call(arena* memory, const void* input, span* result) {
+    const test_arena_number* number = (const test_arena_number*)input;
+    char digits[STRING_NUMBER_SIZE_MAX];
+    string text = number->is_signed ? string_from_i64_in_arena(memory, -(i64)(~number->bits) - 1)
+                                    : string_from_u64_in_arena(memory, number->bits);
+
+    *result = memory_make_span((void*)text.data, text.size);
+    return (text.data == NULL) ||
+           string_match(text, number->is_signed ? string_from_i64(SPAN_FROM_ARRAY(digits), -(i64)(~number->bits) - 1)
+                                                : string_from_u64(SPAN_FROM_ARRAY(digits), number->bits));
+}
+
+static bool32 test_arena_numbers_check(void) {
+    static const u64 VALUES[] = {0, 7, 10, 4000000000u, (u64)1 << 63, ~(u64)0, ~(u64)0 - 99};
+
+    for (usize index = 0; index < ARRAY_COUNT(VALUES); index += 1) {
+        test_arena_number number;
+
+        number.bits = VALUES[index];
+        number.is_signed = FALSE;
+        CHECK(test_arena_check(test_arena_number_call, &number, string_from_u64_size(number.bits), 1));
+        /* The smallest and the largest signed numbers have the same bits as these unsigned numbers. */
+        if ((number.bits >> 63) != 0) {
+            number.is_signed = TRUE;
+            CHECK(test_arena_check(test_arena_number_call, &number, string_from_i64_size(-(i64)(~number.bits) - 1), 1));
+        }
+    }
+    return TRUE;
+}
+
+typedef struct test_arena_texts {
+    const char* const* texts;
+    usize count;
+} test_arena_texts;
+
+static bool32 test_arena_list_call(arena* memory, const void* input, span* result) {
+    const test_arena_texts* list = (const test_arena_texts*)input;
+    string_list strings = string_list_from_terminated_in_arena(memory, list->texts, list->count);
+
+    *result = memory_make_span((void*)strings.data, strings.size * sizeof(string));
+    if (strings.data == NULL) {
+        return strings.size == 0;
+    }
+    CHECK(strings.size == list->count);
+    for (usize index = 0; index < list->count; index += 1) {
+        string expected =
+            (list->texts[index] != NULL) ? string_from_terminated(list->texts[index]) : string_make("", 0);
+
+        CHECK(string_match(strings.data[index], expected));
+        CHECK((list->texts[index] == NULL) || (strings.data[index].data == list->texts[index]));
+    }
+    return TRUE;
+}
+
+static bool32 test_arena_list_check(void) {
+    static const char* const TEXTS[] = {"first", "", NULL, "\xC3\xA9"};
+    static union {
+        const char* pointers[16];
+        char bytes[16 * sizeof(char*)];
+    } block;
+    const char* near[1];
+    test_arena_texts input;
+    arena memory;
+    span result;
+
+    input.texts = TEXTS;
+    for (usize count = 0; count <= ARRAY_COUNT(TEXTS); count += 1) {
+        input.count = count;
+        CHECK(test_arena_check(test_arena_list_call, &input, count * sizeof(string), COMPILER_ALIGN_OF(string)));
+    }
+    input.texts = NULL;
+    input.count = 0;
+    CHECK(test_arena_check(test_arena_list_call, &input, 0, COMPILER_ALIGN_OF(string)));
+
+    memory = test_arena_make(0, 64, FALSE);
+    input.count = 1;
+    CHECK(test_arena_failure_is(test_arena_list_call, &input, &memory, ERROR_CODE_ARGUMENT_INVALID));
+
+    /* A C string must not have a byte in the free bytes of the arena, also not after the bytes of the list. The array
+     * of the pointers has the same rule. */
+    near[0] = block.bytes + sizeof(block.bytes) - 5;
+    input.texts = near;
+    memory = arena_make(SPAN_FROM_ARRAY(block.bytes));
+    memory_copy(block.bytes + sizeof(block.bytes) - 5, "text", 5);
+    CHECK(test_arena_failure_is(test_arena_list_call, &input, &memory, ERROR_CODE_SPAN_OVERLAP));
+    memory = arena_make(memory_make_span(block.bytes, sizeof(block.bytes) - 4));
+    CHECK(test_arena_failure_is(test_arena_list_call, &input, &memory, ERROR_CODE_SPAN_OVERLAP));
+    memory = arena_make(memory_make_span(block.bytes, sizeof(block.bytes) - 5));
+    CHECK(test_arena_list_call(&memory, &input, &result) && (result.data == block.bytes));
+    block.pointers[ARRAY_COUNT(block.pointers) - 1] = "outside";
+    input.texts = block.pointers + ARRAY_COUNT(block.pointers) - 1;
+    memory = arena_make(SPAN_FROM_ARRAY(block.bytes));
+    CHECK(test_arena_failure_is(test_arena_list_call, &input, &memory, ERROR_CODE_SPAN_OVERLAP));
+    memory = arena_make(memory_make_span(block.bytes, sizeof(block.bytes) - sizeof(block.pointers[0])));
+    CHECK(test_arena_list_call(&memory, &input, &result) && (result.data == block.bytes));
+    return TRUE;
+}
+
 static test_function* const TESTS[] = {
     test_make_check,
     test_match_check,
@@ -1404,6 +1779,11 @@ static test_function* const TESTS[] = {
     test_list_overlap_check,
     test_numbers_check,
     test_list_random_check,
+    test_arena_results_check,
+    test_arena_failures_check,
+    test_arena_overlap_check,
+    test_arena_numbers_check,
+    test_arena_list_check,
 };
 
 i32 main(string_list args) {

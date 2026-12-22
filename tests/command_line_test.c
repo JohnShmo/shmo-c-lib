@@ -11,10 +11,13 @@
  * function in this file. One test makes a command line from random arguments with the usual
  * quotation rules, and then examines that the functions give the same arguments. One test
  * joins random arguments, and examines that the split gives the same arguments.
+ *
+ * The tests of a correct result also call the function that has the suffix `_in_arena`.
  */
 
 #include "shmo/command_line.h"
 
+#include "arena_check.h"
 #include "shmo/error_code.h"
 #include "shmo/memory_utilities.h"
 #include "shmo/string_utilities.h"
@@ -111,6 +114,34 @@ static usize test_write_utf8(char* bytes, const u16* units, usize size) {
     return written;
 }
 
+/* A command line in UTF-16, and the result of the function that has a destination. */
+typedef struct test_units {
+    const u16* units;
+    usize size;
+    string_list expected;
+} test_units;
+
+static bool32 test_split_call(arena* memory, const void* input, span* result) {
+    const test_units* line = (const test_units*)input;
+    string_list list = command_line_split_in_arena(memory, line->units, line->size);
+    const char* position = (const char*)(list.data + line->expected.size);
+
+    *result = memory_make_span((void*)list.data, 0);
+    if (list.data == NULL) {
+        return list.size == 0;
+    }
+    CHECK(list.size == line->expected.size);
+    for (usize index = 0; index < list.size; index += 1) {
+        CHECK(list.data[index].data == position);
+        CHECK(string_match(list.data[index], line->expected.data[index]));
+        position += list.data[index].size;
+        CHECK(*position == '\0');
+        position += 1;
+    }
+    result->size = (usize)(position - (const char*)list.data);
+    return TRUE;
+}
+
 /*
  * Divides a command line and compares the results of the three functions with the expected
  * arguments. The destination has exactly the size that the size function gives. A zero byte
@@ -118,6 +149,7 @@ static usize test_write_utf8(char* bytes, const u16* units, usize size) {
  */
 static bool32 test_split_check(const u16* units, usize size, const test_expected* expected, usize count) {
     static test_block block;
+    test_units line;
     usize total = count * sizeof(string);
     usize offset = count * sizeof(string);
     string_list list;
@@ -147,7 +179,10 @@ static bool32 test_split_check(const u16* units, usize size, const test_expected
         CHECK(list.data[index].data[list.data[index].size] == '\0');
         offset += expected[index].size + 1;
     }
-    return TRUE;
+    line.units = units;
+    line.size = size;
+    line.expected = list;
+    return test_arena_check(test_split_call, &line, total, COMPILER_ALIGN_OF(string));
 }
 
 /* Examines a command line that has only ASCII characters. The last expected argument is NULL. */
@@ -676,12 +711,29 @@ static bool32 test_fuzz_round_trip_check(void) {
  * Tests of the join
  * ------------------------------------------------------------------------------------------ */
 
+/* The name and the arguments of a join, and the units that it must give, without the terminator. */
+typedef struct test_join {
+    string name;
+    string_list arguments;
+    const u16* units;
+    usize count;
+} test_join;
+
+static bool32 test_join_call(arena* memory, const void* input, span* result) {
+    const test_join* join = (const test_join*)input;
+    const u16* line = command_line_join_in_arena(memory, join->name, join->arguments);
+
+    *result = memory_make_span((void*)line, (join->count + 1) * sizeof(u16));
+    return (line == NULL) || (memory_match(line, join->units, join->count * sizeof(u16)) && (line[join->count] == 0));
+}
+
 /* Joins a name and arguments, and compares the result with a command line of units. The
  * destination has exactly the size that the size function gives. */
 static bool32 test_join_gives(string name, string_list arguments, const u16* units, usize count) {
     static test_block block;
     usize size = (count + 1) * sizeof(u16);
     const u16* line;
+    test_join join;
 
     CHECK(command_line_join_size(name, arguments) == size);
     memory_fill(block.bytes, TEST_GUARD, TEST_BLOCK_SIZE);
@@ -695,7 +747,11 @@ static bool32 test_join_gives(string name, string_list arguments, const u16* uni
     CHECK(memory_match(line, units, count * sizeof(u16)));
     CHECK(line[count] == 0);
     CHECK(test_block_is_guard(&block, size));
-    return TRUE;
+    join.name = name;
+    join.arguments = arguments;
+    join.units = units;
+    join.count = count;
+    return test_arena_check(test_join_call, &join, size, COMPILER_ALIGN_OF(u16));
 }
 
 /* Joins ASCII arguments, and compares the result with an ASCII command line. The first
@@ -756,6 +812,15 @@ static bool32 test_join_failure_is(string name, string_list arguments, error_cod
     line = command_line_join(SPAN_FROM_ARRAY(block.bytes), name, arguments);
     CHECK((line == NULL) && (error_code_get() == code));
     CHECK(test_block_is_guard(&block, 0));
+
+    /* The code does not come from the arena, which has no free byte. */
+    {
+        arena memory = arena_make(memory_make_span(block.bytes, 0));
+
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(command_line_join_in_arena(&memory, name, arguments) == NULL);
+        CHECK(error_code_get() == code);
+    }
     return TRUE;
 }
 
@@ -901,12 +966,86 @@ static bool32 test_fuzz_join_check(void) {
     return TRUE;
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * Results in an arena
+ * ------------------------------------------------------------------------------------------ */
+
+/* An incorrect argument and a text in the free bytes of the arena have their own codes. */
+static bool32 test_arena_failures_check(void) {
+    static test_block block;
+    static const u16 UNITS[] = {'p', ' ', 'a'};
+    const usize FREE_START = 64;
+    const usize FREE_END = 256;
+    string_list none = string_list_make(NULL, 0);
+    arena memory = arena_make(memory_make_span(block.bytes, FREE_END));
+
+    memory.used = FREE_START;
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(test_failure_is(command_line_split_in_arena(&memory, NULL, 1), ERROR_CODE_ARGUMENT_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(test_failure_is(command_line_split_in_arena(&memory, UNITS, USIZE_MAX / (sizeof(string) + 2)),
+                          ERROR_CODE_SIZE_OVERFLOW));
+    CHECK(command_line_split_in_arena(&memory, NULL, 0).size == 1);
+
+    /* Each position of a command line of three units near the free bytes. */
+    for (usize start = 0; start < ((FREE_END / sizeof(u16)) + 8); start += 1) {
+        usize first = start * sizeof(u16);
+        bool32 overlaps = ((first + sizeof(UNITS)) > FREE_START) && (first < FREE_END);
+        string_list list;
+
+        memory_fill(block.bytes, TEST_GUARD, TEST_BLOCK_SIZE);
+        memory_copy(block.units + start, UNITS, sizeof(UNITS));
+        memory.used = FREE_START;
+        error_code_set(ERROR_CODE_NONE);
+        list = command_line_split_in_arena(&memory, block.units + start, ARRAY_COUNT(UNITS));
+        if (overlaps) {
+            CHECK(test_failure_is(list, ERROR_CODE_SPAN_OVERLAP) && (memory.used == FREE_START));
+        } else {
+            CHECK((list.size == 2) && string_match(list.data[1], STRING_LITERAL("a")));
+        }
+        CHECK(memory_match(block.units + start, UNITS, sizeof(UNITS)));
+    }
+
+    /* Each position of a name, and of an argument. */
+    for (usize start = 0; start < (FREE_END + 16); start += 1) {
+        bool32 overlaps = ((start + 3) > FREE_START) && (start < FREE_END);
+
+        for (usize part = 0; part < 2; part += 1) {
+            string texts[2] = {{"x", 1}, {"y", 1}};
+            const u16* line;
+
+            memory_fill(block.bytes, TEST_GUARD, TEST_BLOCK_SIZE);
+            memory_copy(block.bytes + start, "abc", 3);
+            texts[part] = string_make(block.bytes + start, 3);
+            memory.used = FREE_START;
+            error_code_set(ERROR_CODE_NONE);
+            line = command_line_join_in_arena(&memory, texts[0], string_list_make(texts + 1, 1));
+            if (overlaps) {
+                CHECK((line == NULL) && (error_code_get() == ERROR_CODE_SPAN_OVERLAP) && (memory.used == FREE_START));
+            } else {
+                CHECK((line != NULL) && (line[(part == 0) ? 0 : 2] == 'a'));
+            }
+            CHECK(memory_match(block.bytes + start, "abc", 3));
+        }
+    }
+
+    /* The list of the arguments is in the free bytes. */
+    memory.used = FREE_START;
+    block.strings[FREE_START / sizeof(string)] = STRING_LITERAL("abc");
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(command_line_join_in_arena(&memory, STRING_LITERAL("x"),
+                                     string_list_make(block.strings + (FREE_START / sizeof(string)), 1)) == NULL);
+    CHECK((error_code_get() == ERROR_CODE_SPAN_OVERLAP) && (memory.used == FREE_START));
+    CHECK(command_line_join_in_arena(&memory, STRING_LITERAL("x"), none) != NULL);
+    return TRUE;
+}
+
 static test_function* const TESTS[] = {
     test_program_name_check,   test_white_space_check,     test_quotation_marks_check,
     test_backslashes_check,    test_characters_check,      test_program_name_characters_check,
     test_empty_text_check,     test_failures_check,        test_overlap_check,
     test_fuzz_reference_check, test_fuzz_round_trip_check, test_join_check,
-    test_join_failures_check,  test_fuzz_join_check,
+    test_join_failures_check,  test_fuzz_join_check,       test_arena_failures_check,
 };
 
 i32 main(string_list args) {

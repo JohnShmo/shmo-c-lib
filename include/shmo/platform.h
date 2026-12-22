@@ -21,6 +21,7 @@
  * argument does not write to its destination.
  */
 
+#include "shmo/arena.h"
 #include "shmo/base.h"
 #include "shmo/memory_utilities.h"
 #include "shmo/string_utilities.h"
@@ -168,6 +169,21 @@ SHMO_API usize platform_open_directory_size(string path);
 SHMO_API platform_directory platform_open_directory(span destination, string path);
 
 /**
+ * Opens a directory to read the names of its entries, with the state of the directory in memory from an arena.
+ * Do not reset the arena to a mark before the state until the call of `platform_directory_close`.
+ *
+ * The function can fail with the error codes of `platform_open_directory` that do not depend on
+ * the destination, and with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param path The path of the directory.
+ * @return The open directory, or a directory that has a `NULL` handle on failure.
+ */
+SHMO_API platform_directory platform_open_directory_in_arena(arena* memory, string path);
+
+/**
  * Gives the size of the next name that `platform_directory_read` gives.
  *
  * @param directory The open directory.
@@ -195,6 +211,22 @@ SHMO_API usize platform_directory_read_size(platform_directory directory);
  *         destination. On failure, the result is a `string` that has `NULL` data.
  */
 SHMO_API string platform_directory_read(span destination, platform_directory directory);
+
+/**
+ * Gives the name of the next entry of a directory, in memory from an arena.
+ *
+ * The function can fail with the error codes of `platform_directory_read` that do not depend on
+ * the destination, and with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes.
+ * The entry then stays the next entry.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param directory The open directory.
+ * @return The name. After the last entry, the result is empty. On failure, the result is a `string` that has
+ *         `NULL` data.
+ */
+SHMO_API string platform_directory_read_in_arena(arena* memory, platform_directory directory);
 
 /**
  * Closes a directory that `platform_open_directory` opened.
@@ -231,6 +263,19 @@ SHMO_API usize platform_get_process_path_size(void);
 SHMO_API string platform_get_process_path(span destination);
 
 /**
+ * Gives the path of the executable file of the process, in memory from an arena. The character `/` divides its parts.
+ *
+ * The function can fail with the error codes of `platform_get_process_path` that do not depend on
+ * the destination, and with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @return The path, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string platform_get_process_path_in_arena(arena* memory);
+
+/**
  * Gives the size of the destination that `platform_get_environment` needs.
  *
  * @param name The name of the environment variable.
@@ -254,6 +299,21 @@ SHMO_API usize platform_get_environment_size(string name);
  *         data of the destination.
  */
 SHMO_API string platform_get_environment(span destination, string name);
+
+/**
+ * Gives the value of an environment variable of the process, in memory from an arena.
+ *
+ * The function can fail with the error codes of `platform_get_environment` that do not depend on
+ * the destination, and with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param name The name of the variable. On Windows, the case of a letter in the name has no effect.
+ * @return The value, or a `string` that has `NULL` data on failure. An empty value has data that is not
+ *         `NULL`.
+ */
+SHMO_API string platform_get_environment_in_arena(arena* memory, string name);
 
 /**
  * The function that runs a program. `main` has this type.
@@ -352,6 +412,21 @@ SHMO_API usize platform_find_program_size(string name);
 SHMO_API string platform_find_program(span destination, string name);
 
 /**
+ * Finds the executable file of a program as `platform_find_program` does, and gives its path in memory from an arena.
+ * The function examines the directories of `PATH` one time.
+ *
+ * The function can fail with the error codes of `platform_find_program` that do not depend on
+ * the destination, and with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param name The name or the path of the program.
+ * @return The path of the executable file, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string platform_find_program_in_arena(arena* memory, string name);
+
+/**
  * Gives the size of the destination that `platform_child_start` needs.
  *
  * @param path The path of the executable file.
@@ -375,6 +450,8 @@ SHMO_API usize platform_child_start_size(string path, string_list arguments);
  * that `platform_child_start_size` gives.
  * The code `ERROR_CODE_SPAN_MISALIGNED` shows that the destination does not start at an
  * address that a pointer permits.
+ * The code `ERROR_CODE_SPAN_OVERLAP` shows that the destination overlaps the path, the list, or
+ * an argument.
  * The code `ERROR_CODE_INPUT_TOO_LARGE` shows a command line that the system does not accept.
  * The code `ERROR_CODE_FILE_NOT_FOUND` shows that no file has the path.
  * The code `ERROR_CODE_FILE_ACCESS_DENIED` shows that the system does not permit the start.
@@ -388,6 +465,23 @@ SHMO_API usize platform_child_start_size(string path, string_list arguments);
  * @return The child, or a child that has a `NULL` handle on failure.
  */
 SHMO_API platform_child platform_child_start(span destination, string path, string_list arguments);
+
+/**
+ * Starts a program in a new process as `platform_child_start` does. The function takes the memory for its work from an
+ * arena, and it gives the memory back before it returns.
+ *
+ * The function can fail with the error codes of `platform_child_start` that do not depend on the destination, and with
+ * these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes.
+ * The code `ERROR_CODE_SPAN_OVERLAP` shows that the path, the list, or an argument is in the free bytes of the arena.
+ *
+ * @param memory The arena that gives the memory for the work of the function.
+ * @param path The path of the executable file. `platform_find_program_in_arena` gives it from a name.
+ * @param arguments The arguments after the name of the program, in UTF-8.
+ * @return The child, or a child that has a `NULL` handle on failure.
+ */
+SHMO_API platform_child platform_child_start_in_arena(arena* memory, string path, string_list arguments);
 
 /**
  * Waits until a child stops, and gives its exit status. After the call, the handle of the

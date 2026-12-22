@@ -149,7 +149,7 @@ The name of a function has the form `module_subject_verb_object`. The subject is
 | `platform_open_directory` | `platform` | | `open` | `directory` |
 | `platform_directory_close` | `platform` | `directory` | `close` | |
 
-A function that makes a value of a type can have the name of that type before the verb, as `string_list_make`. A companion function has the suffix `_size` at the end of the name, as `platform_get_environment_size`.
+A function that makes a value of a type can have the name of that type before the verb, as `string_list_make`. A companion function has a suffix at the end of the name: `_size`, as `platform_get_environment_size`, or `_in_arena`, as `platform_get_environment_in_arena`.
 
 A primitive type, such as `i32` or `usize`, obeys the rule of the types. A parameter or a local variable does not have the name of its type, because the type already tells what it is. The subject of the functions of a module has the name `self`, as in `arena_allocate(arena* self, ...)`. The other parameters have the names of their roles, as `memory` for the arena of the results.
 
@@ -299,6 +299,7 @@ An arena is a block of memory that gives its bytes in parts, from the start to t
 | `ARENA_ALLOCATE_ARRAY_UNINITIALIZED(arena, type, count)` | Takes a part for `count` objects of a type, and does not set its bytes |
 | `ARENA_ALLOCATE(arena, type)` | Takes a part for one object of a type |
 | `ARENA_ALLOCATE_ARRAY(arena, type, count)` | Takes a part for `count` objects of a type |
+| `arena_get_free(arena)` | Gives the free bytes as a `span`, and does not take them |
 | `arena_get_mark(arena)` | Gives the mark of the free bytes |
 | `arena_reset(arena, mark)` | Makes free each part that the arena gave after the mark |
 
@@ -310,6 +311,7 @@ These rules apply:
 - Two parts that have the alignment 1 and that follow each other are adjacent. Thus a function can write a text in parts, and the parts make one `string`. This rule also applies to a reserved arena, because its block is one range of addresses.
 - A part of zero bytes gives an address, and takes no bytes.
 - An arena does not call the system. A full arena is a failure with the code `ERROR_CODE_ARENA_FULL`. On failure, the arena does not change.
+- `arena_get_free` includes the bytes of a reserved block that are not usable yet. For an arena that is `NULL` or that has no block, it gives a `span` that has `NULL` data.
 - `arena_allocate_array` fails with `ERROR_CODE_SIZE_OVERFLOW` if the size of the part is too large for a `usize`.
 - A block that has `NULL` data gives an arena that has no bytes. Each part from that arena fails with `ERROR_CODE_ARGUMENT_INVALID`.
 
@@ -519,6 +521,7 @@ The program `shmo_arena_test` examines the arena. The CMake test `arena_function
 - Adjacent parts
 - Each failure, and the size overflow of an array
 - The reset to a mark
+- The free bytes before and after a part, also in a reserved arena
 - An arena from its members, and a `size` that the test makes smaller
 - A reserved arena with a commit function of the test. The tests examine the size of each call: two times the usable bytes, a part that needs more, and the end of the block. A function that refuses a size, and an arena that has no function, are also in the tests.
 - Adjacent parts on the two sides of the end of the usable bytes, and a reset that keeps the usable bytes
@@ -526,6 +529,8 @@ The program `shmo_arena_test` examines the arena. The CMake test `arena_function
 The program `shmo_c_runtime_test` uses the C runtime library and its start code. The CMake test `c_runtime_program_passes` runs it. `tests/c_runtime_test.c` includes `<string.h>` together with the headers of the library. The program links only `shmo`. It uses the memory functions of the C runtime library, an arena, a number as text, an environment variable, and the standard output stream. A build for a different system does not make this program, because that build has no C runtime library for the other system.
 
 `tests/test.h` contains the macro `CHECK` and the function `test_table_run`. `test.h` includes `start.h`. Each test program that includes `test.h` defines the function `i32 main(string_list args)`, and gives its table of test functions to `test_table_run`.
+
+`tests/arena_check.h` contains the function `test_arena_check`, which examines a function that has the suffix `_in_arena`. It calls the function with arenas from `arena_make` and from `arena_make_reserved`, and with different first free addresses. The arena has exactly the bytes of the result, then one byte less, and then sufficient bytes for two results. The function also examines the bytes before and after the arena, the mark, and the error code.
 
 The tests of the collection types are in `tests/string_test.c`. They use the collections of strings, and they define the collections of a second item type.
 

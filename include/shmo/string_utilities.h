@@ -14,8 +14,12 @@
  *
  * A function that fails sets the error code of the thread, and it does not write to the
  * destination. Refer to error_code.h.
+ *
+ * A function that has the suffix `_in_arena` does the same work, but it takes the memory for
+ * its result from an arena. Refer to docs/interface-rules.md.
  */
 
+#include "shmo/arena.h"
 #include "shmo/base.h"
 #include "shmo/collection.h"
 #include "shmo/memory_utilities.h"
@@ -203,6 +207,11 @@ SHMO_API bool32 string_cut(string text, string separator, string* before, string
  * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination has fewer bytes than the result.
  *
  * Each size function gives `STRING_SIZE_INVALID` on failure.
+ *
+ * A function that has the suffix `_in_arena` has no destination. It fails with
+ * `ERROR_CODE_ARGUMENT_INVALID` for an arena that is `NULL`, and with `ERROR_CODE_ARENA_FULL` for
+ * an arena that has too few free bytes. The code `ERROR_CODE_SPAN_OVERLAP` shows a string that is
+ * in the free bytes of the arena.
  * ------------------------------------------------------------------------------------------ */
 
 /**
@@ -221,6 +230,15 @@ SHMO_API usize string_copy_size(string text);
  * @return The copy, or a `string` that has `NULL` data on failure.
  */
 SHMO_API string string_copy(span destination, string text);
+
+/**
+ * Copies a string into memory from an arena.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param text The string to copy.
+ * @return The copy, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_copy_in_arena(arena* memory, string text);
 
 /**
  * Gives the size of the destination that `string_concatenate` needs.
@@ -242,6 +260,16 @@ SHMO_API usize string_concatenate_size(string left, string right);
  *         other string.
  */
 SHMO_API string string_concatenate(span destination, string left, string right);
+
+/**
+ * Writes two strings into memory from an arena, one after the other.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param left The first string.
+ * @param right The second string.
+ * @return The result, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_concatenate_in_arena(arena* memory, string left, string right);
 
 /**
  * Gives the size of the destination that `string_join` needs.
@@ -270,6 +298,17 @@ SHMO_API usize string_join_size(const string* parts, usize count, string separat
 SHMO_API string string_join(span destination, const string* parts, usize count, string separator);
 
 /**
+ * Joins a sequence of strings in memory from an arena, with a separator between each two strings.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param parts The strings. It can be `NULL` only if `count` is zero.
+ * @param count The number of strings.
+ * @param separator The string between two strings. It can be empty.
+ * @return The result, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_join_in_arena(arena* memory, const string* parts, usize count, string separator);
+
+/**
  * Gives the size of the destination that `string_repeat` needs.
  *
  * @param text The string to repeat.
@@ -287,6 +326,16 @@ SHMO_API usize string_repeat_size(string text, usize count);
  * @return The result, or a `string` that has `NULL` data on failure.
  */
 SHMO_API string string_repeat(span destination, string text, usize count);
+
+/**
+ * Writes a number of copies of a string into memory from an arena, one after the other.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param text The string to repeat.
+ * @param count The number of copies.
+ * @return The result, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_repeat_in_arena(arena* memory, string text, usize count);
 
 /**
  * Gives the size of the destination that `string_replace` needs.
@@ -317,6 +366,19 @@ SHMO_API usize string_replace_size(string text, string pattern, string replaceme
 SHMO_API string string_replace(span destination, string text, string pattern, string replacement);
 
 /**
+ * Copies a string into memory from an arena, with each occurrence of a pattern replaced.
+ *
+ * The function looks for each occurrence one time. `string_replace` with its size function looks three times.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param text The string to copy.
+ * @param pattern The string to find. It must not be empty.
+ * @param replacement The string that replaces each occurrence.
+ * @return The result, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_replace_in_arena(arena* memory, string text, string pattern, string replacement);
+
+/**
  * Gives the size of the destination that `string_to_upper` needs.
  *
  * @param text The string to change.
@@ -332,6 +394,15 @@ SHMO_API usize string_to_upper_size(string text);
  * @return The result, or a `string` that has `NULL` data on failure.
  */
 SHMO_API string string_to_upper(span destination, string text);
+
+/**
+ * Writes a string into memory from an arena, with each ASCII letter in upper case.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param text The string to change.
+ * @return The result, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_to_upper_in_arena(arena* memory, string text);
 
 /**
  * Gives the size of the destination that `string_to_lower` needs.
@@ -351,6 +422,15 @@ SHMO_API usize string_to_lower_size(string text);
 SHMO_API string string_to_lower(span destination, string text);
 
 /**
+ * Writes a string into memory from an arena, with each ASCII letter in lower case.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param text The string to change.
+ * @return The result, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_to_lower_in_arena(arena* memory, string text);
+
+/**
  * Gives the size of the destination that `string_to_terminated` needs.
  *
  * @param text The string to change into a C string.
@@ -367,6 +447,15 @@ SHMO_API usize string_to_terminated_size(string text);
  * @return The start of the destination, or `NULL` on failure.
  */
 SHMO_API char* string_to_terminated(span destination, string text);
+
+/**
+ * Writes a string into memory from an arena as a C string, with a zero byte after its last byte.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param text The string to change into a C string.
+ * @return The first byte of the C string, or `NULL` on failure.
+ */
+SHMO_API char* string_to_terminated_in_arena(arena* memory, string text);
 
 /* ---------------------------------------------------------------------------------------------
  * Numbers as text
@@ -396,6 +485,15 @@ SHMO_API usize string_from_u64_size(u64 value);
 SHMO_API string string_from_u64(span destination, u64 value);
 
 /**
+ * Writes an unsigned integer as text into memory from an arena.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param value The number.
+ * @return The text, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_from_u64_in_arena(arena* memory, u64 value);
+
+/**
  * Gives the size of the destination that `string_from_i64` needs.
  *
  * @param value The number.
@@ -411,6 +509,15 @@ SHMO_API usize string_from_i64_size(i64 value);
  * @return The text, or a `string` that has `NULL` data on failure.
  */
 SHMO_API string string_from_i64(span destination, i64 value);
+
+/**
+ * Writes a signed integer as text into memory from an arena.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param value The number.
+ * @return The text, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_from_i64_in_arena(arena* memory, i64 value);
 
 /* ---------------------------------------------------------------------------------------------
  * Lists of strings that the function writes into a destination
@@ -448,5 +555,19 @@ SHMO_API usize string_list_from_terminated_size(const char* const* texts, usize 
  *         strings has the data of the destination.
  */
 SHMO_API string_list string_list_from_terminated(span destination, const char* const* texts, usize count);
+
+/**
+ * Makes a list of strings from an array of C strings, with memory from an arena.
+ *
+ * The function does not copy the bytes of the C strings. Thus the list is correct only while the C strings stay
+ * in memory.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param texts The C strings. It can be `NULL` only if `count` is zero. An element that is
+ *        `NULL` gives an empty string.
+ * @param count The number of C strings.
+ * @return The list, or a `string_list` that has `NULL` data on failure.
+ */
+SHMO_API string_list string_list_from_terminated_in_arena(arena* memory, const char* const* texts, usize count);
 
 #endif

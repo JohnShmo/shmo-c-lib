@@ -27,6 +27,9 @@ arena arena_make_reserved(span block, arena_commit_function commit) {
     return memory;
 }
 
+/* Gives the number of bytes that the arena can give, from the start of its block. */
+static usize arena_get_limit(const arena* self) { return (self->commit != NULL) ? self->reserved : self->size; }
+
 /* Makes the usable bytes of a reserved arena reach an end that is not after the block. */
 static bool32 arena_commit(arena* self, usize end) {
     span block = memory_make_span(self->data, self->reserved);
@@ -69,7 +72,7 @@ void* arena_allocate_uninitialized(arena* self, usize size, usize alignment) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return NULL;
     }
-    limit = (self->commit != NULL) ? self->reserved : self->size;
+    limit = arena_get_limit(self);
     ASSERT((self->used <= self->size) && (self->size <= limit));
 
     /* The padding comes from the address, so that the block itself can have each alignment. */
@@ -114,6 +117,13 @@ void* arena_allocate_array_uninitialized(arena* self, usize count, usize size, u
         return NULL;
     }
     return arena_allocate_uninitialized(self, count * size, alignment);
+}
+
+span arena_get_free(const arena* self) {
+    if ((self == NULL) || (self->data == NULL)) {
+        return memory_make_span(NULL, 0);
+    }
+    return memory_make_span(self->data + self->used, arena_get_limit(self) - self->used);
 }
 
 usize arena_get_mark(const arena* self) {

@@ -11,8 +11,12 @@
  *
  * The functions obey the interface rules. A function that fails sets the error code of the
  * thread, and it does not write to the destination. Refer to error_code.h.
+ *
+ * A function that has the suffix `_in_arena` does the same work, but it takes the memory for
+ * its result from an arena. Refer to docs/interface-rules.md.
  */
 
+#include "shmo/arena.h"
 #include "shmo/base.h"
 #include "shmo/memory_utilities.h"
 #include "shmo/string_utilities.h"
@@ -65,6 +69,17 @@ SHMO_API usize command_line_split_size(const u16* text, usize size);
 SHMO_API string_list command_line_split(span destination, const u16* text, usize size);
 
 /**
+ * Divides a command line into its arguments, with memory from an arena. The result has the layout of the result of
+ * `command_line_split`.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param text The command line in UTF-16. It can be `NULL` only if `size` is zero.
+ * @param size The number of 16-bit units in the command line, without a terminator.
+ * @return The arguments, or a `string_list` that has `NULL` data on failure.
+ */
+SHMO_API string_list command_line_split_in_arena(arena* memory, const u16* text, usize size);
+
+/**
  * Gives the size of the destination that `command_line_join` needs.
  *
  * @param name The name of the program in UTF-8.
@@ -101,5 +116,15 @@ SHMO_API usize command_line_join_size(string name, string_list arguments);
  * @return The command line, with a zero unit after it, or `NULL` on failure.
  */
 SHMO_API const u16* command_line_join(span destination, string name, string_list arguments);
+
+/**
+ * Makes a command line from the name of a program and its arguments, with memory from an arena.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param name The name of the program in UTF-8.
+ * @param arguments The arguments after the name, in UTF-8.
+ * @return The command line, with a zero unit after it, or `NULL` on failure.
+ */
+SHMO_API const u16* command_line_join_in_arena(arena* memory, string name, string_list arguments);
 
 #endif

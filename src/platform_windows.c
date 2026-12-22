@@ -213,6 +213,24 @@ static string windows_write_text(span destination, const WCHAR* units, usize cou
     return string_make((const char*)destination.data, size);
 }
 
+/* Writes UTF-16 text into memory from an arena as UTF-8. `size` is the result of `windows_text_size`. Gives the result,
+ * or `NULL` data on failure. */
+static string windows_write_text_in_arena(arena* memory, const WCHAR* units, usize count, usize size) {
+    char* output;
+
+    if (size == PLATFORM_SIZE_INVALID) {
+        return string_make(NULL, 0);
+    }
+    output = (char*)arena_allocate_uninitialized(memory, size, 1);
+    if (output == NULL) {
+        return string_make(NULL, 0);
+    }
+    if (size > 0) {
+        WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, units, (int)count, output, (int)size, NULL, NULL);
+    }
+    return string_make(output, size);
+}
+
 /* Gives the attributes of a path that `windows_path_convert` made, or `INVALID_FILE_ATTRIBUTES`. */
 static DWORD windows_get_attributes(const WCHAR* units) { return GetFileAttributesW(units); }
 
@@ -678,13 +696,66 @@ static void windows_directory_skip(windows_directory* state) {
     }
 }
 
+/* Starts the search for the entries of a directory. `units` has the `count` units of a path that `windows_path_convert`
+ * made. Gives FALSE with the error code on failure. */
+static bool32 windows_directory_open(windows_directory* state, WCHAR* units, usize count) {
+    DWORD attributes = windows_get_attributes(units);
+
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+
+        if (windows_path_is_after_file(units, count, error)) {
+            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+        } else {
+            windows_set_error(error);
+        }
+        return FALSE;
+    }
+    if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        error_code_set(ERROR_CODE_PATH_NOT_DIRECTORY);
+        return FALSE;
+    }
+
+    /*
+     * The pattern `*` after the path selects each entry. A drive with no separator is the work directory of that
+     * drive, thus it gets no separator. Windows does not change `/` in a path with the prefix `\\?\`.
+     */
+    if ((units[count - 1] != L'/') && (units[count - 1] != L'\\') && (units[count - 1] != L':')) {
+        units[count] = L'\\';
+        count += 1;
+    }
+    units[count] = L'*';
+    units[count + 1] = 0;
+
+    state->search = FindFirstFileW(units, &state->entry);
+    state->has_entry = TRUE;
+    state->failure = ERROR_CODE_NONE;
+    if (state->search == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+
+        /* The root of a drive has no entries `.` and `..`, thus it can have no entries. */
+        if (error != ERROR_FILE_NOT_FOUND) {
+            windows_set_error(error);
+            return FALSE;
+        }
+        state->has_entry = FALSE;
+    }
+    windows_directory_skip(state);
+    if (state->failure != ERROR_CODE_NONE) {
+        if (state->search != INVALID_HANDLE_VALUE) {
+            FindClose(state->search);
+        }
+        error_code_set(state->failure);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 platform_directory platform_open_directory(span destination, string path) {
     WCHAR units[WINDOWS_PATH_UNITS];
     windows_directory state;
-    usize count;
-    DWORD attributes;
+    usize count = windows_path_convert(units, path);
 
-    count = windows_path_convert(units, path);
     if (count == 0) {
         return windows_make_directory(NULL);
     }
@@ -700,57 +771,33 @@ platform_directory platform_open_directory(span destination, string path) {
         error_code_set(ERROR_CODE_SPAN_MISALIGNED);
         return windows_make_directory(NULL);
     }
-
-    attributes = windows_get_attributes(units);
-    if (attributes == INVALID_FILE_ATTRIBUTES) {
-        DWORD error = GetLastError();
-
-        if (windows_path_is_after_file(units, count, error)) {
-            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
-        } else {
-            windows_set_error(error);
-        }
-        return windows_make_directory(NULL);
-    }
-    if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-        error_code_set(ERROR_CODE_PATH_NOT_DIRECTORY);
-        return windows_make_directory(NULL);
-    }
-
-    /*
-     * The pattern `*` after the path selects each entry. A drive with no separator is the work directory of that
-     * drive, thus it gets no separator. Windows does not change `/` in a path with the prefix `\\?\`.
-     */
-    if ((units[count - 1] != L'/') && (units[count - 1] != L'\\') && (units[count - 1] != L':')) {
-        units[count] = L'\\';
-        count += 1;
-    }
-    units[count] = L'*';
-    units[count + 1] = 0;
-
-    state.search = FindFirstFileW(units, &state.entry);
-    state.has_entry = TRUE;
-    state.failure = ERROR_CODE_NONE;
-    if (state.search == INVALID_HANDLE_VALUE) {
-        DWORD error = GetLastError();
-
-        /* The root of a drive has no entries `.` and `..`, thus it can have no entries. */
-        if (error != ERROR_FILE_NOT_FOUND) {
-            windows_set_error(error);
-            return windows_make_directory(NULL);
-        }
-        state.has_entry = FALSE;
-    }
-    windows_directory_skip(&state);
-    if (state.failure != ERROR_CODE_NONE) {
-        if (state.search != INVALID_HANDLE_VALUE) {
-            FindClose(state.search);
-        }
-        error_code_set(state.failure);
+    if (!windows_directory_open(&state, units, count)) {
         return windows_make_directory(NULL);
     }
     memory_copy(destination.data, &state, sizeof(state));
     return windows_make_directory((windows_directory*)destination.data);
+}
+
+platform_directory platform_open_directory_in_arena(arena* memory, string path) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    usize count = windows_path_convert(units, path);
+    windows_directory* state;
+    usize mark;
+
+    if (count == 0) {
+        return windows_make_directory(NULL);
+    }
+    if (memory == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return windows_make_directory(NULL);
+    }
+    mark = arena_get_mark(memory);
+    state = ARENA_ALLOCATE(memory, windows_directory);
+    if ((state != NULL) && !windows_directory_open(state, units, count)) {
+        arena_reset(memory, mark);
+        state = NULL;
+    }
+    return windows_make_directory(state);
 }
 
 /* Gives the number of units in the name of the next entry. */
@@ -780,9 +827,20 @@ usize platform_directory_read_size(platform_directory directory) {
     return windows_text_size(state->entry.cFileName, windows_directory_name_units(state));
 }
 
+/*
+ * Goes to the entry after an entry whose name a read gave. A destination or an arena that is too small keeps the entry.
+ * A name that UTF-8 cannot hold has no result in a larger one also, thus the search goes to the entry after it.
+ */
+static string windows_directory_give(windows_directory* state, string name) {
+    if ((name.data != NULL) || (error_code_get() == ERROR_CODE_PATH_INVALID)) {
+        windows_directory_advance(state);
+        windows_directory_skip(state);
+    }
+    return name;
+}
+
 string platform_directory_read(span destination, platform_directory directory) {
     windows_directory* state = (windows_directory*)directory.handle;
-    string name;
 
     if ((state == NULL) || (destination.data == NULL)) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -795,15 +853,19 @@ string platform_directory_read(span destination, platform_directory directory) {
     if (!state->has_entry) {
         return string_make((const char*)destination.data, 0);
     }
-    name = windows_write_text(destination, state->entry.cFileName, windows_directory_name_units(state));
-    /* A destination that is too small keeps the entry. A name that UTF-8 cannot hold has no result in a larger
-     * destination also, thus the search goes to the entry after it. */
-    if ((name.data == NULL) && (error_code_get() != ERROR_CODE_PATH_INVALID)) {
-        return name;
+    return windows_directory_give(
+        state, windows_write_text(destination, state->entry.cFileName, windows_directory_name_units(state)));
+}
+
+string platform_directory_read_in_arena(arena* memory, platform_directory directory) {
+    windows_directory* state = (windows_directory*)directory.handle;
+    usize size = platform_directory_read_size(directory);
+    usize count = ((state != NULL) && state->has_entry) ? windows_directory_name_units(state) : 0;
+
+    if ((state == NULL) || !state->has_entry) {
+        return windows_write_text_in_arena(memory, NULL, 0, size);
     }
-    windows_directory_advance(state);
-    windows_directory_skip(state);
-    return name;
+    return windows_directory_give(state, windows_write_text_in_arena(memory, state->entry.cFileName, count, size));
 }
 
 bool32 platform_directory_close(platform_directory directory) {
@@ -847,9 +909,9 @@ static usize windows_process_path_units(WCHAR* units) {
     return count;
 }
 
-usize platform_get_process_path_size(void) {
-    WCHAR units[WINDOWS_PATH_UNITS];
-    usize count = windows_process_path_units(units);
+/* Gives the number of bytes of a path in UTF-8, or `PLATFORM_SIZE_INVALID` on failure. A path that has no units comes
+ * from a function that failed: its error code stays. */
+static usize windows_path_text_size(const WCHAR* units, usize count) {
     usize size;
 
     if (count == 0) {
@@ -863,28 +925,32 @@ usize platform_get_process_path_size(void) {
     return size;
 }
 
+usize platform_get_process_path_size(void) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+
+    return windows_path_text_size(units, windows_process_path_units(units));
+}
+
 string platform_get_process_path(span destination) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count;
-    usize size;
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_make(NULL, 0);
     }
     count = windows_process_path_units(units);
-    if (count == 0) {
-        return string_make(NULL, 0);
-    }
-    size = windows_text_size(units, count);
-    if (size == PLATFORM_SIZE_INVALID) {
-        return string_make(NULL, 0);
-    }
-    if (size > PLATFORM_PATH_SIZE_MAX) {
-        error_code_set(ERROR_CODE_PATH_TOO_LONG);
+    if (windows_path_text_size(units, count) == PLATFORM_SIZE_INVALID) {
         return string_make(NULL, 0);
     }
     return windows_write_text(destination, units, count);
+}
+
+string platform_get_process_path_in_arena(arena* memory) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    usize count = windows_process_path_units(units);
+
+    return windows_write_text_in_arena(memory, units, count, windows_path_text_size(units, count));
 }
 
 /* Gets the value of an environment variable in UTF-16. `value` has `WINDOWS_VARIABLE_UNITS`
@@ -930,9 +996,8 @@ static usize windows_variable_units(WCHAR* value, string name) {
     return size;
 }
 
-usize platform_get_environment_size(string name) {
-    WCHAR value[WINDOWS_VARIABLE_UNITS];
-    usize count = windows_variable_units(value, name);
+/* Gives the number of bytes of the value of a variable in UTF-8. `count` is the result of `windows_variable_units`. */
+static usize windows_variable_text_size(const WCHAR* value, usize count) {
     usize size;
 
     if (count == PLATFORM_SIZE_INVALID) {
@@ -943,6 +1008,12 @@ usize platform_get_environment_size(string name) {
         error_code_set(ERROR_CODE_SYSTEM_FAILED);
     }
     return size;
+}
+
+usize platform_get_environment_size(string name) {
+    WCHAR value[WINDOWS_VARIABLE_UNITS];
+
+    return windows_variable_text_size(value, windows_variable_units(value, name));
 }
 
 string platform_get_environment(span destination, string name) {
@@ -963,6 +1034,13 @@ string platform_get_environment(span destination, string name) {
         error_code_set(ERROR_CODE_SYSTEM_FAILED);
     }
     return result;
+}
+
+string platform_get_environment_in_arena(arena* memory, string name) {
+    WCHAR value[WINDOWS_VARIABLE_UNITS];
+    usize count = windows_variable_units(value, name);
+
+    return windows_write_text_in_arena(memory, value, count, windows_variable_text_size(value, count));
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1108,42 +1186,30 @@ static usize windows_program_units(WCHAR* result, string name) {
 
 usize platform_find_program_size(string name) {
     WCHAR units[WINDOWS_PATH_UNITS];
-    usize count = windows_program_units(units, name);
-    usize size;
 
-    if (count == 0) {
-        return PLATFORM_SIZE_INVALID;
-    }
-    size = windows_text_size(units, count);
-    if ((size != PLATFORM_SIZE_INVALID) && (size > PLATFORM_PATH_SIZE_MAX)) {
-        error_code_set(ERROR_CODE_PATH_TOO_LONG);
-        return PLATFORM_SIZE_INVALID;
-    }
-    return size;
+    return windows_path_text_size(units, windows_program_units(units, name));
 }
 
 string platform_find_program(span destination, string name) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count;
-    usize size;
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_make(NULL, 0);
     }
     count = windows_program_units(units, name);
-    if (count == 0) {
-        return string_make(NULL, 0);
-    }
-    size = windows_text_size(units, count);
-    if (size == PLATFORM_SIZE_INVALID) {
-        return string_make(NULL, 0);
-    }
-    if (size > PLATFORM_PATH_SIZE_MAX) {
-        error_code_set(ERROR_CODE_PATH_TOO_LONG);
+    if (windows_path_text_size(units, count) == PLATFORM_SIZE_INVALID) {
         return string_make(NULL, 0);
     }
     return windows_write_text(destination, units, count);
+}
+
+string platform_find_program_in_arena(arena* memory, string name) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    usize count = windows_program_units(units, name);
+
+    return windows_write_text_in_arena(memory, units, count, windows_path_text_size(units, count));
 }
 
 /*
@@ -1235,15 +1301,53 @@ static platform_child windows_make_child(HANDLE handle) {
     return child;
 }
 
-platform_child platform_child_start(span destination, string path, string_list arguments) {
+/* Starts a program with a command line that starts with its path. The system can change the bytes of the line. */
+static platform_child windows_child_run(string path, const u16* line) {
     WCHAR application[WINDOWS_PATH_UNITS];
     STARTUPINFOW startup;
     PROCESS_INFORMATION information;
-    const u16* line;
-    usize size;
     usize count;
     BOOL started;
     DWORD error;
+
+    if (line == NULL) {
+        return windows_make_child(NULL);
+    }
+    count = windows_path_convert(application, path);
+    if (count == 0) {
+        return windows_make_child(NULL);
+    }
+    for (usize index = 0; index < count; index += 1) {
+        if (application[index] == L'/') {
+            application[index] = L'\\';
+        }
+    }
+
+    memory_zero(&startup, sizeof(startup));
+    memory_zero(&information, sizeof(information));
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = windows_handle_inheritable(STD_INPUT_HANDLE);
+    startup.hStdOutput = windows_handle_inheritable(STD_OUTPUT_HANDLE);
+    startup.hStdError = windows_handle_inheritable(STD_ERROR_HANDLE);
+
+    /* The child inherits the copies of the standard handles. The files of the library are not
+     * inheritable, thus the child gets no other handle of them. */
+    started = CreateProcessW(application, (WCHAR*)line, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &information);
+    error = GetLastError();
+    windows_handle_close(startup.hStdInput);
+    windows_handle_close(startup.hStdOutput);
+    windows_handle_close(startup.hStdError);
+    if (!started) {
+        windows_set_error(error);
+        return windows_make_child(NULL);
+    }
+    CloseHandle(information.hThread);
+    return windows_make_child(information.hProcess);
+}
+
+platform_child platform_child_start(span destination, string path, string_list arguments) {
+    usize size;
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
@@ -1261,42 +1365,24 @@ platform_child platform_child_start(span destination, string path, string_list a
         error_code_set(ERROR_CODE_SPAN_MISALIGNED);
         return windows_make_child(NULL);
     }
-    count = windows_path_convert(application, path);
-    if (count == 0) {
-        return windows_make_child(NULL);
-    }
-    for (usize index = 0; index < count; index += 1) {
-        if (application[index] == L'/') {
-            application[index] = L'\\';
-        }
-    }
-    line = command_line_join(destination, path, arguments);
-    if (line == NULL) {
-        return windows_make_child(NULL);
-    }
+    return windows_child_run(path, command_line_join(destination, path, arguments));
+}
 
-    memory_zero(&startup, sizeof(startup));
-    memory_zero(&information, sizeof(information));
-    startup.cb = sizeof(startup);
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = windows_handle_inheritable(STD_INPUT_HANDLE);
-    startup.hStdOutput = windows_handle_inheritable(STD_OUTPUT_HANDLE);
-    startup.hStdError = windows_handle_inheritable(STD_ERROR_HANDLE);
+platform_child platform_child_start_in_arena(arena* memory, string path, string_list arguments) {
+    platform_child child;
+    usize mark;
 
-    /* The child inherits the copies of the standard handles. The files of the library are not
-     * inheritable, thus the child gets no other handle of them. */
-    started =
-        CreateProcessW(application, (WCHAR*)destination.data, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &information);
-    error = GetLastError();
-    windows_handle_close(startup.hStdInput);
-    windows_handle_close(startup.hStdOutput);
-    windows_handle_close(startup.hStdError);
-    if (!started) {
-        windows_set_error(error);
+    if (memory == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return windows_make_child(NULL);
     }
-    CloseHandle(information.hThread);
-    return windows_make_child(information.hProcess);
+    if (windows_child_line_size(path, arguments) == PLATFORM_SIZE_INVALID) {
+        return windows_make_child(NULL);
+    }
+    mark = arena_get_mark(memory);
+    child = windows_child_run(path, command_line_join_in_arena(memory, path, arguments));
+    arena_reset(memory, mark);
+    return child;
 }
 
 bool32 platform_child_wait(platform_child child, i32* exit_status) {
