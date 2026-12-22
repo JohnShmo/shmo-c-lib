@@ -276,19 +276,19 @@ typedef struct LinuxSegment {
 } LinuxSegment;
 
 /* Loads a segment selector into gs. platform_linux_x86.S defines it. */
-void linux_thread_selector_set(u32 selector);
+void linux_set_thread_selector(u32 selector);
 #elif PLATFORM_ARCH_ARM32
 /* The private call of ARM that sets the thread pointer. */
 #define LINUX_CALL_THREAD_POINTER_SET 0x0F0005
 #else
 /* Writes the thread pointer register. The assembly file of the processor defines it. */
-void linux_thread_pointer_write(uptr pointer);
+void linux_write_thread_pointer(uptr pointer);
 #endif
 
 static uptr linux_align_up(uptr value, uptr alignment) { return (value + alignment - 1u) & ~(alignment - 1u); }
 
 /* Sets the thread pointer of the thread. Gives FALSE on failure. */
-static bool32 linux_thread_pointer_set(uptr pointer) {
+static bool32 linux_set_thread_pointer(uptr pointer) {
 #if PLATFORM_ARCH_X64
     return !linux_result_is_error(
         linux_system_call(LINUX_CALL_ARCHITECTURE_CONTROL, LINUX_ARCHITECTURE_SET_FS, (iptr)pointer, 0, 0, 0, 0));
@@ -303,12 +303,12 @@ static bool32 linux_thread_pointer_set(uptr pointer) {
         return FALSE;
     }
     /* The selector names the entry of the table, and the privilege level 3 of a program. */
-    linux_thread_selector_set((segment.entry << 3) | 3u);
+    linux_set_thread_selector((segment.entry << 3) | 3u);
     return TRUE;
 #elif PLATFORM_ARCH_ARM32
     return !linux_result_is_error(linux_system_call(LINUX_CALL_THREAD_POINTER_SET, (iptr)pointer, 0, 0, 0, 0, 0));
 #else
-    linux_thread_pointer_write(pointer);
+    linux_write_thread_pointer(pointer);
     return TRUE;
 #endif
 }
@@ -324,7 +324,7 @@ static bool32 linux_thread_pointer_set(uptr pointer) {
  *        auxiliary vector follows the null pointer after them.
  * @return FALSE if the block is necessary and the function cannot make it.
  */
-static bool32 linux_thread_storage_start(const char* const* environment) {
+static bool32 linux_start_thread_storage(const char* const* environment) {
     const uptr* auxiliary;
     const linux_program_header* headers = NULL;
     const linux_program_header* storage = NULL;
@@ -396,7 +396,7 @@ static bool32 linux_thread_storage_start(const char* const* environment) {
 #endif
     /* The memory map gives zero bytes. Thus only the initial values need a copy. */
     memory_copy((void*)start, (const void*)((uptr)storage->address + bias), (usize)storage->file_size);
-    return linux_thread_pointer_set(pointer);
+    return linux_set_thread_pointer(pointer);
 }
 
 /* The kernel puts the number of arguments at the start of the first stack. A pointer to each
@@ -413,7 +413,7 @@ void platform_process_run(platform_main_function function, const void* stack) {
     texts = (const char* const*)(words + 1);
     linux_environment = texts + count + 1;
     /* The code reads no thread-local object before the block exists. */
-    if (!linux_thread_storage_start(linux_environment)) {
+    if (!linux_start_thread_storage(linux_environment)) {
         platform_process_exit(LINUX_EXIT_THREAD_STORAGE_FAILED);
     }
     if (count > PLATFORM_ARGUMENT_COUNT_MAX) {
@@ -438,7 +438,7 @@ void platform_process_exit(i32 exit_code) {
 static bool32 linux_result_is_error(iptr result) { return (result < 0) && (result >= LINUX_ERROR_FIRST); }
 
 /* Sets the error code that agrees with the error of a system call. */
-static void linux_error_set(iptr result) {
+static void linux_set_error(iptr result) {
     error_code code;
 
     switch (-result) {
@@ -530,7 +530,7 @@ static platform_path_kind linux_path_kind(const char* text) {
         return PLATFORM_PATH_KIND_NONE;
     }
     if (linux_result_is_error(result)) {
-        linux_error_set(result);
+        linux_set_error(result);
         return PLATFORM_PATH_KIND_UNKNOWN;
     }
 
@@ -544,7 +544,7 @@ static platform_path_kind linux_path_kind(const char* text) {
         return PLATFORM_PATH_KIND_FILE;
     }
     if (linux_result_is_error(result)) {
-        linux_error_set(result);
+        linux_set_error(result);
         return PLATFORM_PATH_KIND_UNKNOWN;
     }
     linux_close(result);
@@ -558,7 +558,7 @@ static platform_path_kind linux_path_kind(const char* text) {
  * is not `NULL`.
  * ------------------------------------------------------------------------------------------ */
 
-static io_file linux_file_make(iptr descriptor) {
+static io_file linux_make_file(iptr descriptor) {
     io_file file;
 
     file.handle = (void*)(uptr)(descriptor + 1);
@@ -576,7 +576,7 @@ io_file io_open(string path, io_file_mode mode) {
     iptr result;
 
     if (!linux_path_convert(text, path)) {
-        return linux_file_make(-1);
+        return linux_make_file(-1);
     }
     if (mode == IO_FILE_MODE_READ) {
         flags = LINUX_OPEN_READ;
@@ -584,13 +584,13 @@ io_file io_open(string path, io_file_mode mode) {
         flags = LINUX_OPEN_WRITE | LINUX_OPEN_CREATE | LINUX_OPEN_TRUNCATE;
     } else {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return linux_file_make(-1);
+        return linux_make_file(-1);
     }
 
     result = linux_open(text, flags);
     if (linux_result_is_error(result)) {
-        linux_error_set(result);
-        return linux_file_make(-1);
+        linux_set_error(result);
+        return linux_make_file(-1);
     }
 
     /* The kernel opens a directory for a read. A directory gives entries to the probe, and each
@@ -602,10 +602,10 @@ io_file io_open(string path, io_file_mode mode) {
         if (entries != -LINUX_ERROR_NOT_DIRECTORY) {
             linux_close(result);
             error_code_set(ERROR_CODE_FILE_IS_DIRECTORY);
-            return linux_file_make(-1);
+            return linux_make_file(-1);
         }
     }
-    return linux_file_make(result);
+    return linux_make_file(result);
 }
 
 bool32 io_close(io_file file) {
@@ -636,7 +636,7 @@ static bool32 linux_seek(iptr descriptor, i64 offset, iptr base, i64* position) 
     }
 #endif
     if (linux_result_is_error(result)) {
-        linux_error_set(result);
+        linux_set_error(result);
         return FALSE;
     }
     return TRUE;
@@ -740,7 +740,7 @@ bool32 io_remove(string path) {
         if ((result == -LINUX_ERROR_PERMISSION) && (linux_path_kind(text) == PLATFORM_PATH_KIND_DIRECTORY)) {
             error_code_set(ERROR_CODE_FILE_IS_DIRECTORY);
         } else {
-            linux_error_set(result);
+            linux_set_error(result);
         }
         return FALSE;
     }
@@ -751,18 +751,18 @@ bool32 io_remove(string path) {
  * Standard streams
  * ------------------------------------------------------------------------------------------ */
 
-io_file io_stream_get(io_stream stream) {
+io_file io_get_stream(io_stream stream) {
     if (stream == IO_STREAM_INPUT) {
-        return linux_file_make(0);
+        return linux_make_file(0);
     }
     if (stream == IO_STREAM_OUTPUT) {
-        return linux_file_make(1);
+        return linux_make_file(1);
     }
     if (stream == IO_STREAM_ERROR) {
-        return linux_file_make(2);
+        return linux_make_file(2);
     }
     error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-    return linux_file_make(-1);
+    return linux_make_file(-1);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -774,30 +774,30 @@ io_file io_stream_get(io_stream stream) {
 #define LINUX_MEMORY_SIZE_MAX (USIZE_MAX - 0xFFFFu)
 
 /* Maps private memory that has no file, with the access rights of its pages. */
-static span linux_memory_map(usize size, iptr protection) {
+static span linux_map_memory(usize size, iptr protection) {
     iptr result;
 
     if (size == 0) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return memory_span_make(NULL, 0);
+        return memory_make_span(NULL, 0);
     }
     if (size > LINUX_MEMORY_SIZE_MAX) {
         error_code_set(ERROR_CODE_MEMORY_UNAVAILABLE);
-        return memory_span_make(NULL, 0);
+        return memory_make_span(NULL, 0);
     }
     result = linux_system_call(LINUX_CALL_MEMORY_MAP, 0, (iptr)size, protection, LINUX_MAP_PRIVATE_NO_FILE, -1, 0);
     if (linux_result_is_error(result)) {
         error_code_set((result == -LINUX_ERROR_NO_MEMORY) || (result == -LINUX_ERROR_INVALID)
                            ? ERROR_CODE_MEMORY_UNAVAILABLE
                            : ERROR_CODE_SYSTEM_FAILED);
-        return memory_span_make(NULL, 0);
+        return memory_make_span(NULL, 0);
     }
-    return memory_span_make((void*)result, size);
+    return memory_make_span((void*)result, size);
 }
 
-span platform_memory_allocate(usize size) { return linux_memory_map(size, LINUX_MAP_READ_WRITE); }
+span platform_allocate_memory(usize size) { return linux_map_memory(size, LINUX_MAP_READ_WRITE); }
 
-span platform_memory_reserve(usize size) { return linux_memory_map(size, LINUX_MAP_NO_ACCESS); }
+span platform_reserve_memory(usize size) { return linux_map_memory(size, LINUX_MAP_NO_ACCESS); }
 
 bool32 platform_memory_commit(span block, usize size) {
     iptr result;
@@ -850,7 +850,7 @@ typedef struct linux_directory {
     uptr buffer[LINUX_DIRECTORY_BUFFER_SIZE / sizeof(uptr)];
 } linux_directory;
 
-platform_path_kind platform_path_kind_get(string path) {
+platform_path_kind platform_get_path_kind(string path) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
 
     if (!linux_path_convert(text, path)) {
@@ -859,7 +859,7 @@ platform_path_kind platform_path_kind_get(string path) {
     return linux_path_kind(text);
 }
 
-usize platform_directory_open_size(string path) {
+usize platform_open_directory_size(string path) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
 
     if (!linux_path_convert(text, path)) {
@@ -868,32 +868,32 @@ usize platform_directory_open_size(string path) {
     return sizeof(linux_directory);
 }
 
-static platform_directory linux_directory_make(linux_directory* state) {
+static platform_directory linux_make_directory(linux_directory* state) {
     platform_directory directory;
 
     directory.handle = state;
     return directory;
 }
 
-platform_directory platform_directory_open(span destination, string path) {
+platform_directory platform_open_directory(span destination, string path) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
     linux_directory* state;
     iptr result;
 
     if (!linux_path_convert(text, path)) {
-        return linux_directory_make(NULL);
+        return linux_make_directory(NULL);
     }
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return linux_directory_make(NULL);
+        return linux_make_directory(NULL);
     }
     if (destination.size < sizeof(linux_directory)) {
         error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
-        return linux_directory_make(NULL);
+        return linux_make_directory(NULL);
     }
     if (((uptr)destination.data % COMPILER_ALIGN_OF(linux_directory)) != 0) {
         error_code_set(ERROR_CODE_SPAN_MISALIGNED);
-        return linux_directory_make(NULL);
+        return linux_make_directory(NULL);
     }
 
     result = linux_open(text, LINUX_OPEN_READ | LINUX_OPEN_DIRECTORY);
@@ -905,11 +905,11 @@ platform_directory platform_directory_open(span destination, string path) {
             error_code_set((kind == PLATFORM_PATH_KIND_FILE) ? ERROR_CODE_PATH_NOT_DIRECTORY
                                                              : ERROR_CODE_FILE_NOT_FOUND);
         }
-        return linux_directory_make(NULL);
+        return linux_make_directory(NULL);
     }
     if (linux_result_is_error(result)) {
-        linux_error_set(result);
-        return linux_directory_make(NULL);
+        linux_set_error(result);
+        return linux_make_directory(NULL);
     }
 
     state = (linux_directory*)destination.data;
@@ -917,7 +917,7 @@ platform_directory platform_directory_open(span destination, string path) {
     state->position = 0;
     state->end = 0;
     state->finished = FALSE;
-    return linux_directory_make(state);
+    return linux_make_directory(state);
 }
 
 /* Gives the size of the entry at the position of the buffer. */
@@ -949,7 +949,7 @@ static bool32 linux_directory_next(linux_directory* state) {
                                             sizeof(state->buffer), 0, 0, 0);
 
             if (linux_result_is_error(result)) {
-                linux_error_set(result);
+                linux_set_error(result);
                 return FALSE;
             }
             state->position = 0;
@@ -1020,7 +1020,7 @@ bool32 platform_directory_close(platform_directory directory) {
 
 /* Reads the path of the executable into `text`, which has `PLATFORM_PATH_SIZE_MAX + 1` bytes.
  * Gives the number of bytes, or `PLATFORM_SIZE_INVALID` on failure. */
-static usize linux_process_path_read(char* text) {
+static usize linux_read_process_path(char* text) {
     iptr result = linux_system_call(LINUX_CALL_READ_LINK_AT, LINUX_DIRECTORY_WORK, (iptr) "/proc/self/exe", (iptr)text,
                                     PLATFORM_PATH_SIZE_MAX + 1, 0, 0);
 
@@ -1037,13 +1037,13 @@ static usize linux_process_path_read(char* text) {
     return (usize)result;
 }
 
-usize platform_process_path_get_size(void) {
+usize platform_get_process_path_size(void) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
 
-    return linux_process_path_read(text);
+    return linux_read_process_path(text);
 }
 
-string platform_process_path_get(span destination) {
+string platform_get_process_path(span destination) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
     usize size;
 
@@ -1051,7 +1051,7 @@ string platform_process_path_get(span destination) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_make(NULL, 0);
     }
-    size = linux_process_path_read(text);
+    size = linux_read_process_path(text);
     if (size == PLATFORM_SIZE_INVALID) {
         return string_make(NULL, 0);
     }
@@ -1064,7 +1064,7 @@ string platform_process_path_get(span destination) {
 }
 
 /* Finds the value of an environment variable. Gives a `string` that has `NULL` data on failure. */
-static string linux_variable_find(string name) {
+static string linux_find_variable(string name) {
     const char* const* entries;
 
     if ((name.data == NULL) || (name.size == 0) || (name.size > PLATFORM_PATH_SIZE_MAX)) {
@@ -1093,20 +1093,20 @@ static string linux_variable_find(string name) {
     return string_make(NULL, 0);
 }
 
-usize platform_environment_get_size(string name) {
-    string value = linux_variable_find(name);
+usize platform_get_environment_size(string name) {
+    string value = linux_find_variable(name);
 
     return (value.data == NULL) ? PLATFORM_SIZE_INVALID : value.size;
 }
 
-string platform_environment_get(span destination, string name) {
+string platform_get_environment(span destination, string name) {
     string value;
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_make(NULL, 0);
     }
-    value = linux_variable_find(name);
+    value = linux_find_variable(name);
     if (value.data == NULL) {
         return value;
     }
@@ -1122,7 +1122,7 @@ string platform_environment_get(span destination, string name) {
  * Arguments of a program with the C runtime library
  * ------------------------------------------------------------------------------------------ */
 
-string_list platform_process_arguments_make(i32 count, const char* const* texts) {
+string_list platform_make_process_arguments(i32 count, const char* const* texts) {
     if ((count < 0) || ((texts == NULL) && (count > 0))) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_list_make(NULL, 0);
@@ -1177,7 +1177,7 @@ static bool32 linux_path_is_program(const char* text) {
 
 /* Finds the executable file of a program. `text` has `PLATFORM_PATH_SIZE_MAX + 1` bytes and gets
  * the path with a terminator. Gives the size of the path, or `PLATFORM_SIZE_INVALID` on failure. */
-static usize linux_program_find(char* text, string name) {
+static usize linux_find_program(char* text, string name) {
     string directories;
     usize start = 0;
 
@@ -1191,7 +1191,7 @@ static usize linux_program_find(char* text, string name) {
         }
         return name.size;
     }
-    directories = linux_variable_find(STRING_LITERAL("PATH"));
+    directories = linux_find_variable(STRING_LITERAL("PATH"));
     if (directories.data == NULL) {
         error_code_set(ERROR_CODE_FILE_NOT_FOUND);
         return PLATFORM_SIZE_INVALID;
@@ -1222,13 +1222,13 @@ static usize linux_program_find(char* text, string name) {
     return PLATFORM_SIZE_INVALID;
 }
 
-usize platform_program_find_size(string name) {
+usize platform_find_program_size(string name) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
 
-    return linux_program_find(text, name);
+    return linux_find_program(text, name);
 }
 
-string platform_program_find(span destination, string name) {
+string platform_find_program(span destination, string name) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
     usize size;
 
@@ -1236,7 +1236,7 @@ string platform_program_find(span destination, string name) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_make(NULL, 0);
     }
-    size = linux_program_find(text, name);
+    size = linux_find_program(text, name);
     if (size == PLATFORM_SIZE_INVALID) {
         return string_make(NULL, 0);
     }
@@ -1250,7 +1250,7 @@ string platform_program_find(span destination, string name) {
 
 /* Examines one text for the child, and adds its bytes and its terminator to the size. Gives
  * FALSE with the error code if the text is not permitted. */
-static bool32 linux_child_text_add(usize* size, string text) {
+static bool32 linux_add_child_text(usize* size, string text) {
     if ((text.data == NULL) && (text.size > 0)) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return FALSE;
@@ -1287,11 +1287,11 @@ usize platform_child_start_size(string path, string_list arguments) {
         return PLATFORM_SIZE_INVALID;
     }
     size = (arguments.size + 2) * sizeof(char*);
-    if (!linux_child_text_add(&size, path)) {
+    if (!linux_add_child_text(&size, path)) {
         return PLATFORM_SIZE_INVALID;
     }
     for (usize index = 0; index < arguments.size; index += 1) {
-        if (!linux_child_text_add(&size, arguments.data[index])) {
+        if (!linux_add_child_text(&size, arguments.data[index])) {
             return PLATFORM_SIZE_INVALID;
         }
     }
@@ -1299,13 +1299,13 @@ usize platform_child_start_size(string path, string_list arguments) {
 }
 
 /* Writes a text and its terminator at the position, and gives the position after it. */
-static char* linux_child_text_write(char* position, string text) {
+static char* linux_write_child_text(char* position, string text) {
     memory_copy(position, text.data, text.size);
     position[text.size] = '\0';
     return position + text.size + 1;
 }
 
-static platform_child linux_child_make(iptr identity) {
+static platform_child linux_make_child(iptr identity) {
     platform_child child;
 
     child.handle = (void*)(uptr)identity;
@@ -1348,28 +1348,28 @@ platform_child platform_child_start(span destination, string path, string_list a
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return linux_child_make(0);
+        return linux_make_child(0);
     }
     size = platform_child_start_size(path, arguments);
     if (size == PLATFORM_SIZE_INVALID) {
-        return linux_child_make(0);
+        return linux_make_child(0);
     }
     if (destination.size < size) {
         error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
-        return linux_child_make(0);
+        return linux_make_child(0);
     }
     if (((uptr)destination.data % COMPILER_ALIGN_OF(char*)) != 0) {
         error_code_set(ERROR_CODE_SPAN_MISALIGNED);
-        return linux_child_make(0);
+        return linux_make_child(0);
     }
 
     texts = (const char**)destination.data;
     position = (char*)destination.data + ((arguments.size + 2) * sizeof(char*));
     texts[0] = position;
-    position = linux_child_text_write(position, path);
+    position = linux_write_child_text(position, path);
     for (usize index = 0; index < arguments.size; index += 1) {
         texts[index + 1] = position;
-        position = linux_child_text_write(position, arguments.data[index]);
+        position = linux_write_child_text(position, arguments.data[index]);
     }
     texts[arguments.size + 1] = NULL;
     environment = (&environ != NULL) ? (const char* const*)environ : linux_environment;
@@ -1379,8 +1379,8 @@ platform_child platform_child_start(span destination, string path, string_list a
 
     result = linux_system_call(LINUX_CALL_PIPE, (iptr)pipe, LINUX_OPEN_CLOSE_ON_EXEC, 0, 0, 0, 0);
     if (linux_result_is_error(result)) {
-        linux_error_set(result);
-        return linux_child_make(0);
+        linux_set_error(result);
+        return linux_make_child(0);
     }
     identity = linux_system_call(LINUX_CALL_CLONE, LINUX_SIGNAL_CHILD, 0, 0, 0, 0, 0);
     if (identity == 0) {
@@ -1389,8 +1389,8 @@ platform_child platform_child_start(span destination, string path, string_list a
     linux_close(pipe[1]);
     if (linux_result_is_error(identity)) {
         linux_close(pipe[0]);
-        linux_error_set(identity);
-        return linux_child_make(0);
+        linux_set_error(identity);
+        return linux_make_child(0);
     }
 
     do {
@@ -1401,10 +1401,10 @@ platform_child platform_child_start(span destination, string path, string_list a
         u32 information[LINUX_SIGNAL_INFORMATION_UNITS];
 
         linux_child_reap(identity, information);
-        linux_error_set(error);
-        return linux_child_make(0);
+        linux_set_error(error);
+        return linux_make_child(0);
     }
-    return linux_child_make(identity);
+    return linux_make_child(identity);
 }
 
 bool32 platform_child_wait(platform_child child, i32* exit_status) {

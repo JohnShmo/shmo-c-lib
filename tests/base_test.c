@@ -227,7 +227,7 @@ static bool32 test_memory_compare_check(void) {
 static bool32 test_span_check(void) {
     u8 block[16];
     span whole = SPAN_FROM_ARRAY(block);
-    span part = memory_span_make(block + 4, 8);
+    span part = memory_make_span(block + 4, 8);
 
     CHECK(whole.data == block);
     CHECK(whole.size == 16);
@@ -619,7 +619,7 @@ static bool32 test_f32_is_nan(f32 value) { return (test_f32_bits(value) & 0x7FFF
 
 /* Gives the bits of `integer * 2^exponent`. The integer is less than 2^53, and the product must be
  * a finite f64 value. No floating-point operation makes the value, thus it is exact. */
-static u64 test_f64_make(u64 integer, i32 exponent) {
+static u64 test_make_f64(u64 integer, i32 exponent) {
     if (integer == 0) {
         return 0;
     }
@@ -634,7 +634,7 @@ static u64 test_f64_make(u64 integer, i32 exponent) {
 }
 
 /* Gives the bits of `integer * 2^exponent` for f32. The integer is less than 2^24. */
-static u32 test_f32_make(u32 integer, i32 exponent) {
+static u32 test_make_f32(u32 integer, i32 exponent) {
     if (integer == 0) {
         return 0;
     }
@@ -737,9 +737,9 @@ static bool32 test_remainder_random_check(void) {
         u64 sign = (test_random_next(&state) & 1u) << 63;
         u64 divisor_sign = (test_random_next(&state) & 1u) << 63;
         u64 rest = test_shifted_remainder(left, shift, right);
-        u64 expected = (rest == 0) ? sign : (test_f64_make(rest, right_exponent) | sign);
-        f64 dividend = test_f64_from_bits(test_f64_make(left, right_exponent + (i32)shift) | sign);
-        f64 divisor = test_f64_from_bits(test_f64_make(right, right_exponent) | divisor_sign);
+        u64 expected = (rest == 0) ? sign : (test_make_f64(rest, right_exponent) | sign);
+        f64 dividend = test_f64_from_bits(test_make_f64(left, right_exponent + (i32)shift) | sign);
+        f64 divisor = test_f64_from_bits(test_make_f64(right, right_exponent) | divisor_sign);
 
         CHECK(test_f64_bits(runtime_f64_remainder(dividend, divisor)) == expected);
     }
@@ -750,9 +750,9 @@ static bool32 test_remainder_random_check(void) {
         u32 shift = (u32)(test_random_next(&state) % (u64)(104 - right_exponent));
         u32 sign = (u32)(test_random_next(&state) & 1u) << 31;
         u32 rest = (u32)test_shifted_remainder(left, shift, right);
-        u32 expected = (rest == 0) ? sign : (test_f32_make(rest, right_exponent) | sign);
-        f32 dividend = test_f32_from_bits(test_f32_make(left, right_exponent + (i32)shift) | sign);
-        f32 divisor = test_f32_from_bits(test_f32_make(right, right_exponent));
+        u32 expected = (rest == 0) ? sign : (test_make_f32(rest, right_exponent) | sign);
+        f32 dividend = test_f32_from_bits(test_make_f32(left, right_exponent + (i32)shift) | sign);
+        f32 divisor = test_f32_from_bits(test_make_f32(right, right_exponent));
 
         CHECK(test_f32_bits(runtime_f32_remainder(dividend, divisor)) == expected);
     }

@@ -180,13 +180,13 @@ typedef enum io_stream {
  * @param stream The stream.
  * @return The file of the stream, or a file that has a `NULL` handle on failure.
  */
-SHMO_API io_file io_stream_get(io_stream stream);
+SHMO_API io_file io_get_stream(io_stream stream);
 
 /**
  * Writes all bytes to the standard output stream. This is `io_write` on the file that
- * `io_stream_get(IO_STREAM_OUTPUT)` gives.
+ * `io_get_stream(IO_STREAM_OUTPUT)` gives.
  *
- * The function can fail with the error codes of `io_stream_get` and of `io_write`.
+ * The function can fail with the error codes of `io_get_stream` and of `io_write`.
  *
  * @param text The bytes to write.
  * @return `TRUE` if the stream received all bytes, and `FALSE` on failure.
@@ -195,13 +195,13 @@ SHMO_API bool32 io_print(string text);
 
 /**
  * Reads bytes from the standard input stream into a destination. This is `io_read` on the
- * file that `io_stream_get(IO_STREAM_INPUT)` gives.
+ * file that `io_get_stream(IO_STREAM_INPUT)` gives.
  *
  * The result has the bytes that the stream has, up to the size of the destination. From a
  * console or a terminal, this is usually one line of text with its line end. An empty result
  * shows the end of the input.
  *
- * The function can fail with the error codes of `io_stream_get` and of `io_read`.
+ * The function can fail with the error codes of `io_get_stream` and of `io_read`.
  *
  * @param destination The block that receives the bytes.
  * @return The bytes, or a `string` that has `NULL` data on failure.

@@ -205,14 +205,14 @@ typedef union runtime_words {
     u32 words[2];
 } runtime_words;
 
-static u32 runtime_word_low_read(u64 value) {
+static u32 runtime_read_word_low(u64 value) {
     runtime_words parts;
 
     parts.value = value;
     return parts.words[RUNTIME_WORD_LOW];
 }
 
-static u32 runtime_word_high_read(u64 value) {
+static u32 runtime_read_word_high(u64 value) {
     runtime_words parts;
 
     parts.value = value;
@@ -266,10 +266,10 @@ i32 runtime_i32_divide(i32 dividend, i32 divisor, i32* remainder) {
 }
 
 u64 runtime_u64_divide(u64 dividend, u64 divisor, u64* remainder) {
-    u32 dividend_high = runtime_word_high_read(dividend);
-    u32 dividend_low = runtime_word_low_read(dividend);
-    u32 divisor_high = runtime_word_high_read(divisor);
-    u32 divisor_low = runtime_word_low_read(divisor);
+    u32 dividend_high = runtime_read_word_high(dividend);
+    u32 dividend_low = runtime_read_word_low(dividend);
+    u32 divisor_high = runtime_read_word_high(divisor);
+    u32 divisor_low = runtime_read_word_low(divisor);
     u32 quotient_high = 0;
     u32 quotient_low = 0;
     u32 rest_high = 0;
@@ -333,14 +333,14 @@ static u64 runtime_u32_multiply_wide(u32 left, u32 right) {
 }
 
 u64 runtime_u64_multiply(u64 left, u64 right) {
-    u32 left_high = runtime_word_high_read(left);
-    u32 left_low = runtime_word_low_read(left);
-    u32 right_high = runtime_word_high_read(right);
-    u32 right_low = runtime_word_low_read(right);
+    u32 left_high = runtime_read_word_high(left);
+    u32 left_low = runtime_read_word_low(left);
+    u32 right_high = runtime_read_word_high(right);
+    u32 right_low = runtime_read_word_low(right);
     u64 product = runtime_u32_multiply_wide(left_low, right_low);
-    u32 high = runtime_word_high_read(product) + left_low * right_high + left_high * right_low;
+    u32 high = runtime_read_word_high(product) + left_low * right_high + left_high * right_low;
 
-    return runtime_words_join(high, runtime_word_low_read(product));
+    return runtime_words_join(high, runtime_read_word_low(product));
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -348,8 +348,8 @@ u64 runtime_u64_multiply(u64 left, u64 right) {
  * ------------------------------------------------------------------------------------------ */
 
 u64 runtime_u64_shift_left(u64 value, u32 count) {
-    u32 high = runtime_word_high_read(value);
-    u32 low = runtime_word_low_read(value);
+    u32 high = runtime_read_word_high(value);
+    u32 low = runtime_read_word_low(value);
 
     if (count >= 64) {
         return 0;
@@ -365,8 +365,8 @@ u64 runtime_u64_shift_left(u64 value, u32 count) {
 }
 
 u64 runtime_u64_shift_right(u64 value, u32 count) {
-    u32 high = runtime_word_high_read(value);
-    u32 low = runtime_word_low_read(value);
+    u32 high = runtime_read_word_high(value);
+    u32 low = runtime_read_word_low(value);
 
     if (count >= 64) {
         return 0;
@@ -382,8 +382,8 @@ u64 runtime_u64_shift_right(u64 value, u32 count) {
 }
 
 i64 runtime_i64_shift_right(i64 value, u32 count) {
-    u32 high = runtime_word_high_read((u64)value);
-    u32 low = runtime_word_low_read((u64)value);
+    u32 high = runtime_read_word_high((u64)value);
+    u32 low = runtime_read_word_low((u64)value);
     u32 sign = ((high >> 31) != 0) ? U32_MAX : 0u;
 
     if (count >= 64) {
@@ -422,8 +422,8 @@ static u32 runtime_f64_to_u32(f64 value) {
 }
 
 f64 runtime_u64_to_f64(u64 value) {
-    f64 high = runtime_u32_to_f64(runtime_word_high_read(value));
-    f64 low = runtime_u32_to_f64(runtime_word_low_read(value));
+    f64 high = runtime_u32_to_f64(runtime_read_word_high(value));
+    f64 low = runtime_u32_to_f64(runtime_read_word_low(value));
 
     return high * RUNTIME_TWO_POWER_32 + low;
 }
@@ -435,8 +435,8 @@ f64 runtime_i64_to_f64(i64 value) {
 }
 
 f32 runtime_u64_to_f32(u64 value) {
-    u32 high = runtime_word_high_read(value);
-    u32 low = runtime_word_low_read(value);
+    u32 high = runtime_read_word_high(value);
+    u32 low = runtime_read_word_low(value);
 
     /* An f64 holds 53 bits. For a larger value, one bit records that the removed bits are
      * not zero. Then the change to f32 rounds one time only, and in the correct direction. */

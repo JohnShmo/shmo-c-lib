@@ -13,7 +13,7 @@ A function gets the memory for its result in one of two forms: a destination `sp
 
 ## Memory for a result
 
-A function does not give memory that it allocated to its caller. The only exception is a function that is an allocator. `platform_memory_allocate` is an example. Refer to [Platform layer](platform-layer.md).
+A function does not give memory that it allocated to its caller. The only exception is a function that is an allocator. `platform_allocate_memory` is an example. Refer to [Platform layer](platform-layer.md).
 
 A function that needs memory for its result gets that memory from its caller. The caller gives a `span` as the destination. `memory_utilities.h` defines the type.
 
@@ -22,7 +22,7 @@ A function that needs memory for its result gets that memory from its caller. Th
 | `data` | The first byte of the block |
 | `size` | The number of bytes in the block |
 
-`SPAN_FROM_ARRAY(array)` gives a `span` for an array. `memory_span_make(data, size)` gives a `span` for all other blocks.
+`SPAN_FROM_ARRAY(array)` gives a `span` for an array. `memory_make_span(data, size)` gives a `span` for all other blocks.
 
 These rules apply to the result:
 
@@ -73,7 +73,7 @@ These rules apply to a function that gets an arena:
 In this example, `document_format` is a function of a program. It gets an arena. The example makes a text, writes it, and then gives its memory back to the arena.
 
 ```c
-usize mark = arena_mark_get(arena);
+usize mark = arena_get_mark(arena);
 string text = document_format(arena, document);
 
 if (text.data == NULL) {
@@ -139,7 +139,7 @@ if (copy.data == NULL) {
 | `ERROR_CODE_SYSTEM_FAILED` | The system gave an error that has no code of its own. |
 | `ERROR_CODE_INPUT_TOO_LARGE` | The input has more bytes or more parts than the numbers of the result can count. |
 | `ERROR_CODE_ARENA_FULL` | The arena has too few free bytes for the part, or it cannot make the bytes usable. |
-| `ERROR_CODE_ARGUMENTS_TOO_MANY` | The command line has more arguments than `PLATFORM_ARGUMENT_COUNT_MAX`. `platform_process_run` sets it before it calls `main`, and `platform_process_arguments_make` sets it. |
+| `ERROR_CODE_ARGUMENTS_TOO_MANY` | The command line has more arguments than `PLATFORM_ARGUMENT_COUNT_MAX`. `platform_process_run` sets it before it calls `main`, and `platform_make_process_arguments` sets it. |
 | `ERROR_CODE_NUMBER_OUT_OF_RANGE` | The type of the result has no value that is equal to the number. A number with a fraction is an example for an integer type. |
 
 The JSON functions set `ERROR_CODE_INPUT_TOO_LARGE` for a text that has too many bytes. `platform_child_start` and its size function set it for a command line that the system does not accept. A program can set it in its own functions.
@@ -154,7 +154,7 @@ Add a code if no code tells the cause of a failure. Do not use one code for two 
 
 ### Results that are not failures
 
-Some results show that a function found nothing. The result `STRING_INDEX_NONE` of `string_find` is an example. The result `PLATFORM_PATH_KIND_NONE` of `platform_path_kind_get` is a different example. Such a result is not a failure, and the function does not set the error code.
+Some results show that a function found nothing. The result `STRING_INDEX_NONE` of `string_find` is an example. The result `PLATFORM_PATH_KIND_NONE` of `platform_get_path_kind` is a different example. Such a result is not a failure, and the function does not set the error code.
 
 Input that has an incorrect form is not always a failure also. `command_line_split` gives a result for a command line that has incorrect quotation marks, and it does not set the error code for it. Refer to [Command line](command-line.md).
 
@@ -189,7 +189,7 @@ With a C compiler that `compiler.h` does not know, `THREAD_LOCAL` is empty. All 
 
 1. Make the arena the first parameter. Its type is `arena*`.
 2. Mark the declaration in the header with `SHMO_API`.
-3. At the start of the function, get the mark of the arena with `arena_mark_get`.
+3. At the start of the function, get the mark of the arena with `arena_get_mark`.
 4. On each failure, reset the arena to that mark, set the error code, and give a `NULL` result.
 5. In the header, document each error code that the function can set. Include `ERROR_CODE_ARENA_FULL`.
 6. Add tests for each failure. Make sure that an arena that is one byte too small fails. After the failure, the arena must have the mark of the start of the call.

@@ -30,7 +30,7 @@ The functions are in the shared library `shmo`. Refer to [Build](build.md).
 | `io_read_full` | Reads bytes from a file until the destination is full or the file ends |
 | `io_write` | Writes all bytes of a `string` to a file |
 | `io_remove` | Removes a file |
-| `io_stream_get` | Gives a standard stream as an open file |
+| `io_get_stream` | Gives a standard stream as an open file |
 | `io_print` | Writes all bytes of a `string` to the standard output stream |
 | `io_scan` | Reads bytes from the standard input stream into a destination |
 
@@ -123,7 +123,7 @@ A failure of the system in `io_read_full` or in `io_write` can occur after a par
 
 ## Standard streams
 
-`io_stream_get` gives a standard stream of the process as an `io_file`. Read the input stream with `io_read` or `io_read_full`. Write to the output streams with `io_write`. Do not close a stream.
+`io_get_stream` gives a standard stream of the process as an `io_file`. Read the input stream with `io_read` or `io_read_full`. Write to the output streams with `io_write`. Do not close a stream.
 
 | Stream | Value | Use |
 | --- | --- | --- |
@@ -133,12 +133,12 @@ A failure of the system in `io_read_full` or in `io_write` can occur after a par
 
 The value of each stream is its file descriptor on POSIX.
 
-| Failure of `io_stream_get` | Error code |
+| Failure of `io_get_stream` | Error code |
 | --- | --- |
 | The stream is not an `io_stream`. | `ERROR_CODE_ARGUMENT_INVALID` |
 | On Windows, the process does not have the stream. | `ERROR_CODE_STREAM_UNAVAILABLE` |
 
-`io_print` is `io_write` on the standard output stream. `io_scan` is `io_read` on the standard input stream. The two functions get the stream with `io_stream_get` at each call. Thus they can fail with the error codes of `io_stream_get`, and of the read or the write.
+`io_print` is `io_write` on the standard output stream. `io_scan` is `io_read` on the standard input stream. The two functions get the stream with `io_get_stream` at each call. Thus they can fail with the error codes of `io_get_stream`, and of the read or the write.
 
 From a console or a terminal, `io_scan` usually gives one line of text with its line end. From a Linux terminal, the line end is LF. From a Windows console, the line end is CR LF. The functions do not change the line end.
 
@@ -210,7 +210,7 @@ A file that `io_open` opens for a read permits other processes to read, write, a
 
 `ReadFile` and `WriteFile` get a 32-bit count. Thus `io_read` reads a maximum of 1 GiB for each call. `io_write` writes a maximum of 1 GiB for each call of the system. It calls again until it has written all bytes.
 
-`io_stream_get` gets the handle of the stream from `GetStdHandle`. A `NULL` handle or `INVALID_HANDLE_VALUE` gives `ERROR_CODE_STREAM_UNAVAILABLE`. For example, a process with no console can have no standard streams.
+`io_get_stream` gets the handle of the stream from `GetStdHandle`. A `NULL` handle or `INVALID_HANDLE_VALUE` gives `ERROR_CODE_STREAM_UNAVAILABLE`. For example, a process with no console can have no standard streams.
 
 ## Linux
 
@@ -228,12 +228,12 @@ The kernel opens a directory for a read with no error. Thus `io_open` calls `get
 
 `io_read` does one `read` call. A read that the kernel stops with `EINTR` starts again. The kernel transfers a maximum of `0x7FFFF000` bytes for each call. `io_write` calls `write` again until it has written all bytes.
 
-`io_stream_get` gives the descriptors 0, 1, and 2. It does not call the kernel.
+`io_get_stream` gives the descriptors 0, 1, and 2. It does not call the kernel.
 
 ## Limits
 
 - The io module has no function that moves the position of a file. It cannot open a file for a read and a write together. It cannot add bytes at the end of a file that exists.
-- On Linux, `io_stream_get` does not examine the stream. A stream that the process does not have gives `ERROR_CODE_ARGUMENT_INVALID` at the first read or write.
+- On Linux, `io_get_stream` does not examine the stream. A stream that the process does not have gives `ERROR_CODE_ARGUMENT_INVALID` at the first read or write.
 - On Linux, a write to a pipe that has no reader stops the process. The library sets no handler for the signal `SIGPIPE`.
 - On Linux, `io_open` for a read waits for a writer if the path names a named pipe.
 - On Windows, the system can refuse a path of more than 259 characters.

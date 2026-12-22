@@ -27,7 +27,7 @@ static const char* string_position(const char* data, usize offset) { return (off
 static bool32 string_byte_is_space(char byte) { return (byte == ' ') || ((byte >= '\t') && (byte <= '\r')); }
 
 /* Adds to a size. Gives FALSE if the sum is not smaller than STRING_SIZE_INVALID. */
-static bool32 string_size_add(usize* total, usize size) {
+static bool32 string_add_size(usize* total, usize size) {
     if (size >= (STRING_SIZE_INVALID - *total)) {
         return FALSE;
     }
@@ -122,7 +122,7 @@ static inline u8 string_search_byte(string text, usize position, bool32 back) {
  * Gives the start of the largest suffix of a pattern, and the period of that suffix. The order of the bytes is
  * their usual order, or the opposite order.
  */
-static usize string_search_suffix_find(string pattern, bool32 back, bool32 opposite, usize* period) {
+static usize string_find_search_suffix(string pattern, bool32 back, bool32 opposite, usize* period) {
     usize suffix = 0;
     usize position = 0;
     usize size = 1;
@@ -170,8 +170,8 @@ static usize string_search(string text, string pattern, bool32 back) {
     usize position = 0;
     usize period;
     usize other_period;
-    usize left = string_search_suffix_find(pattern, back, FALSE, &period);
-    usize other = string_search_suffix_find(pattern, back, TRUE, &other_period);
+    usize left = string_find_search_suffix(pattern, back, FALSE, &period);
+    usize other = string_find_search_suffix(pattern, back, TRUE, &other_period);
     bool32 periodic = TRUE;
     usize index;
 
@@ -351,7 +351,7 @@ static char string_byte_shift(char byte, char first, char last, i32 change) {
 }
 
 /* Adds `change` to each byte that is in the range from `first` to `last`. */
-static string string_case_change(span destination, string text, char first, char last, i32 change) {
+static string string_change_case(span destination, string text, char first, char last, i32 change) {
     char* output = (char*)destination.data;
 
     if (!string_is_valid(text)) {
@@ -376,19 +376,19 @@ static string string_case_change(span destination, string text, char first, char
 usize string_to_upper_size(string text) { return text.size; }
 
 string string_to_upper(span destination, string text) {
-    return string_case_change(destination, text, 'a', 'z', 'A' - 'a');
+    return string_change_case(destination, text, 'a', 'z', 'A' - 'a');
 }
 
 usize string_to_lower_size(string text) { return text.size; }
 
 string string_to_lower(span destination, string text) {
-    return string_case_change(destination, text, 'A', 'Z', 'a' - 'A');
+    return string_change_case(destination, text, 'A', 'Z', 'a' - 'A');
 }
 
 usize string_to_terminated_size(string text) {
     usize total = 1;
 
-    if (!string_size_add(&total, text.size)) {
+    if (!string_add_size(&total, text.size)) {
         error_code_set(ERROR_CODE_SIZE_OVERFLOW);
         return STRING_SIZE_INVALID;
     }
@@ -436,7 +436,7 @@ usize string_join_size(const string* parts, usize count, string separator) {
             error_code_set(ERROR_CODE_ARGUMENT_INVALID);
             return STRING_SIZE_INVALID;
         }
-        if (!string_size_add(&total, parts[index].size) || ((index > 0) && !string_size_add(&total, separator.size))) {
+        if (!string_add_size(&total, parts[index].size) || ((index > 0) && !string_add_size(&total, separator.size))) {
             error_code_set(ERROR_CODE_SIZE_OVERFLOW);
             return STRING_SIZE_INVALID;
         }
@@ -670,7 +670,7 @@ string string_replace(span destination, string text, string pattern, string repl
 
 /* Writes the digits of a number at the end of `digits`, which has `STRING_NUMBER_SIZE_MAX`
  * bytes. A negative number gets a minus sign. Gives the position of the first byte. */
-static usize string_number_write(char* digits, u64 magnitude, bool32 negative) {
+static usize string_write_number(char* digits, u64 magnitude, bool32 negative) {
     usize start = STRING_NUMBER_SIZE_MAX;
 
     do {
@@ -690,7 +690,7 @@ static u64 string_i64_magnitude(i64 value) { return (value < 0) ? (0u - (u64)val
 
 static string string_number_copy(span destination, u64 magnitude, bool32 negative) {
     char digits[STRING_NUMBER_SIZE_MAX];
-    usize start = string_number_write(digits, magnitude, negative);
+    usize start = string_write_number(digits, magnitude, negative);
     usize size = STRING_NUMBER_SIZE_MAX - start;
 
     if (!string_destination_check(destination, size)) {
@@ -703,7 +703,7 @@ static string string_number_copy(span destination, u64 magnitude, bool32 negativ
 usize string_from_u64_size(u64 value) {
     char digits[STRING_NUMBER_SIZE_MAX];
 
-    return STRING_NUMBER_SIZE_MAX - string_number_write(digits, value, FALSE);
+    return STRING_NUMBER_SIZE_MAX - string_write_number(digits, value, FALSE);
 }
 
 string string_from_u64(span destination, u64 value) { return string_number_copy(destination, value, FALSE); }
@@ -711,7 +711,7 @@ string string_from_u64(span destination, u64 value) { return string_number_copy(
 usize string_from_i64_size(i64 value) {
     char digits[STRING_NUMBER_SIZE_MAX];
 
-    return STRING_NUMBER_SIZE_MAX - string_number_write(digits, string_i64_magnitude(value), value < 0);
+    return STRING_NUMBER_SIZE_MAX - string_write_number(digits, string_i64_magnitude(value), value < 0);
 }
 
 string string_from_i64(span destination, i64 value) {

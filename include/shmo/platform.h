@@ -59,7 +59,7 @@
  * @param size The number of bytes.
  * @return The block, or a `span` that has `NULL` data on failure.
  */
-SHMO_API span platform_memory_allocate(usize size);
+SHMO_API span platform_allocate_memory(usize size);
 
 /**
  * Reserves a block of addresses. This function is an allocator.
@@ -75,7 +75,7 @@ SHMO_API span platform_memory_allocate(usize size);
  * @param size The number of bytes.
  * @return The block, or a `span` that has `NULL` data on failure.
  */
-SHMO_API span platform_memory_reserve(usize size);
+SHMO_API span platform_reserve_memory(usize size);
 
 /**
  * Makes the first bytes of a reserved block usable. The type of this function is
@@ -88,7 +88,7 @@ SHMO_API span platform_memory_reserve(usize size);
  * is zero, or that the size is larger than the block.
  * The code `ERROR_CODE_MEMORY_UNAVAILABLE` shows that the system does not make the bytes usable.
  *
- * @param block The block, with the data and the size that `platform_memory_reserve` gave.
+ * @param block The block, with the data and the size that `platform_reserve_memory` gave.
  * @param size The number of bytes from the start of the block that become usable.
  * @return `TRUE` on success. `FALSE` on failure. On failure, the usable bytes stay usable.
  */
@@ -97,8 +97,8 @@ SHMO_API bool32 platform_memory_commit(span block, usize size);
 /**
  * Gives a block back to the system.
  *
- * @param block The block, with the data and the size that `platform_memory_allocate` or
- *        `platform_memory_reserve` gave.
+ * @param block The block, with the data and the size that `platform_allocate_memory` or
+ *        `platform_reserve_memory` gave.
  * @return `TRUE` on success. `FALSE` on failure, with `ERROR_CODE_ARGUMENT_INVALID` for a
  *         block that has `NULL` data or that the system refuses. Windows refuses each block that
  *         it does not know. Linux refuses only a block that does not start at a page.
@@ -123,7 +123,7 @@ typedef enum platform_path_kind {
 
 /** An open directory. A `NULL` handle shows that the directory is not open. */
 typedef struct platform_directory {
-    /** The state of the directory. It is in the destination of `platform_directory_open`. */
+    /** The state of the directory. It is in the destination of `platform_open_directory`. */
     void* handle;
 } platform_directory;
 
@@ -136,15 +136,15 @@ typedef struct platform_directory {
  * @param path The path.
  * @return The kind, or `PLATFORM_PATH_KIND_UNKNOWN` on failure.
  */
-SHMO_API platform_path_kind platform_path_kind_get(string path);
+SHMO_API platform_path_kind platform_get_path_kind(string path);
 
 /**
- * Gives the size of the destination that `platform_directory_open` needs.
+ * Gives the size of the destination that `platform_open_directory` needs.
  *
  * @param path The path of the directory. The function examines only the text of the path.
  * @return The number of bytes, or `PLATFORM_SIZE_INVALID` if the path has an error code of a path.
  */
-SHMO_API usize platform_directory_open_size(string path);
+SHMO_API usize platform_open_directory_size(string path);
 
 /**
  * Opens a directory to read the names of its entries.
@@ -152,7 +152,7 @@ SHMO_API usize platform_directory_open_size(string path);
  * The function can fail with these error codes, in addition to the codes of a path.
  * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`.
  * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination is smaller than the size
- * that `platform_directory_open_size` gives.
+ * that `platform_open_directory_size` gives.
  * The code `ERROR_CODE_SPAN_MISALIGNED` shows that the destination does not start at an
  * address that the state permits. An address that a pointer permits is sufficient.
  * The code `ERROR_CODE_FILE_NOT_FOUND` shows that nothing has the path.
@@ -165,7 +165,7 @@ SHMO_API usize platform_directory_open_size(string path);
  * @param path The path of the directory.
  * @return The open directory, or a directory that has a `NULL` handle on failure.
  */
-SHMO_API platform_directory platform_directory_open(span destination, string path);
+SHMO_API platform_directory platform_open_directory(span destination, string path);
 
 /**
  * Gives the size of the next name that `platform_directory_read` gives.
@@ -197,7 +197,7 @@ SHMO_API usize platform_directory_read_size(platform_directory directory);
 SHMO_API string platform_directory_read(span destination, platform_directory directory);
 
 /**
- * Closes a directory that `platform_directory_open` opened.
+ * Closes a directory that `platform_open_directory` opened.
  *
  * @param directory The open directory. After the call, the handle is not correct.
  * @return `TRUE` on success. `FALSE` on failure, with `ERROR_CODE_ARGUMENT_INVALID` for a
@@ -210,11 +210,11 @@ SHMO_API bool32 platform_directory_close(platform_directory directory);
  * ------------------------------------------------------------------------------------------ */
 
 /**
- * Gives the size of the destination that `platform_process_path_get` needs.
+ * Gives the size of the destination that `platform_get_process_path` needs.
  *
  * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
  */
-SHMO_API usize platform_process_path_get_size(void);
+SHMO_API usize platform_get_process_path_size(void);
 
 /**
  * Gives the path of the executable file of the process. The character `/` divides its parts.
@@ -228,15 +228,15 @@ SHMO_API usize platform_process_path_get_size(void);
  * @param destination The block that receives the path.
  * @return The path, or a `string` that has `NULL` data on failure.
  */
-SHMO_API string platform_process_path_get(span destination);
+SHMO_API string platform_get_process_path(span destination);
 
 /**
- * Gives the size of the destination that `platform_environment_get` needs.
+ * Gives the size of the destination that `platform_get_environment` needs.
  *
  * @param name The name of the environment variable.
  * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
  */
-SHMO_API usize platform_environment_get_size(string name);
+SHMO_API usize platform_get_environment_size(string name);
 
 /**
  * Gives the value of an environment variable of the process.
@@ -253,7 +253,7 @@ SHMO_API usize platform_environment_get_size(string name);
  * @return The value, or a `string` that has `NULL` data on failure. An empty value has the
  *         data of the destination.
  */
-SHMO_API string platform_environment_get(span destination, string name);
+SHMO_API string platform_get_environment(span destination, string name);
 
 /**
  * The function that runs a program. `main` has this type.
@@ -305,7 +305,7 @@ SHMO_API COMPILER_NO_RETURN void platform_process_exit(i32 exit_code);
  *         arguments, and `ERROR_CODE_ARGUMENT_INVALID` for a negative count, or for `NULL` texts
  *         on Linux.
  */
-SHMO_API string_list platform_process_arguments_make(i32 count, const char* const* texts);
+SHMO_API string_list platform_make_process_arguments(i32 count, const char* const* texts);
 
 /* ---------------------------------------------------------------------------------------------
  * Other programs
@@ -322,12 +322,12 @@ typedef struct platform_child {
 #define PLATFORM_CHILD_EXIT_SIGNAL_BASE 128
 
 /**
- * Gives the size of the destination that `platform_program_find` needs.
+ * Gives the size of the destination that `platform_find_program` needs.
  *
  * @param name The name or the path of the program.
  * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
  */
-SHMO_API usize platform_program_find_size(string name);
+SHMO_API usize platform_find_program_size(string name);
 
 /**
  * Finds the executable file of a program.
@@ -349,7 +349,7 @@ SHMO_API usize platform_program_find_size(string name);
  * @param name The name or the path of the program.
  * @return The path of the executable file, or a `string` that has `NULL` data on failure.
  */
-SHMO_API string platform_program_find(span destination, string name);
+SHMO_API string platform_find_program(span destination, string name);
 
 /**
  * Gives the size of the destination that `platform_child_start` needs.
@@ -383,7 +383,7 @@ SHMO_API usize platform_child_start_size(string path, string_list arguments);
  * ends with `.bat` or `.cmd` gives this code, also from the size function.
  *
  * @param destination The block for the work of the function.
- * @param path The path of the executable file. `platform_program_find` gives it from a name.
+ * @param path The path of the executable file. `platform_find_program` gives it from a name.
  * @param arguments The arguments after the name of the program, in UTF-8.
  * @return The child, or a child that has a `NULL` handle on failure.
  */

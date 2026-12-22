@@ -38,7 +38,7 @@ static string windows_argument_storage[PLATFORM_ARGUMENT_COUNT_MAX + WINDOWS_ARG
  * Divides the command line of the process. A process that has too many arguments gets a list with
  * `NULL` data and the error code `ERROR_CODE_ARGUMENTS_TOO_MANY`.
  */
-static string_list windows_arguments_collect(void) {
+static string_list windows_collect_arguments(void) {
     const u16* text = (const u16*)GetCommandLineW();
     usize size = 0;
 
@@ -59,7 +59,7 @@ static string_list windows_arguments_collect(void) {
 void platform_process_run(platform_main_function function, const void* stack) {
     UNUSED(stack);
     ASSERT_ALWAYS(function != NULL);
-    platform_process_exit(function(windows_arguments_collect()));
+    platform_process_exit(function(windows_collect_arguments()));
 }
 
 void platform_process_exit(i32 exit_code) { ExitProcess((UINT)exit_code); }
@@ -82,7 +82,7 @@ void platform_process_exit(i32 exit_code) { ExitProcess((UINT)exit_code); }
 #define WINDOWS_TRANSFER_SIZE_MAX 0x40000000u
 
 /* Gives the error code that agrees with an error of the system. */
-static error_code windows_error_code_get(DWORD error) {
+static error_code windows_get_error_code(DWORD error) {
     error_code code;
 
     switch (error) {
@@ -131,7 +131,7 @@ static error_code windows_error_code_get(DWORD error) {
 }
 
 /* Sets the error code that agrees with an error of the system. */
-static void windows_error_set(DWORD error) { error_code_set(windows_error_code_get(error)); }
+static void windows_set_error(DWORD error) { error_code_set(windows_get_error_code(error)); }
 
 /* Examines the text of a path. Sets the error code and gives FALSE if the path is not correct. */
 static bool32 windows_path_check(string path) {
@@ -191,7 +191,7 @@ static usize windows_text_size(const WCHAR* units, usize count) {
 }
 
 /* Writes UTF-16 text into a destination as UTF-8. Gives the result, or `NULL` data on failure. */
-static string windows_text_write(span destination, const WCHAR* units, usize count) {
+static string windows_write_text(span destination, const WCHAR* units, usize count) {
     usize size;
 
     if (destination.data == NULL) {
@@ -214,7 +214,7 @@ static string windows_text_write(span destination, const WCHAR* units, usize cou
 }
 
 /* Gives the attributes of a path that `windows_path_convert` made, or `INVALID_FILE_ATTRIBUTES`. */
-static DWORD windows_attributes_get(const WCHAR* units) { return GetFileAttributesW(units); }
+static DWORD windows_get_attributes(const WCHAR* units) { return GetFileAttributesW(units); }
 
 /*
  * Tells if a path names nothing because it has a separator after the name of a file. Windows gives the error
@@ -237,14 +237,14 @@ static bool32 windows_path_is_after_file(WCHAR* units, usize count, DWORD error)
     }
     separator = units[end];
     units[end] = 0;
-    attributes = windows_attributes_get(units);
+    attributes = windows_get_attributes(units);
     units[end] = separator;
     return (attributes != INVALID_FILE_ATTRIBUTES) && ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0);
 }
 
 /* Tells if a path that `windows_path_convert` made names a directory. */
 static bool32 windows_path_is_directory(const WCHAR* units) {
-    DWORD attributes = windows_attributes_get(units);
+    DWORD attributes = windows_get_attributes(units);
 
     return (attributes != INVALID_FILE_ATTRIBUTES) && ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
 }
@@ -253,7 +253,7 @@ static bool32 windows_path_is_directory(const WCHAR* units) {
  * Files
  * ------------------------------------------------------------------------------------------ */
 
-static io_file windows_file_make(HANDLE handle) {
+static io_file windows_make_file(HANDLE handle) {
     io_file file;
 
     file.handle = handle;
@@ -269,7 +269,7 @@ io_file io_open(string path, io_file_mode mode) {
     HANDLE handle;
 
     if (count == 0) {
-        return windows_file_make(NULL);
+        return windows_make_file(NULL);
     }
     if (mode == IO_FILE_MODE_READ) {
         access = GENERIC_READ;
@@ -281,7 +281,7 @@ io_file io_open(string path, io_file_mode mode) {
         creation = CREATE_ALWAYS;
     } else {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return windows_file_make(NULL);
+        return windows_make_file(NULL);
     }
 
     handle = CreateFileW(units, access, share, NULL, creation, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -294,11 +294,11 @@ io_file io_open(string path, io_file_mode mode) {
         } else if (windows_path_is_after_file(units, count, error)) {
             error_code_set(ERROR_CODE_FILE_NOT_FOUND);
         } else {
-            windows_error_set(error);
+            windows_set_error(error);
         }
-        return windows_file_make(NULL);
+        return windows_make_file(NULL);
     }
-    return windows_file_make(handle);
+    return windows_make_file(handle);
 }
 
 bool32 io_close(io_file file) {
@@ -307,7 +307,7 @@ bool32 io_close(io_file file) {
         return FALSE;
     }
     if (!CloseHandle((HANDLE)file.handle)) {
-        windows_error_set(GetLastError());
+        windows_set_error(GetLastError());
         return FALSE;
     }
     return TRUE;
@@ -330,7 +330,7 @@ usize io_read_size(io_file file) {
     zero.QuadPart = 0;
     if (!GetFileSizeEx((HANDLE)file.handle, &size) ||
         !SetFilePointerEx((HANDLE)file.handle, zero, &position, FILE_CURRENT)) {
-        windows_error_set(GetLastError());
+        windows_set_error(GetLastError());
         return PLATFORM_SIZE_INVALID;
     }
     remaining = (size.QuadPart > position.QuadPart) ? (u64)(size.QuadPart - position.QuadPart) : 0;
@@ -366,7 +366,7 @@ static string windows_console_read(span destination, HANDLE console) {
         int bytes;
 
         if (!ReadConsoleW(console, units, WINDOWS_CONSOLE_CHUNK_SIZE, &count, NULL)) {
-            windows_error_set(GetLastError());
+            windows_set_error(GetLastError());
             return string_make(NULL, 0);
         }
 
@@ -375,7 +375,7 @@ static string windows_console_read(span destination, HANDLE console) {
             DWORD extra = 0;
 
             if (!ReadConsoleW(console, units + count, 1, &extra, NULL)) {
-                windows_error_set(GetLastError());
+                windows_set_error(GetLastError());
                 return string_make(NULL, 0);
             }
             count += extra;
@@ -460,7 +460,7 @@ static bool32 windows_console_write(HANDLE console, string bytes) {
             DWORD done = 0;
 
             if (!WriteConsoleW(console, units + written, (DWORD)(count - written), &done, NULL) || (done == 0)) {
-                windows_error_set(GetLastError());
+                windows_set_error(GetLastError());
                 return FALSE;
             }
             written += (int)done;
@@ -524,7 +524,7 @@ bool32 io_remove(string path) {
         } else if (windows_path_is_after_file(units, count, error)) {
             error_code_set(ERROR_CODE_FILE_NOT_FOUND);
         } else {
-            windows_error_set(error);
+            windows_set_error(error);
         }
         return FALSE;
     }
@@ -535,7 +535,7 @@ bool32 io_remove(string path) {
  * Standard streams
  * ------------------------------------------------------------------------------------------ */
 
-io_file io_stream_get(io_stream stream) {
+io_file io_get_stream(io_stream stream) {
     HANDLE handle;
 
     if (stream == IO_STREAM_INPUT) {
@@ -546,13 +546,13 @@ io_file io_stream_get(io_stream stream) {
         handle = GetStdHandle(STD_ERROR_HANDLE);
     } else {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return windows_file_make(NULL);
+        return windows_make_file(NULL);
     }
     if ((handle == NULL) || (handle == INVALID_HANDLE_VALUE)) {
         error_code_set(ERROR_CODE_STREAM_UNAVAILABLE);
-        return windows_file_make(NULL);
+        return windows_make_file(NULL);
     }
-    return windows_file_make(handle);
+    return windows_make_file(handle);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -560,24 +560,24 @@ io_file io_stream_get(io_stream stream) {
  * ------------------------------------------------------------------------------------------ */
 
 /* Gets a block of addresses with the kind of allocation and the access rights of its pages. */
-static span windows_memory_get(usize size, DWORD allocation, DWORD protection) {
+static span windows_get_memory(usize size, DWORD allocation, DWORD protection) {
     void* data;
 
     if (size == 0) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return memory_span_make(NULL, 0);
+        return memory_make_span(NULL, 0);
     }
     data = VirtualAlloc(NULL, size, allocation, protection);
     if (data == NULL) {
         error_code_set(ERROR_CODE_MEMORY_UNAVAILABLE);
-        return memory_span_make(NULL, 0);
+        return memory_make_span(NULL, 0);
     }
-    return memory_span_make(data, size);
+    return memory_make_span(data, size);
 }
 
-span platform_memory_allocate(usize size) { return windows_memory_get(size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); }
+span platform_allocate_memory(usize size) { return windows_get_memory(size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); }
 
-span platform_memory_reserve(usize size) { return windows_memory_get(size, MEM_RESERVE, PAGE_NOACCESS); }
+span platform_reserve_memory(usize size) { return windows_get_memory(size, MEM_RESERVE, PAGE_NOACCESS); }
 
 bool32 platform_memory_commit(span block, usize size) {
     if ((block.data == NULL) || (size == 0) || (size > block.size)) {
@@ -613,7 +613,7 @@ typedef struct windows_directory {
     WIN32_FIND_DATAW entry;
 } windows_directory;
 
-platform_path_kind platform_path_kind_get(string path) {
+platform_path_kind platform_get_path_kind(string path) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count = windows_path_convert(units, path);
     DWORD attributes;
@@ -621,7 +621,7 @@ platform_path_kind platform_path_kind_get(string path) {
     if (count == 0) {
         return PLATFORM_PATH_KIND_UNKNOWN;
     }
-    attributes = windows_attributes_get(units);
+    attributes = windows_get_attributes(units);
     if (attributes == INVALID_FILE_ATTRIBUTES) {
         DWORD error = GetLastError();
 
@@ -630,20 +630,20 @@ platform_path_kind platform_path_kind_get(string path) {
             windows_path_is_after_file(units, count, error)) {
             return PLATFORM_PATH_KIND_NONE;
         }
-        windows_error_set(error);
+        windows_set_error(error);
         return PLATFORM_PATH_KIND_UNKNOWN;
     }
     return ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) ? PLATFORM_PATH_KIND_DIRECTORY : PLATFORM_PATH_KIND_FILE;
 }
 
-usize platform_directory_open_size(string path) {
+usize platform_open_directory_size(string path) {
     if (!windows_path_check(path)) {
         return PLATFORM_SIZE_INVALID;
     }
     return sizeof(windows_directory);
 }
 
-static platform_directory windows_directory_make(windows_directory* state) {
+static platform_directory windows_make_directory(windows_directory* state) {
     platform_directory directory;
 
     directory.handle = state;
@@ -666,7 +666,7 @@ static void windows_directory_advance(windows_directory* state) {
 
         state->has_entry = FALSE;
         if (error != ERROR_NO_MORE_FILES) {
-            state->failure = windows_error_code_get(error);
+            state->failure = windows_get_error_code(error);
         }
     }
 }
@@ -678,7 +678,7 @@ static void windows_directory_skip(windows_directory* state) {
     }
 }
 
-platform_directory platform_directory_open(span destination, string path) {
+platform_directory platform_open_directory(span destination, string path) {
     WCHAR units[WINDOWS_PATH_UNITS];
     windows_directory state;
     usize count;
@@ -686,35 +686,35 @@ platform_directory platform_directory_open(span destination, string path) {
 
     count = windows_path_convert(units, path);
     if (count == 0) {
-        return windows_directory_make(NULL);
+        return windows_make_directory(NULL);
     }
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return windows_directory_make(NULL);
+        return windows_make_directory(NULL);
     }
     if (destination.size < sizeof(windows_directory)) {
         error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
-        return windows_directory_make(NULL);
+        return windows_make_directory(NULL);
     }
     if (((uptr)destination.data % COMPILER_ALIGN_OF(windows_directory)) != 0) {
         error_code_set(ERROR_CODE_SPAN_MISALIGNED);
-        return windows_directory_make(NULL);
+        return windows_make_directory(NULL);
     }
 
-    attributes = windows_attributes_get(units);
+    attributes = windows_get_attributes(units);
     if (attributes == INVALID_FILE_ATTRIBUTES) {
         DWORD error = GetLastError();
 
         if (windows_path_is_after_file(units, count, error)) {
             error_code_set(ERROR_CODE_FILE_NOT_FOUND);
         } else {
-            windows_error_set(error);
+            windows_set_error(error);
         }
-        return windows_directory_make(NULL);
+        return windows_make_directory(NULL);
     }
     if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
         error_code_set(ERROR_CODE_PATH_NOT_DIRECTORY);
-        return windows_directory_make(NULL);
+        return windows_make_directory(NULL);
     }
 
     /*
@@ -736,8 +736,8 @@ platform_directory platform_directory_open(span destination, string path) {
 
         /* The root of a drive has no entries `.` and `..`, thus it can have no entries. */
         if (error != ERROR_FILE_NOT_FOUND) {
-            windows_error_set(error);
-            return windows_directory_make(NULL);
+            windows_set_error(error);
+            return windows_make_directory(NULL);
         }
         state.has_entry = FALSE;
     }
@@ -747,10 +747,10 @@ platform_directory platform_directory_open(span destination, string path) {
             FindClose(state.search);
         }
         error_code_set(state.failure);
-        return windows_directory_make(NULL);
+        return windows_make_directory(NULL);
     }
     memory_copy(destination.data, &state, sizeof(state));
-    return windows_directory_make((windows_directory*)destination.data);
+    return windows_make_directory((windows_directory*)destination.data);
 }
 
 /* Gives the number of units in the name of the next entry. */
@@ -795,7 +795,7 @@ string platform_directory_read(span destination, platform_directory directory) {
     if (!state->has_entry) {
         return string_make((const char*)destination.data, 0);
     }
-    name = windows_text_write(destination, state->entry.cFileName, windows_directory_name_units(state));
+    name = windows_write_text(destination, state->entry.cFileName, windows_directory_name_units(state));
     /* A destination that is too small keeps the entry. A name that UTF-8 cannot hold has no result in a larger
      * destination also, thus the search goes to the entry after it. */
     if ((name.data == NULL) && (error_code_get() != ERROR_CODE_PATH_INVALID)) {
@@ -814,7 +814,7 @@ bool32 platform_directory_close(platform_directory directory) {
         return FALSE;
     }
     if ((state->search != INVALID_HANDLE_VALUE) && !FindClose(state->search)) {
-        windows_error_set(GetLastError());
+        windows_set_error(GetLastError());
         return FALSE;
     }
     state->search = INVALID_HANDLE_VALUE;
@@ -832,7 +832,7 @@ static usize windows_process_path_units(WCHAR* units) {
     DWORD count = GetModuleFileNameW(NULL, units, WINDOWS_PATH_UNITS);
 
     if (count == 0) {
-        windows_error_set(GetLastError());
+        windows_set_error(GetLastError());
         return 0;
     }
     if ((count >= WINDOWS_PATH_UNITS) || (count > PLATFORM_PATH_SIZE_MAX)) {
@@ -847,7 +847,7 @@ static usize windows_process_path_units(WCHAR* units) {
     return count;
 }
 
-usize platform_process_path_get_size(void) {
+usize platform_get_process_path_size(void) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count = windows_process_path_units(units);
     usize size;
@@ -863,7 +863,7 @@ usize platform_process_path_get_size(void) {
     return size;
 }
 
-string platform_process_path_get(span destination) {
+string platform_get_process_path(span destination) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count;
     usize size;
@@ -884,7 +884,7 @@ string platform_process_path_get(span destination) {
         error_code_set(ERROR_CODE_PATH_TOO_LONG);
         return string_make(NULL, 0);
     }
-    return windows_text_write(destination, units, count);
+    return windows_write_text(destination, units, count);
 }
 
 /* Gets the value of an environment variable in UTF-16. `value` has `WINDOWS_VARIABLE_UNITS`
@@ -919,7 +919,7 @@ static usize windows_variable_units(WCHAR* value, string name) {
         DWORD error = GetLastError();
 
         if (error != ERROR_SUCCESS) {
-            windows_error_set(error);
+            windows_set_error(error);
             return PLATFORM_SIZE_INVALID;
         }
     }
@@ -930,7 +930,7 @@ static usize windows_variable_units(WCHAR* value, string name) {
     return size;
 }
 
-usize platform_environment_get_size(string name) {
+usize platform_get_environment_size(string name) {
     WCHAR value[WINDOWS_VARIABLE_UNITS];
     usize count = windows_variable_units(value, name);
     usize size;
@@ -945,7 +945,7 @@ usize platform_environment_get_size(string name) {
     return size;
 }
 
-string platform_environment_get(span destination, string name) {
+string platform_get_environment(span destination, string name) {
     WCHAR value[WINDOWS_VARIABLE_UNITS];
     usize count;
     string result;
@@ -958,7 +958,7 @@ string platform_environment_get(span destination, string name) {
     if (count == PLATFORM_SIZE_INVALID) {
         return string_make(NULL, 0);
     }
-    result = windows_text_write(destination, value, count);
+    result = windows_write_text(destination, value, count);
     if ((result.data == NULL) && (error_code_get() == ERROR_CODE_PATH_INVALID)) {
         error_code_set(ERROR_CODE_SYSTEM_FAILED);
     }
@@ -971,13 +971,13 @@ string platform_environment_get(span destination, string name) {
 
 /* The C runtime library gives the arguments in the code page of the system, not in UTF-8. Thus
  * the function divides the command line of the process as `platform_process_run` does. */
-string_list platform_process_arguments_make(i32 count, const char* const* texts) {
+string_list platform_make_process_arguments(i32 count, const char* const* texts) {
     UNUSED(texts);
     if (count < 0) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_list_make(NULL, 0);
     }
-    return windows_arguments_collect();
+    return windows_collect_arguments();
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1005,14 +1005,14 @@ static bool32 windows_name_has_extension(const WCHAR* units, usize count) {
 
 /* Tells if a path in UTF-16 names a thing that is not a directory. */
 static bool32 windows_path_is_file(const WCHAR* units) {
-    DWORD attributes = windows_attributes_get(units);
+    DWORD attributes = windows_get_attributes(units);
 
     return (attributes != INVALID_FILE_ATTRIBUTES) && ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0);
 }
 
 /* Writes a directory, a separator, and a name into `units`, which has `WINDOWS_PATH_UNITS` units.
  * Gives FALSE if the path is too long. */
-static bool32 windows_path_join(WCHAR* units, const WCHAR* directory, usize directory_count, const WCHAR* name,
+static bool32 windows_join_path(WCHAR* units, const WCHAR* directory, usize directory_count, const WCHAR* name,
                                 usize name_count) {
     usize count = directory_count;
     bool32 separator = (directory_count > 0) && !windows_unit_is_separator(directory[directory_count - 1]);
@@ -1085,7 +1085,7 @@ static usize windows_program_units(WCHAR* result, string name) {
                 last -= 1;
             }
             if ((last > first) &&
-                windows_path_join(result, directories + first, last - first, name_units, name_count) &&
+                windows_join_path(result, directories + first, last - first, name_units, name_count) &&
                 windows_path_is_file(result)) {
                 while (result[count] != 0) {
                     count += 1;
@@ -1106,7 +1106,7 @@ static usize windows_program_units(WCHAR* result, string name) {
     return count;
 }
 
-usize platform_program_find_size(string name) {
+usize platform_find_program_size(string name) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count = windows_program_units(units, name);
     usize size;
@@ -1122,7 +1122,7 @@ usize platform_program_find_size(string name) {
     return size;
 }
 
-string platform_program_find(span destination, string name) {
+string platform_find_program(span destination, string name) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count;
     usize size;
@@ -1143,7 +1143,7 @@ string platform_program_find(span destination, string name) {
         error_code_set(ERROR_CODE_PATH_TOO_LONG);
         return string_make(NULL, 0);
     }
-    return windows_text_write(destination, units, count);
+    return windows_write_text(destination, units, count);
 }
 
 /*
@@ -1228,7 +1228,7 @@ static void windows_handle_close(HANDLE handle) {
     }
 }
 
-static platform_child windows_child_make(HANDLE handle) {
+static platform_child windows_make_child(HANDLE handle) {
     platform_child child;
 
     child.handle = handle;
@@ -1247,23 +1247,23 @@ platform_child platform_child_start(span destination, string path, string_list a
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return windows_child_make(NULL);
+        return windows_make_child(NULL);
     }
     size = windows_child_line_size(path, arguments);
     if (size == PLATFORM_SIZE_INVALID) {
-        return windows_child_make(NULL);
+        return windows_make_child(NULL);
     }
     if (destination.size < size) {
         error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
-        return windows_child_make(NULL);
+        return windows_make_child(NULL);
     }
     if (((uptr)destination.data % COMPILER_ALIGN_OF(void*)) != 0) {
         error_code_set(ERROR_CODE_SPAN_MISALIGNED);
-        return windows_child_make(NULL);
+        return windows_make_child(NULL);
     }
     count = windows_path_convert(application, path);
     if (count == 0) {
-        return windows_child_make(NULL);
+        return windows_make_child(NULL);
     }
     for (usize index = 0; index < count; index += 1) {
         if (application[index] == L'/') {
@@ -1272,7 +1272,7 @@ platform_child platform_child_start(span destination, string path, string_list a
     }
     line = command_line_join(destination, path, arguments);
     if (line == NULL) {
-        return windows_child_make(NULL);
+        return windows_make_child(NULL);
     }
 
     memory_zero(&startup, sizeof(startup));
@@ -1292,11 +1292,11 @@ platform_child platform_child_start(span destination, string path, string_list a
     windows_handle_close(startup.hStdOutput);
     windows_handle_close(startup.hStdError);
     if (!started) {
-        windows_error_set(error);
-        return windows_child_make(NULL);
+        windows_set_error(error);
+        return windows_make_child(NULL);
     }
     CloseHandle(information.hThread);
-    return windows_child_make(information.hProcess);
+    return windows_make_child(information.hProcess);
 }
 
 bool32 platform_child_wait(platform_child child, i32* exit_status) {

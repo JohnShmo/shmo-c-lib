@@ -62,7 +62,7 @@ static u8 test_destination_bytes[TEST_LARGE_SIZE + 16];
  * Common operations
  * ------------------------------------------------------------------------------------------ */
 
-static span test_destination(usize size) { return memory_span_make(test_destination_bytes, size); }
+static span test_destination(usize size) { return memory_make_span(test_destination_bytes, size); }
 
 static void test_destination_guard(void) {
     memory_fill(test_destination_bytes, TEST_GUARD, sizeof(test_destination_bytes));
@@ -179,7 +179,7 @@ static bool32 test_files_full(void) {
     CHECK(memory_match(bytes.data, test_source + size - 10, 10));
     bytes = io_read_full(test_destination(100), file);
     CHECK((bytes.data == (const char*)test_destination_bytes) && (bytes.size == 0));
-    CHECK(test_failure_is(io_read_full(memory_span_make(NULL, 4), file).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(io_read_full(memory_make_span(NULL, 4), file).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
     CHECK(io_close(file));
     CHECK(io_remove(path));
     return TRUE;
@@ -204,7 +204,7 @@ static bool32 test_files_parts(void) {
     CHECK(io_read_size(file) == size - total);
 
     while (TRUE) {
-        bytes = io_read(memory_span_make(test_destination_bytes + total, 3000), file);
+        bytes = io_read(memory_make_span(test_destination_bytes + total, 3000), file);
         CHECK(bytes.data == (const char*)test_destination_bytes + total);
         total += bytes.size;
         if (bytes.size < 3000) {
@@ -284,7 +284,7 @@ static bool32 test_files_open_failures(void) {
     CHECK(test_failure_is(!io_remove(STRING_LITERAL("fixture")), ERROR_CODE_FILE_IS_DIRECTORY));
     CHECK(test_failure_is(!io_remove(STRING_LITERAL("")), ERROR_CODE_PATH_INVALID));
     CHECK(test_failure_is(!io_remove(STRING_LITERAL("fixture/alpha.txt/")), ERROR_CODE_FILE_NOT_FOUND));
-    CHECK(platform_path_kind_get(STRING_LITERAL("fixture/alpha.txt")) == PLATFORM_PATH_KIND_FILE);
+    CHECK(platform_get_path_kind(STRING_LITERAL("fixture/alpha.txt")) == PLATFORM_PATH_KIND_FILE);
     return TRUE;
 }
 
@@ -318,7 +318,7 @@ static bool32 test_files_handle_failures(void) {
     reader = io_open(path, IO_FILE_MODE_READ);
     CHECK(reader.handle != NULL);
     CHECK(test_failure_is(!io_write(reader, STRING_LITERAL("x")), ERROR_CODE_ARGUMENT_INVALID));
-    CHECK(test_failure_is(io_read(memory_span_make(NULL, 16), reader).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(io_read(memory_make_span(NULL, 16), reader).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
     CHECK(string_match(io_read(test_destination(16), reader), STRING_LITERAL("text")));
     CHECK(io_close(reader));
     CHECK(io_remove(path));
@@ -327,13 +327,13 @@ static bool32 test_files_handle_failures(void) {
 
 /* The standard streams are open files. */
 static bool32 test_streams(void) {
-    io_file output = io_stream_get(IO_STREAM_OUTPUT);
-    io_file error = io_stream_get(IO_STREAM_ERROR);
+    io_file output = io_get_stream(IO_STREAM_OUTPUT);
+    io_file error = io_get_stream(IO_STREAM_ERROR);
 
     CHECK((output.handle != NULL) && (error.handle != NULL) && (output.handle != error.handle));
     CHECK(io_write(output, string_make(NULL, 0)));
     CHECK(io_print(string_make(NULL, 0)));
-    CHECK(test_failure_is(io_stream_get((io_stream)5).handle == NULL, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(io_get_stream((io_stream)5).handle == NULL, ERROR_CODE_ARGUMENT_INVALID));
     return TRUE;
 }
 
@@ -346,7 +346,7 @@ static bool32 test_memory_blocks(void) {
 
     for (usize index = 0; index < ARRAY_COUNT(SIZES); index += 1) {
         usize size = SIZES[index];
-        span block = platform_memory_allocate(size);
+        span block = platform_allocate_memory(size);
         u8* bytes = (u8*)block.data;
 
         CHECK((block.data != NULL) && (block.size == size));
@@ -371,8 +371,8 @@ static bool32 test_memory_blocks(void) {
 
 static bool32 test_memory_cycles(void) {
     for (usize cycle = 0; cycle < TEST_MEMORY_CYCLES; cycle += 1) {
-        span block = platform_memory_allocate(KILOBYTES(64));
-        span reserved = platform_memory_reserve(MEGABYTES(1));
+        span block = platform_allocate_memory(KILOBYTES(64));
+        span reserved = platform_reserve_memory(MEGABYTES(1));
 
         CHECK(block.data != NULL);
         CHECK(((u8*)block.data)[KILOBYTES(64) - 1] == 0);
@@ -389,7 +389,7 @@ static bool32 test_memory_cycles(void) {
 }
 
 static bool32 test_memory_reserved(void) {
-    span block = platform_memory_reserve(TEST_RESERVED_SIZE);
+    span block = platform_reserve_memory(TEST_RESERVED_SIZE);
     u8* bytes = (u8*)block.data;
 
     CHECK((block.data != NULL) && (block.size == TEST_RESERVED_SIZE));
@@ -417,7 +417,7 @@ static bool32 test_memory_reserved(void) {
     CHECK(platform_memory_release(block));
 
     /* All bytes of a block that is not a multiple of a page. */
-    block = platform_memory_reserve(KILOBYTES(64) + 1);
+    block = platform_reserve_memory(KILOBYTES(64) + 1);
     bytes = (u8*)block.data;
     CHECK(block.data != NULL);
     CHECK(platform_memory_commit(block, KILOBYTES(64) + 1));
@@ -428,7 +428,7 @@ static bool32 test_memory_reserved(void) {
 }
 
 static bool32 test_memory_arena(void) {
-    span block = platform_memory_reserve(MEGABYTES(256));
+    span block = platform_reserve_memory(MEGABYTES(256));
     arena memory = arena_make_reserved(block, platform_memory_commit);
     usize sum = 0;
 
@@ -451,21 +451,21 @@ static bool32 test_memory_arena(void) {
 }
 
 static bool32 test_memory_failures(void) {
-    CHECK(test_failure_is(platform_memory_allocate(0).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
-    CHECK(test_failure_is(platform_memory_allocate((USIZE_MAX / 2) + 1).data == NULL, ERROR_CODE_MEMORY_UNAVAILABLE));
-    CHECK(test_failure_is(platform_memory_allocate(USIZE_MAX).data == NULL, ERROR_CODE_MEMORY_UNAVAILABLE));
-    CHECK(test_failure_is(!platform_memory_release(memory_span_make(NULL, 16)), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(platform_allocate_memory(0).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(platform_allocate_memory((USIZE_MAX / 2) + 1).data == NULL, ERROR_CODE_MEMORY_UNAVAILABLE));
+    CHECK(test_failure_is(platform_allocate_memory(USIZE_MAX).data == NULL, ERROR_CODE_MEMORY_UNAVAILABLE));
+    CHECK(test_failure_is(!platform_memory_release(memory_make_span(NULL, 16)), ERROR_CODE_ARGUMENT_INVALID));
     return TRUE;
 }
 
 static bool32 test_memory_reserved_failures(void) {
     span block;
 
-    CHECK(test_failure_is(platform_memory_reserve(0).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
-    CHECK(test_failure_is(platform_memory_reserve(USIZE_MAX).data == NULL, ERROR_CODE_MEMORY_UNAVAILABLE));
-    CHECK(test_failure_is(!platform_memory_commit(memory_span_make(NULL, 16), 1), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(platform_reserve_memory(0).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(platform_reserve_memory(USIZE_MAX).data == NULL, ERROR_CODE_MEMORY_UNAVAILABLE));
+    CHECK(test_failure_is(!platform_memory_commit(memory_make_span(NULL, 16), 1), ERROR_CODE_ARGUMENT_INVALID));
 
-    block = platform_memory_reserve(KILOBYTES(64));
+    block = platform_reserve_memory(KILOBYTES(64));
     CHECK(block.data != NULL);
     CHECK(test_failure_is(!platform_memory_commit(block, 0), ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(!platform_memory_commit(block, KILOBYTES(64) + 1), ERROR_CODE_ARGUMENT_INVALID));
@@ -495,19 +495,19 @@ static const string TEST_NAMES[TEST_NAME_COUNT] = {
 };
 
 static bool32 test_path_kinds(void) {
-    CHECK(platform_path_kind_get(STRING_LITERAL("fixture")) == PLATFORM_PATH_KIND_DIRECTORY);
-    CHECK(platform_path_kind_get(STRING_LITERAL("fixture/")) == PLATFORM_PATH_KIND_DIRECTORY);
-    CHECK(platform_path_kind_get(STRING_LITERAL(".")) == PLATFORM_PATH_KIND_DIRECTORY);
-    CHECK(platform_path_kind_get(STRING_LITERAL("fixture/inner")) == PLATFORM_PATH_KIND_DIRECTORY);
-    CHECK(platform_path_kind_get(STRING_LITERAL("fixture/alpha.txt")) == PLATFORM_PATH_KIND_FILE);
-    CHECK(platform_path_kind_get(STRING_LITERAL("fixture/\xe4\xb8\xad.txt")) == PLATFORM_PATH_KIND_FILE);
-    CHECK(platform_path_kind_get(STRING_LITERAL("missing")) == PLATFORM_PATH_KIND_NONE);
-    CHECK(platform_path_kind_get(STRING_LITERAL("missing/below")) == PLATFORM_PATH_KIND_NONE);
-    CHECK(platform_path_kind_get(STRING_LITERAL("fixture/alpha.txt/below")) == PLATFORM_PATH_KIND_NONE);
+    CHECK(platform_get_path_kind(STRING_LITERAL("fixture")) == PLATFORM_PATH_KIND_DIRECTORY);
+    CHECK(platform_get_path_kind(STRING_LITERAL("fixture/")) == PLATFORM_PATH_KIND_DIRECTORY);
+    CHECK(platform_get_path_kind(STRING_LITERAL(".")) == PLATFORM_PATH_KIND_DIRECTORY);
+    CHECK(platform_get_path_kind(STRING_LITERAL("fixture/inner")) == PLATFORM_PATH_KIND_DIRECTORY);
+    CHECK(platform_get_path_kind(STRING_LITERAL("fixture/alpha.txt")) == PLATFORM_PATH_KIND_FILE);
+    CHECK(platform_get_path_kind(STRING_LITERAL("fixture/\xe4\xb8\xad.txt")) == PLATFORM_PATH_KIND_FILE);
+    CHECK(platform_get_path_kind(STRING_LITERAL("missing")) == PLATFORM_PATH_KIND_NONE);
+    CHECK(platform_get_path_kind(STRING_LITERAL("missing/below")) == PLATFORM_PATH_KIND_NONE);
+    CHECK(platform_get_path_kind(STRING_LITERAL("fixture/alpha.txt/below")) == PLATFORM_PATH_KIND_NONE);
     error_code_set(ERROR_CODE_NONE);
-    CHECK(platform_path_kind_get(STRING_LITERAL("fixture/alpha.txt/")) == PLATFORM_PATH_KIND_NONE);
+    CHECK(platform_get_path_kind(STRING_LITERAL("fixture/alpha.txt/")) == PLATFORM_PATH_KIND_NONE);
     CHECK(error_code_get() == ERROR_CODE_NONE);
-    CHECK(test_failure_is(platform_path_kind_get(STRING_LITERAL("")) == PLATFORM_PATH_KIND_UNKNOWN,
+    CHECK(test_failure_is(platform_get_path_kind(STRING_LITERAL("")) == PLATFORM_PATH_KIND_UNKNOWN,
                           ERROR_CODE_PATH_INVALID));
     return TRUE;
 }
@@ -515,13 +515,13 @@ static bool32 test_path_kinds(void) {
 /* Reads all names of the directory `fixture`, and compares them with the names that CMake made. */
 static bool32 test_directory_names(void) {
     string path = STRING_LITERAL("fixture");
-    usize size = platform_directory_open_size(path);
+    usize size = platform_open_directory_size(path);
     bool32 found[TEST_NAME_COUNT] = {FALSE};
     usize count = 0;
     platform_directory directory;
 
     CHECK((size != PLATFORM_SIZE_INVALID) && (size <= sizeof(test_directory_memory)));
-    directory = platform_directory_open(memory_span_make(&test_directory_memory, size), path);
+    directory = platform_open_directory(memory_make_span(&test_directory_memory, size), path);
     CHECK(directory.handle != NULL);
 
     while (TRUE) {
@@ -556,7 +556,7 @@ static bool32 test_directory_names(void) {
 /* A destination that is too small for a name keeps the entry for the next read. */
 static bool32 test_directory_small(void) {
     string path = STRING_LITERAL("fixture/inner");
-    platform_directory directory = platform_directory_open(SPAN_FROM_ARRAY(test_directory_memory.bytes), path);
+    platform_directory directory = platform_open_directory(SPAN_FROM_ARRAY(test_directory_memory.bytes), path);
     usize name_size;
     string name;
 
@@ -576,32 +576,32 @@ static bool32 test_directory_small(void) {
 
 static bool32 test_directory_failures(void) {
     span block = SPAN_FROM_ARRAY(test_directory_memory.bytes);
-    usize size = platform_directory_open_size(STRING_LITERAL("fixture"));
+    usize size = platform_open_directory_size(STRING_LITERAL("fixture"));
     platform_directory none;
 
     none.handle = NULL;
-    CHECK(test_failure_is(platform_directory_open(block, STRING_LITERAL("missing")).handle == NULL,
+    CHECK(test_failure_is(platform_open_directory(block, STRING_LITERAL("missing")).handle == NULL,
                           ERROR_CODE_FILE_NOT_FOUND));
-    CHECK(test_failure_is(platform_directory_open(block, STRING_LITERAL("fixture/alpha.txt")).handle == NULL,
+    CHECK(test_failure_is(platform_open_directory(block, STRING_LITERAL("fixture/alpha.txt")).handle == NULL,
                           ERROR_CODE_PATH_NOT_DIRECTORY));
-    CHECK(test_failure_is(platform_directory_open(block, STRING_LITERAL("fixture/alpha.txt/below")).handle == NULL,
+    CHECK(test_failure_is(platform_open_directory(block, STRING_LITERAL("fixture/alpha.txt/below")).handle == NULL,
                           ERROR_CODE_FILE_NOT_FOUND));
-    CHECK(test_failure_is(platform_directory_open(block, STRING_LITERAL("fixture/alpha.txt/")).handle == NULL,
+    CHECK(test_failure_is(platform_open_directory(block, STRING_LITERAL("fixture/alpha.txt/")).handle == NULL,
                           ERROR_CODE_FILE_NOT_FOUND));
-    CHECK(test_failure_is(platform_directory_open(block, STRING_LITERAL("")).handle == NULL, ERROR_CODE_PATH_INVALID));
-    CHECK(test_failure_is(platform_directory_open_size(STRING_LITERAL("")) == PLATFORM_SIZE_INVALID,
+    CHECK(test_failure_is(platform_open_directory(block, STRING_LITERAL("")).handle == NULL, ERROR_CODE_PATH_INVALID));
+    CHECK(test_failure_is(platform_open_directory_size(STRING_LITERAL("")) == PLATFORM_SIZE_INVALID,
                           ERROR_CODE_PATH_INVALID));
 
     memory_fill(test_directory_memory.bytes, TEST_GUARD, sizeof(test_directory_memory.bytes));
     CHECK(test_failure_is(
-        platform_directory_open(memory_span_make(block.data, size - 1), STRING_LITERAL("fixture")).handle == NULL,
+        platform_open_directory(memory_make_span(block.data, size - 1), STRING_LITERAL("fixture")).handle == NULL,
         ERROR_CODE_SPAN_TOO_SMALL));
     CHECK(test_failure_is(
-        platform_directory_open(memory_span_make(test_directory_memory.bytes + 1, size), STRING_LITERAL("fixture"))
+        platform_open_directory(memory_make_span(test_directory_memory.bytes + 1, size), STRING_LITERAL("fixture"))
                 .handle == NULL,
         ERROR_CODE_SPAN_MISALIGNED));
     CHECK(
-        test_failure_is(platform_directory_open(memory_span_make(NULL, size), STRING_LITERAL("fixture")).handle == NULL,
+        test_failure_is(platform_open_directory(memory_make_span(NULL, size), STRING_LITERAL("fixture")).handle == NULL,
                         ERROR_CODE_ARGUMENT_INVALID));
     for (usize index = 0; index < sizeof(test_directory_memory.bytes); index += 1) {
         CHECK(test_directory_memory.bytes[index] == TEST_GUARD);
@@ -617,7 +617,7 @@ static bool32 test_directory_failures(void) {
 #if PLATFORM_OS_WINDOWS
 /* Tells if a directory has an entry with a name. */
 static bool32 test_directory_has(string path, string wanted) {
-    platform_directory directory = platform_directory_open(SPAN_FROM_ARRAY(test_directory_memory.bytes), path);
+    platform_directory directory = platform_open_directory(SPAN_FROM_ARRAY(test_directory_memory.bytes), path);
     bool32 found = FALSE;
 
     if (directory.handle == NULL) {
@@ -642,12 +642,12 @@ static bool32 test_directory_has(string path, string wanted) {
 static bool32 test_directory_forms(void) {
     static char program[PLATFORM_PATH_SIZE_MAX];
     static char text[PLATFORM_PATH_SIZE_MAX + 8];
-    usize size = platform_process_path_get_size();
+    usize size = platform_get_process_path_size();
     string path;
     usize last;
 
     CHECK((size != PLATFORM_SIZE_INVALID) && (size <= sizeof(program)));
-    path = platform_process_path_get(SPAN_FROM_ARRAY(program));
+    path = platform_get_process_path(SPAN_FROM_ARRAY(program));
     CHECK(path.data != NULL);
     if ((path.size < 3) || (path.data[1] != ':')) {
         return TRUE;
@@ -672,55 +672,55 @@ static bool32 test_directory_forms(void) {
  * ------------------------------------------------------------------------------------------ */
 
 static bool32 test_process_path(void) {
-    usize size = platform_process_path_get_size();
+    usize size = platform_get_process_path_size();
     string path;
 
     CHECK((size != PLATFORM_SIZE_INVALID) && (size > 0) && (size <= PLATFORM_PATH_SIZE_MAX));
     test_destination_guard();
     CHECK(
-        test_failure_is(platform_process_path_get(test_destination(size - 1)).data == NULL, ERROR_CODE_SPAN_TOO_SMALL));
+        test_failure_is(platform_get_process_path(test_destination(size - 1)).data == NULL, ERROR_CODE_SPAN_TOO_SMALL));
     CHECK(test_destination_is_guard());
-    CHECK(test_failure_is(platform_process_path_get(memory_span_make(NULL, size)).data == NULL,
+    CHECK(test_failure_is(platform_get_process_path(memory_make_span(NULL, size)).data == NULL,
                           ERROR_CODE_ARGUMENT_INVALID));
 
-    path = platform_process_path_get(test_destination(size));
+    path = platform_get_process_path(test_destination(size));
     CHECK((path.data == (const char*)test_destination_bytes) && (path.size == size));
     CHECK(string_ends_with(path, STRING_LITERAL("/shmo_platform_test")) ||
           string_ends_with(path, STRING_LITERAL("/shmo_platform_test.exe")));
     CHECK(string_find(path, STRING_LITERAL("\\")) == STRING_INDEX_NONE);
-    CHECK(platform_path_kind_get(path) == PLATFORM_PATH_KIND_FILE);
+    CHECK(platform_get_path_kind(path) == PLATFORM_PATH_KIND_FILE);
     return TRUE;
 }
 
 static bool32 test_environment(void) {
     string name = STRING_LITERAL("PATH");
-    usize size = platform_environment_get_size(name);
+    usize size = platform_get_environment_size(name);
     string value;
 
     CHECK((size != PLATFORM_SIZE_INVALID) && (size > 0) && (size < sizeof(test_destination_bytes)));
-    value = platform_environment_get(test_destination(size), name);
+    value = platform_get_environment(test_destination(size), name);
     CHECK((value.data == (const char*)test_destination_bytes) && (value.size == size));
 
     test_destination_guard();
-    CHECK(test_failure_is(platform_environment_get(test_destination(size - 1), name).data == NULL,
+    CHECK(test_failure_is(platform_get_environment(test_destination(size - 1), name).data == NULL,
                           ERROR_CODE_SPAN_TOO_SMALL));
-    CHECK(test_failure_is(platform_environment_get(memory_span_make(NULL, size), name).data == NULL,
+    CHECK(test_failure_is(platform_get_environment(memory_make_span(NULL, size), name).data == NULL,
                           ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(
-        platform_environment_get(test_destination(64), STRING_LITERAL("SHMO_NO_SUCH_VARIABLE")).data == NULL,
+        platform_get_environment(test_destination(64), STRING_LITERAL("SHMO_NO_SUCH_VARIABLE")).data == NULL,
         ERROR_CODE_VARIABLE_NOT_FOUND));
     CHECK(
-        test_failure_is(platform_environment_get_size(STRING_LITERAL("SHMO_NO_SUCH_VARIABLE")) == PLATFORM_SIZE_INVALID,
+        test_failure_is(platform_get_environment_size(STRING_LITERAL("SHMO_NO_SUCH_VARIABLE")) == PLATFORM_SIZE_INVALID,
                         ERROR_CODE_VARIABLE_NOT_FOUND));
     CHECK(test_destination_is_guard());
 
-    CHECK(test_failure_is(platform_environment_get_size(STRING_LITERAL("")) == PLATFORM_SIZE_INVALID,
+    CHECK(test_failure_is(platform_get_environment_size(STRING_LITERAL("")) == PLATFORM_SIZE_INVALID,
                           ERROR_CODE_ARGUMENT_INVALID));
-    CHECK(test_failure_is(platform_environment_get_size(STRING_LITERAL("PA=TH")) == PLATFORM_SIZE_INVALID,
+    CHECK(test_failure_is(platform_get_environment_size(STRING_LITERAL("PA=TH")) == PLATFORM_SIZE_INVALID,
                           ERROR_CODE_ARGUMENT_INVALID));
-    CHECK(test_failure_is(platform_environment_get_size(STRING_LITERAL("PA\0TH")) == PLATFORM_SIZE_INVALID,
+    CHECK(test_failure_is(platform_get_environment_size(STRING_LITERAL("PA\0TH")) == PLATFORM_SIZE_INVALID,
                           ERROR_CODE_ARGUMENT_INVALID));
-    CHECK(test_failure_is(platform_environment_get_size(string_make(NULL, 0)) == PLATFORM_SIZE_INVALID,
+    CHECK(test_failure_is(platform_get_environment_size(string_make(NULL, 0)) == PLATFORM_SIZE_INVALID,
                           ERROR_CODE_ARGUMENT_INVALID));
     return TRUE;
 }
@@ -757,8 +757,8 @@ static test_function* const TESTS[] = {
 
 /* Writes the bytes that platform_run.cmake expects. The large part examines a write of many bytes. */
 static i32 test_mode_streams(void) {
-    io_file output = io_stream_get(IO_STREAM_OUTPUT);
-    io_file error = io_stream_get(IO_STREAM_ERROR);
+    io_file output = io_get_stream(IO_STREAM_OUTPUT);
+    io_file error = io_get_stream(IO_STREAM_ERROR);
     string pattern = STRING_LITERAL("0123456789abcdef");
 
     for (usize index = 0; index < 4096; index += 1) {
@@ -783,7 +783,7 @@ static i32 test_mode_input(void) {
     string count;
 
     while (TRUE) {
-        string part = io_scan(memory_span_make(test_destination_bytes + total, 7));
+        string part = io_scan(memory_make_span(test_destination_bytes + total, 7));
 
         if (part.data != (const char*)test_destination_bytes + total) {
             return TEST_MODE_FAILED;
@@ -813,7 +813,7 @@ static i32 test_mode_names(void) {
     if (!string_match(test_file_read(input), STRING_LITERAL("from cmake"))) {
         return TEST_MODE_FAILED;
     }
-    directory = platform_directory_open(SPAN_FROM_ARRAY(test_directory_memory.bytes), STRING_LITERAL("."));
+    directory = platform_open_directory(SPAN_FROM_ARRAY(test_directory_memory.bytes), STRING_LITERAL("."));
     if (directory.handle == NULL) {
         return TEST_MODE_FAILED + 1;
     }
@@ -837,7 +837,7 @@ static i32 test_mode_names(void) {
 
 /* Compares the value of the variable that platform_run.cmake set. */
 static i32 test_mode_environment(void) {
-    string value = platform_environment_get(test_destination(sizeof(test_destination_bytes)),
+    string value = platform_get_environment(test_destination(sizeof(test_destination_bytes)),
                                             STRING_LITERAL("SHMO_PLATFORM_VALUE"));
 
     if (value.data == NULL) {

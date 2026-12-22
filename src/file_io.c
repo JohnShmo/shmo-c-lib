@@ -17,7 +17,7 @@ string io_read_full(span destination, io_file file) {
         return string_make(NULL, 0);
     }
     while (total < destination.size) {
-        string part = io_read(memory_span_make(bytes + total, destination.size - total), file);
+        string part = io_read(memory_make_span(bytes + total, destination.size - total), file);
 
         if (part.data == NULL) {
             return part;
@@ -31,7 +31,7 @@ string io_read_full(span destination, io_file file) {
 }
 
 bool32 io_print(string text) {
-    io_file output = io_stream_get(IO_STREAM_OUTPUT);
+    io_file output = io_get_stream(IO_STREAM_OUTPUT);
 
     if (output.handle == NULL) {
         return FALSE;
@@ -40,7 +40,7 @@ bool32 io_print(string text) {
 }
 
 string io_scan(span destination) {
-    io_file input = io_stream_get(IO_STREAM_INPUT);
+    io_file input = io_get_stream(IO_STREAM_INPUT);
 
     if (input.handle == NULL) {
         return string_make(NULL, 0);
