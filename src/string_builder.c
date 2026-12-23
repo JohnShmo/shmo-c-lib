@@ -116,7 +116,17 @@ string_builder string_builder_start(arena* memory) {
     return self;
 }
 
-void string_builder_add(string_builder* self, string part) { string_builder_add_repeat(self, part, 1); }
+void string_builder_add(string_builder* self, string part) {
+    char* output;
+
+    if (!string_builder_check(self, part) || (part.size == 0)) {
+        return;
+    }
+    output = string_builder_take(self, part.size);
+    if (output != NULL) {
+        memory_copy(output, part.data, part.size);
+    }
+}
 
 void string_builder_add_repeat(string_builder* self, string part, usize count) {
     char* output;
