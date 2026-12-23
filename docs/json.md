@@ -32,11 +32,12 @@ The functions call no function of an operating system. Thus the build compiles t
 | `json_string_decode_in_arena` | Writes the characters of a string in UTF-8 into memory from an arena |
 | `json_number_to_i64` | Gives the value of a number as an `i64` |
 | `json_number_to_u64` | Gives the value of a number as a `u64` |
+| `json_number_to_f64` | Gives the value of a number as an `f64` |
 | `json_writer_start` | Starts a writer in an arena |
 | `json_write_object_start`, `json_write_object_end` | Start and end an object |
 | `json_write_array_start`, `json_write_array_end` | Start and end an array |
 | `json_write_name` | Writes the name of a member |
-| `json_write_string`, `json_write_i64`, `json_write_u64`, `json_write_bool`, `json_write_null` | Write a value |
+| `json_write_string`, `json_write_i64`, `json_write_u64`, `json_write_f64`, `json_write_bool`, `json_write_null` | Write a value |
 | `json_write_raw` | Writes a value that is already JSON text |
 | `json_writer_end` | Ends a writer, and gives its text |
 
@@ -181,12 +182,14 @@ An index that is not `JSON_VALUE_NONE` must be the index of a value of the docum
 
 `json_number_to_i64` and `json_number_to_u64` give the value of a number. The value of the number decides, and not its form. Thus `1e2`, `100.0`, and `1000e-1` give 100. A value that is not an integer, and a value that the type cannot hold, fail with `ERROR_CODE_NUMBER_OUT_OF_RANGE`. `-0` gives zero for each type.
 
+`json_number_to_f64` gives the `f64` that is nearest to a number. Thus an integer above 2^53 can get a different value. A number that is too large for an `f64` fails with `ERROR_CODE_NUMBER_OUT_OF_RANGE`. `-0` gives a negative zero.
+
 On failure, the function does not change the result.
 
 | Code | Cause |
 | --- | --- |
 | `ERROR_CODE_ARGUMENT_INVALID` | The value is not a number, or the result pointer is `NULL`. |
-| `ERROR_CODE_NUMBER_OUT_OF_RANGE` | The value is not an integer, or the type of the result cannot hold it. |
+| `ERROR_CODE_NUMBER_OUT_OF_RANGE` | The type of the result cannot hold the value. A value with a fraction is an example for an integer type. |
 
 ## Writer
 
@@ -220,6 +223,8 @@ These rules apply to the sequence of the writes:
 
 `json_write_string` and `json_write_name` write an escape sequence for a quotation mark and for a backslash. A control character from U+0000 to U+001F also gets an escape sequence: `\b`, `\f`, `\n`, `\r`, `\t`, or `\u00` and two hexadecimal digits. Each byte that does not start a correct UTF-8 character gives the character U+FFFD. Thus the text is always correct JSON.
 
+`json_write_f64` writes the shortest decimal text that gives the number again. The text has a fraction or an exponent, such as `3.0` and `1e30`. JSON has no text for an infinity or a NaN, thus the writer fails for these.
+
 `json_write_raw` writes a value that is already JSON text, with no change. It parses the value first. A text that is not exactly one correct value fails. The levels of the value come after the open levels of the writer. A value that goes deeper than `JSON_NESTING_MAX` in the text fails.
 
 ### Failures of the writer
@@ -231,12 +236,11 @@ The first failure stops the writer. The writer sets the error code, and it reset
 | `ERROR_CODE_ARGUMENT_INVALID` | The arena is `NULL`. A write that the rules of the sequence do not permit. A text with bytes and `NULL` data. A raw value that is not one correct value. A different part of the arena between two parts of the text. At `json_writer_end`: an open array or object, or no root value. |
 | `ERROR_CODE_ARENA_FULL` | The arena has too few free bytes for the text. |
 | `ERROR_CODE_SIZE_OVERFLOW` | The escape sequences of a string make its size too large for a `usize`. |
+| `ERROR_CODE_NUMBER_OUT_OF_RANGE` | An `f64` is an infinity or a NaN. |
 
 ## Limits
 
-- The functions do not give the value of a number as a floating-point number.
 - A text has `JSON_TEXT_SIZE_MAX` bytes at most, because a position is a `u32`.
-- The writer writes no number with a fraction or an exponent.
 - The writer does not examine the names of an object. Two members can get the same name.
 
 ## Tests
@@ -249,6 +253,7 @@ The tests have these groups:
 - Tests of the access functions with `JSON_VALUE_NONE`, with escape sequences in names, and with two members of the same name
 - Tests of the decode of each escape sequence, of surrogate pairs, and of surrogates with no partner
 - Tests of numbers at the limits of `i64` and `u64`, and of numbers with a fraction or an exponent
+- Tests of `f64` numbers in both directions, and of the numbers that JSON cannot hold
 - Tests of each defect and of its position, and of the deepest nesting
 - Tests of each failure. They make sure that the function sets the error code and does not write to the destination.
 - Tests of the writer: each kind of value, the escape sequences, and the replacement of bytes that are not correct UTF-8

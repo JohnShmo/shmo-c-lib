@@ -195,6 +195,71 @@ SHMO_API string string_trim_end(string text);
 SHMO_API bool32 string_cut(string text, string separator, string* before, string* after);
 
 /* ---------------------------------------------------------------------------------------------
+ * Steps through a text
+ *
+ * An object holds the position in the text. Each step gives the next piece. A piece refers to
+ * the bytes of the text. The steps take no memory, and they do not fail.
+ * ------------------------------------------------------------------------------------------ */
+
+/** The steps through the parts of a text between the occurrences of a separator. */
+typedef struct string_parts {
+    /** The bytes that no step gave. */
+    string rest;
+    /** The separator. */
+    string separator;
+    /** `TRUE` after the last part. */
+    bool32 finished;
+} string_parts;
+
+/** The steps through the lines of a text. */
+typedef struct string_lines {
+    /** The bytes that no step gave. */
+    string rest;
+} string_lines;
+
+/**
+ * Starts the steps through the parts of a text.
+ *
+ * @param text The text.
+ * @param separator The bytes between two parts. A separator that has no bytes does not occur.
+ * @return The steps, before the first part.
+ */
+SHMO_API string_parts string_parts_start(string text, string separator);
+
+/**
+ * Gives the next part of a text.
+ *
+ * A text has one part more than it has separators. Thus a part can be empty, and an empty text
+ * has one empty part.
+ *
+ * @param self The steps.
+ * @param part Receives the part, without the separator. It does not change after the last part.
+ * @return `TRUE` for a part, or `FALSE` after the last part.
+ */
+SHMO_API bool32 string_parts_next(string_parts* self, string* part);
+
+/**
+ * Starts the steps through the lines of a text.
+ *
+ * @param text The text.
+ * @return The steps, before the first line.
+ */
+SHMO_API string_lines string_lines_start(string text);
+
+/**
+ * Gives the next line of a text.
+ *
+ * An LF ends a line, and also a CR and an LF together. A CR alone is a byte of its line. The end
+ * of the text ends the last line. A line end that is the last bytes of the text does not start
+ * one more line. Thus an empty text has no line.
+ *
+ * @param self The steps.
+ * @param line Receives the line, without the line end. It does not change after the last line.
+ * @return `TRUE` for a line, or `FALSE` after the last line.
+ */
+SHMO_API bool32 string_lines_next(string_lines* self, string* line);
+
+/* ---------------------------------------------------------------------------------------------
  * Strings that the function writes into a destination
  *
  * Each function gives a `string` or a pointer that refers to the start of the destination.
@@ -460,64 +525,218 @@ SHMO_API char* string_to_terminated_in_arena(arena* memory, string text);
 /* ---------------------------------------------------------------------------------------------
  * Numbers as text
  *
- * A function writes an integer as decimal digits, with a minus sign before a negative number.
- * It writes no zeros before the first digit that is not zero. Zero gives the text `0`.
+ * The base of a number is from `STRING_BASE_MIN` to `STRING_BASE_MAX`. A digit above 9 is a
+ * letter: `a` is 10 and `z` is 35. The text has no prefix for the base.
+ *
+ * A function that writes an integer writes a minus sign before a negative number. It writes
+ * lowercase letters, and no zeros before the first digit that is not zero. Zero gives the text
+ * `0`. A base that is not correct is a failure with the code `ERROR_CODE_ARGUMENT_INVALID`.
+ *
+ * A function that reads an integer reads all bytes of the text. The text has one digit or more,
+ * and the letters can be uppercase or lowercase. White space, a plus sign, and a separator
+ * between the digits are not correct.
  * ------------------------------------------------------------------------------------------ */
 
-/** The largest number of bytes that `string_from_u64` or `string_from_i64` writes. */
-#define STRING_NUMBER_SIZE_MAX 20
+/** The smallest base of a number in a text. */
+#define STRING_BASE_MIN 2
+
+/** The largest base of a number in a text. */
+#define STRING_BASE_MAX 36
+
+/** The largest number of bytes that `string_from_u64` or `string_from_i64` writes: 64 digits and a sign. */
+#define STRING_NUMBER_SIZE_MAX 65
 
 /**
  * Gives the size of the destination that `string_from_u64` needs.
  *
  * @param value The number.
- * @return The number of bytes, from 1 to `STRING_NUMBER_SIZE_MAX`.
+ * @param base The base of the text.
+ * @return The number of bytes, from 1 to `STRING_NUMBER_SIZE_MAX`, or `STRING_SIZE_INVALID` for
+ *         a base that is not correct.
  */
-SHMO_API usize string_from_u64_size(u64 value);
+SHMO_API usize string_from_u64_size(u64 value, u32 base);
 
 /**
  * Writes an unsigned integer as text into a destination.
  *
  * @param destination The block that receives the bytes.
  * @param value The number.
+ * @param base The base of the text.
  * @return The text, or a `string` that has `NULL` data on failure.
  */
-SHMO_API string string_from_u64(span destination, u64 value);
+SHMO_API string string_from_u64(span destination, u64 value, u32 base);
 
 /**
  * Writes an unsigned integer as text into memory from an arena.
  *
  * @param memory The arena that gives the memory for the result.
  * @param value The number.
+ * @param base The base of the text.
  * @return The text, or a `string` that has `NULL` data on failure.
  */
-SHMO_API string string_from_u64_in_arena(arena* memory, u64 value);
+SHMO_API string string_from_u64_in_arena(arena* memory, u64 value, u32 base);
 
 /**
  * Gives the size of the destination that `string_from_i64` needs.
  *
  * @param value The number.
- * @return The number of bytes, from 1 to `STRING_NUMBER_SIZE_MAX`.
+ * @param base The base of the text.
+ * @return The number of bytes, from 1 to `STRING_NUMBER_SIZE_MAX`, or `STRING_SIZE_INVALID` for
+ *         a base that is not correct.
  */
-SHMO_API usize string_from_i64_size(i64 value);
+SHMO_API usize string_from_i64_size(i64 value, u32 base);
 
 /**
  * Writes a signed integer as text into a destination.
  *
  * @param destination The block that receives the bytes.
  * @param value The number.
+ * @param base The base of the text.
  * @return The text, or a `string` that has `NULL` data on failure.
  */
-SHMO_API string string_from_i64(span destination, i64 value);
+SHMO_API string string_from_i64(span destination, i64 value, u32 base);
 
 /**
  * Writes a signed integer as text into memory from an arena.
  *
  * @param memory The arena that gives the memory for the result.
  * @param value The number.
+ * @param base The base of the text.
  * @return The text, or a `string` that has `NULL` data on failure.
  */
-SHMO_API string string_from_i64_in_arena(arena* memory, i64 value);
+SHMO_API string string_from_i64_in_arena(arena* memory, i64 value, u32 base);
+
+/**
+ * Reads an unsigned integer from a text.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the base is not correct, that the result
+ * pointer is `NULL`, or that the text has bytes and `NULL` data.
+ * The code `ERROR_CODE_NUMBER_INVALID` shows that the text is not a number in the base.
+ * The code `ERROR_CODE_NUMBER_OUT_OF_RANGE` shows that the number is larger than `U64_MAX`.
+ *
+ * @param text The text of the number, with no sign.
+ * @param base The base of the text.
+ * @param value Receives the number. It does not change on failure.
+ * @return `TRUE` on success, or `FALSE` on failure.
+ */
+SHMO_API bool32 string_to_u64(string text, u32 base, u64* value);
+
+/**
+ * Reads a signed integer from a text.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the base is not correct, that the result
+ * pointer is `NULL`, or that the text has bytes and `NULL` data.
+ * The code `ERROR_CODE_NUMBER_INVALID` shows that the text is not a number in the base.
+ * The code `ERROR_CODE_NUMBER_OUT_OF_RANGE` shows that the number is smaller than `I64_MIN` or
+ * larger than `I64_MAX`.
+ *
+ * @param text The text of the number. It can start with a minus sign.
+ * @param base The base of the text.
+ * @param value Receives the number. It does not change on failure.
+ * @return `TRUE` on success, or `FALSE` on failure.
+ */
+SHMO_API bool32 string_to_i64(string text, u32 base, i64* value);
+
+/* ---------------------------------------------------------------------------------------------
+ * Floating-point numbers as text
+ *
+ * A function that writes a number writes the shortest decimal text that gives the same number
+ * again, such as `0.1`, `3.0`, and `1e30`. The text always has a fraction or an exponent. An
+ * infinity is `inf` or `-inf`, and a NaN is `nan`.
+ * ------------------------------------------------------------------------------------------ */
+
+/** The largest number of bytes that `string_from_f64` or `string_from_f32` writes. */
+#define STRING_FLOAT_SIZE_MAX 24
+
+/**
+ * Gives the size of the destination that `string_from_f64` needs.
+ *
+ * @param value The number.
+ * @return The number of bytes, from 3 to `STRING_FLOAT_SIZE_MAX`.
+ */
+SHMO_API usize string_from_f64_size(f64 value);
+
+/**
+ * Writes the shortest decimal text of an `f64` into a destination.
+ *
+ * @param destination The block that receives the bytes.
+ * @param value The number.
+ * @return The text, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_from_f64(span destination, f64 value);
+
+/**
+ * Writes the shortest decimal text of an `f64` into memory from an arena.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param value The number.
+ * @return The text, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_from_f64_in_arena(arena* memory, f64 value);
+
+/**
+ * Gives the size of the destination that `string_from_f32` needs.
+ *
+ * @param value The number.
+ * @return The number of bytes, from 3 to `STRING_FLOAT_SIZE_MAX`.
+ */
+SHMO_API usize string_from_f32_size(f32 value);
+
+/**
+ * Writes the shortest decimal text of an `f32` into a destination.
+ *
+ * @param destination The block that receives the bytes.
+ * @param value The number.
+ * @return The text, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_from_f32(span destination, f32 value);
+
+/**
+ * Writes the shortest decimal text of an `f32` into memory from an arena.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @param value The number.
+ * @return The text, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string string_from_f32_in_arena(arena* memory, f32 value);
+
+/**
+ * Reads an `f64` from a text.
+ *
+ * The result is the `f64` that is nearest to the number of the text. The forms of the text are
+ * the forms of `float_text_decode`. Refer to float_text.h.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the result pointer is `NULL`, or that the
+ * text has bytes and `NULL` data.
+ * The code `ERROR_CODE_NUMBER_INVALID` shows that the text is not a number.
+ * The code `ERROR_CODE_NUMBER_OUT_OF_RANGE` shows that the number is too large for an `f64`.
+ *
+ * @param text The text of the number.
+ * @param value Receives the number. It does not change on failure.
+ * @return `TRUE` on success, or `FALSE` on failure.
+ */
+SHMO_API bool32 string_to_f64(string text, f64* value);
+
+/**
+ * Reads an `f32` from a text.
+ *
+ * The result is the `f32` that is nearest to the number of the text. The forms of the text are
+ * the forms of `float_text_decode`. Refer to float_text.h.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the result pointer is `NULL`, or that the
+ * text has bytes and `NULL` data.
+ * The code `ERROR_CODE_NUMBER_INVALID` shows that the text is not a number.
+ * The code `ERROR_CODE_NUMBER_OUT_OF_RANGE` shows that the number is too large for an `f32`.
+ *
+ * @param text The text of the number.
+ * @param value Receives the number. It does not change on failure.
+ * @return `TRUE` on success, or `FALSE` on failure.
+ */
+SHMO_API bool32 string_to_f32(string text, f32* value);
 
 /* ---------------------------------------------------------------------------------------------
  * Lists of strings that the function writes into a destination

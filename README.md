@@ -6,7 +6,9 @@ The library gives:
 
 - Primitive types, facts about the C compiler and the platform, and assertions
 - Spans, memory operations, and an arena
-- Strings that do not need a terminator, and numbers as text
+- Maps with string keys or number keys, a stable sort, and a binary search
+- Strings that do not need a terminator, a string builder, and UTF-8
+- Integers and floating-point numbers as text, in the two directions
 - A JSON parser and a JSON writer
 - Input and output through files, with the standard streams as files
 - Memory, directories, environment variables, and the path of the program from the operating system
@@ -46,7 +48,7 @@ i32 main(string_list args) {
     char digits[STRING_NUMBER_SIZE_MAX];
 
     io_print(STRING_LITERAL("arguments: "));
-    io_print(string_from_u64(SPAN_FROM_ARRAY(digits), args.size));
+    io_print(string_from_u64(SPAN_FROM_ARRAY(digits), args.size, 10));
     io_print(STRING_LITERAL("\n"));
     return 0;
 }
@@ -59,10 +61,10 @@ The build of this program uses `shmo_target_link`. Refer to [Build](docs/build.m
 | Document | Subject |
 | --- | --- |
 | [Interface rules](docs/interface-rules.md) | The rules that each function follows: the destination `span`, the `_size` functions, and the error code of the thread |
-| [Base layer](docs/base-layer.md) | Platform facts, primitive types, common macros, memory functions, collections, and the runtime library |
+| [Base layer](docs/base-layer.md) | Platform facts, primitive types, common macros, memory functions, collections, maps, the sort, and the runtime library |
 | [Platform layer](docs/platform-layer.md) | The interface to the operating system, the start of a program, and the Linux and Windows details |
 | [File input and output](docs/file-io.md) | Files, the standard streams, `io_print`, and `io_scan` |
-| [String utilities](docs/string-utilities.md) | The `string` type, its collections, and the `string_*` functions |
+| [String utilities](docs/string-utilities.md) | The `string` type and its functions, numbers as text, the string builder, and UTF-8 |
 | [Command line](docs/command-line.md) | The division of a Windows command line into arguments |
 | [JSON](docs/json.md) | The parse of a JSON text into values, the access to the values, and the writer |
 | [Build](docs/build.md) | The libraries, the use in a project, presets, build rules, tests, and the tool files |

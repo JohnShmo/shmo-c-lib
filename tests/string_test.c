@@ -1351,32 +1351,476 @@ static bool32 test_numbers_check(void) {
     for (usize index = 0; index < ARRAY_COUNT(UNSIGNED_VALUES); index += 1) {
         u64 value = UNSIGNED_VALUES[index];
 
-        CHECK(test_number_is(string_from_u64(SPAN_FROM_ARRAY(digits), value), string_from_u64_size(value),
+        CHECK(test_number_is(string_from_u64(SPAN_FROM_ARRAY(digits), value, 10), string_from_u64_size(value, 10),
                              UNSIGNED_TEXTS[index]));
     }
     for (usize index = 0; index < ARRAY_COUNT(SIGNED_VALUES); index += 1) {
         i64 value = SIGNED_VALUES[index];
 
-        CHECK(test_number_is(string_from_i64(SPAN_FROM_ARRAY(digits), value), string_from_i64_size(value),
+        CHECK(test_number_is(string_from_i64(SPAN_FROM_ARRAY(digits), value, 10), string_from_i64_size(value, 10),
                              SIGNED_TEXTS[index]));
     }
-    CHECK(string_from_u64_size(U64_MAX) == STRING_NUMBER_SIZE_MAX);
-    CHECK(string_from_i64_size(I64_MIN) == STRING_NUMBER_SIZE_MAX);
+    CHECK(string_from_u64_size(U64_MAX, 2) == (STRING_NUMBER_SIZE_MAX - 1));
+    CHECK(string_from_i64_size(I64_MIN, 2) == STRING_NUMBER_SIZE_MAX);
 
     /* The result starts at the first byte of the destination, and a destination of the exact size is sufficient. */
-    CHECK(string_from_u64(memory_make_span(digits, 3), 123).data == digits);
+    CHECK(string_from_u64(memory_make_span(digits, 3), 123, 10).data == digits);
 
     /* A destination that is too small stays the same. */
     memory_fill(digits, 'x', sizeof(digits));
     error_code_set(ERROR_CODE_NONE);
-    CHECK(string_from_u64(memory_make_span(digits, 2), 123).data == NULL);
+    CHECK(string_from_u64(memory_make_span(digits, 2), 123, 10).data == NULL);
     CHECK(error_code_get() == ERROR_CODE_SPAN_TOO_SMALL);
-    CHECK(string_from_i64(memory_make_span(digits, 2), -12).data == NULL);
+    CHECK(string_from_i64(memory_make_span(digits, 2), -12, 10).data == NULL);
     CHECK((digits[0] == 'x') && (digits[1] == 'x'));
     error_code_set(ERROR_CODE_NONE);
-    CHECK(string_from_i64(memory_make_span(NULL, 8), 5).data == NULL);
+    CHECK(string_from_i64(memory_make_span(NULL, 8), 5, 10).data == NULL);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
     error_code_set(ERROR_CODE_NONE);
+    return TRUE;
+}
+
+typedef struct test_number_text {
+    const char* text;
+    u64 magnitude;
+    u32 base;
+    bool32 negative;
+} test_number_text;
+
+/* Texts in the form that the functions write. A negative number has a magnitude that an i64 can hold. */
+static const test_number_text NUMBER_TEXTS[] = {
+    {"0", 0, 2, FALSE},
+    {"0", 0, 36, FALSE},
+    {"1", 1, 2, FALSE},
+    {"10", 2, 2, FALSE},
+    {"-10", 3, 3, TRUE},
+    {"-777", 511, 8, TRUE},
+    {"9", 9, 11, FALSE},
+    {"a", 10, 11, FALSE},
+    {"-ff", 255, 16, TRUE},
+    {"deadbeef", 0xDEADBEEFu, 16, FALSE},
+    {"zz", 1295, 36, FALSE},
+    {"-shmo", 1329216, 36, TRUE},
+    {"ffffffffffffffff", U64_MAX, 16, FALSE},
+    {"1777777777777777777777", U64_MAX, 8, FALSE},
+    {"3w5e11264sgsf", U64_MAX, 36, FALSE},
+    {"-8000000000000000", (u64)1 << 63, 16, TRUE},
+    {"7fffffffffffffff", I64_MAX, 16, FALSE},
+    {"-1y2p0ij32e8e8", (u64)1 << 63, 36, TRUE},
+    {"1111111111111111111111111111111111111111111111111111111111111111", U64_MAX, 2, FALSE},
+    {"-1000000000000000000000000000000000000000000000000000000000000000", (u64)1 << 63, 2, TRUE},
+};
+
+static i64 test_number_negate(u64 magnitude) { return (magnitude == 0) ? 0 : (-(i64)(magnitude - 1u) - 1); }
+
+/* The texts of the table in both directions. A reader accepts the uppercase letters also. */
+static bool32 test_number_bases_check(void) {
+    char digits[STRING_NUMBER_SIZE_MAX];
+    char upper[STRING_NUMBER_SIZE_MAX];
+
+    for (usize index = 0; index < ARRAY_COUNT(NUMBER_TEXTS); index += 1) {
+        const test_number_text* number = &NUMBER_TEXTS[index];
+        string text = string_from_terminated(number->text);
+        string uppercase = string_to_upper(SPAN_FROM_ARRAY(upper), text);
+        i64 negative = test_number_negate(number->magnitude);
+        u64 unsigned_value = 77;
+        i64 signed_value = 77;
+
+        if (number->negative) {
+            CHECK(test_number_is(string_from_i64(SPAN_FROM_ARRAY(digits), negative, number->base),
+                                 string_from_i64_size(negative, number->base), number->text));
+            CHECK(string_to_i64(text, number->base, &signed_value) && (signed_value == negative));
+            CHECK(string_to_i64(uppercase, number->base, &signed_value) && (signed_value == negative));
+            error_code_set(ERROR_CODE_NONE);
+            CHECK(!string_to_u64(text, number->base, &unsigned_value) && (unsigned_value == 77));
+            CHECK(error_code_get() == ERROR_CODE_NUMBER_INVALID);
+            continue;
+        }
+        CHECK(test_number_is(string_from_u64(SPAN_FROM_ARRAY(digits), number->magnitude, number->base),
+                             string_from_u64_size(number->magnitude, number->base), number->text));
+        CHECK(string_to_u64(text, number->base, &unsigned_value) && (unsigned_value == number->magnitude));
+        CHECK(string_to_u64(uppercase, number->base, &unsigned_value) && (unsigned_value == number->magnitude));
+        error_code_set(ERROR_CODE_NONE);
+        if (number->magnitude > (u64)I64_MAX) {
+            CHECK(!string_to_i64(text, number->base, &signed_value) && (signed_value == 77));
+            CHECK(error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE);
+        } else {
+            CHECK(string_to_i64(text, number->base, &signed_value) && (signed_value == (i64)number->magnitude));
+            CHECK(error_code_get() == ERROR_CODE_NONE);
+        }
+    }
+    error_code_set(ERROR_CODE_NONE);
+    return TRUE;
+}
+
+/* Adds one to the digits of a text. The text gets one more digit when each digit is the last digit of the base. */
+static usize test_digits_increment(char* digits, usize size, u32 base) {
+    static const char DIGITS[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+    usize index = size;
+
+    while (index > 0) {
+        index -= 1;
+        if (digits[index] != DIGITS[base - 1u]) {
+            digits[index] = (digits[index] == '9') ? 'a' : (char)(digits[index] + 1);
+            return size;
+        }
+        digits[index] = '0';
+    }
+    memory_move(digits + 1, digits, size);
+    digits[0] = '1';
+    return size + 1;
+}
+
+/* For each base: the largest value of each type is correct, and the next number is too large for the type. */
+static bool32 test_number_limits_check(void) {
+    char digits[STRING_NUMBER_SIZE_MAX + 2];
+
+    for (u32 base = STRING_BASE_MIN; base <= STRING_BASE_MAX; base += 1) {
+        span digits_span = memory_make_span(digits + 1, STRING_NUMBER_SIZE_MAX);
+        u64 unsigned_value = 5;
+        i64 signed_value = 5;
+        usize size;
+
+        digits[0] = '-';
+        size = string_from_u64(digits_span, U64_MAX, base).size;
+        CHECK(string_to_u64(string_make(digits + 1, size), base, &unsigned_value) && (unsigned_value == U64_MAX));
+        size = test_digits_increment(digits + 1, size, base);
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(!string_to_u64(string_make(digits + 1, size), base, &unsigned_value) && (unsigned_value == U64_MAX));
+        CHECK(error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE);
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(!string_to_i64(string_make(digits, size + 1), base, &signed_value) && (signed_value == 5));
+        CHECK(error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE);
+
+        /* I64_MAX, then its next number: only the negative text is correct. Then neither is correct. */
+        size = string_from_i64(digits_span, I64_MAX, base).size;
+        CHECK(string_to_i64(string_make(digits + 1, size), base, &signed_value) && (signed_value == I64_MAX));
+        CHECK(string_to_i64(string_make(digits, size + 1), base, &signed_value) && (signed_value == -I64_MAX));
+        size = test_digits_increment(digits + 1, size, base);
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(!string_to_i64(string_make(digits + 1, size), base, &signed_value) && (signed_value == -I64_MAX));
+        CHECK(error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE);
+        CHECK(string_to_i64(string_make(digits, size + 1), base, &signed_value) && (signed_value == I64_MIN));
+        size = test_digits_increment(digits + 1, size, base);
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(!string_to_i64(string_make(digits, size + 1), base, &signed_value) && (signed_value == I64_MIN));
+        CHECK(error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE);
+    }
+
+    /* The numbers from zero in each base follow each other, and each text gives its number again. */
+    for (u32 base = STRING_BASE_MIN; base <= STRING_BASE_MAX; base += 1) {
+        char written[STRING_NUMBER_SIZE_MAX];
+        usize size = 1;
+
+        digits[0] = '0';
+        for (u64 value = 0; value < 5000; value += 1) {
+            string text = string_from_u64(SPAN_FROM_ARRAY(written), value, base);
+            u64 read = U64_MAX;
+
+            CHECK(string_match(text, string_make(digits, size)) && (string_from_u64_size(value, base) == size));
+            CHECK(string_to_u64(text, base, &read) && (read == value));
+            size = test_digits_increment(digits, size, base);
+        }
+    }
+    error_code_set(ERROR_CODE_NONE);
+    return TRUE;
+}
+
+typedef struct test_number_defect {
+    const char* text;
+    u32 base;
+    error_code signed_code;
+    error_code unsigned_code;
+} test_number_defect;
+
+/* Texts that are not numbers, and bases that are not correct. */
+static bool32 test_number_failures_check(void) {
+    static const test_number_defect DEFECTS[] = {
+        {"", 10, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"-", 10, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"--4", 10, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"+4", 10, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {" 4", 10, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"4 ", 10, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"4_0", 10, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"4-", 10, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"4.0", 10, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"0x1f", 16, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"2", 2, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"18", 8, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"1a", 10, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"G", 16, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"z", 35, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"@", 36, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"[", 36, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"`", 36, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"{", 36, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"/", 36, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {":", 36, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"\xC3\xA9", 36, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"99999999999999999999999x", 10, ERROR_CODE_NUMBER_INVALID, ERROR_CODE_NUMBER_INVALID},
+        {"99999999999999999999999", 10, ERROR_CODE_NUMBER_OUT_OF_RANGE, ERROR_CODE_NUMBER_OUT_OF_RANGE},
+        {"-99999999999999999999999", 10, ERROR_CODE_NUMBER_OUT_OF_RANGE, ERROR_CODE_NUMBER_INVALID},
+        {"4", 0, ERROR_CODE_ARGUMENT_INVALID, ERROR_CODE_ARGUMENT_INVALID},
+        {"0", 1, ERROR_CODE_ARGUMENT_INVALID, ERROR_CODE_ARGUMENT_INVALID},
+        {"4", 37, ERROR_CODE_ARGUMENT_INVALID, ERROR_CODE_ARGUMENT_INVALID},
+    };
+    static const u32 BASES[] = {0, 1, 37, U32_MAX};
+    arena memory;
+    char digits[STRING_NUMBER_SIZE_MAX];
+    u64 unsigned_value = 6;
+    i64 signed_value = 6;
+
+    for (usize index = 0; index < ARRAY_COUNT(DEFECTS); index += 1) {
+        const test_number_defect* defect = &DEFECTS[index];
+        string text = string_from_terminated(defect->text);
+
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(!string_to_u64(text, defect->base, &unsigned_value) && (unsigned_value == 6));
+        CHECK(error_code_get() == defect->unsigned_code);
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(!string_to_i64(text, defect->base, &signed_value) && (signed_value == 6));
+        CHECK(error_code_get() == defect->signed_code);
+    }
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!string_to_u64(STRING_LITERAL("4"), 10, NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!string_to_i64(STRING_LITERAL("4"), 10, NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!string_to_u64(string_make(NULL, 2), 10, &unsigned_value) &&
+          (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!string_to_i64(string_make(NULL, 2), 10, &signed_value) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+
+    /* Leading zeros and a negative zero are correct, and a success does not change the error code. */
+    error_code_set(ERROR_CODE_STREAM_UNAVAILABLE);
+    CHECK(string_to_u64(STRING_LITERAL("0000000000000000000000000042"), 10, &unsigned_value) && (unsigned_value == 42));
+    CHECK(string_to_i64(STRING_LITERAL("-0"), 10, &signed_value) && (signed_value == 0));
+    CHECK(string_to_i64(STRING_LITERAL("-007"), 8, &signed_value) && (signed_value == -7));
+    CHECK(error_code_get() == ERROR_CODE_STREAM_UNAVAILABLE);
+
+    memory_fill(digits, 'x', sizeof(digits));
+    for (usize index = 0; index < ARRAY_COUNT(BASES); index += 1) {
+        memory = test_arena_make(0, 100, FALSE);
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(string_from_u64_size(12, BASES[index]) == STRING_SIZE_INVALID);
+        CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(string_from_i64_size(-12, BASES[index]) == STRING_SIZE_INVALID);
+        CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(test_failure_is(string_from_u64(SPAN_FROM_ARRAY(digits), 12, BASES[index]), ERROR_CODE_ARGUMENT_INVALID));
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(
+            test_failure_is(string_from_i64(SPAN_FROM_ARRAY(digits), -12, BASES[index]), ERROR_CODE_ARGUMENT_INVALID));
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(test_failure_is(string_from_u64_in_arena(&memory, 12, BASES[index]), ERROR_CODE_ARGUMENT_INVALID));
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(test_failure_is(string_from_i64_in_arena(&memory, -12, BASES[index]), ERROR_CODE_ARGUMENT_INVALID));
+        CHECK(memory.used == 0);
+    }
+    for (usize index = 0; index < sizeof(digits); index += 1) {
+        CHECK(digits[index] == 'x');
+    }
+    error_code_set(ERROR_CODE_NONE);
+    return TRUE;
+}
+
+typedef struct test_float_number {
+    const char* text;
+    /** The bits of the `f64` and of the `f32` for the text. */
+    u64 wide_bits;
+    u32 narrow_bits;
+    /** The shortest texts of the two values. */
+    const char* wide_text;
+    const char* narrow_text;
+} test_float_number;
+
+static const test_float_number FLOAT_NUMBERS[] = {
+    {"0.1", 0x3FB999999999999Au, 0x3DCCCCCDu, "0.1", "0.1"},
+    {"-2.5e-8", 0xBE5AD7F29ABCAF48u, 0xB2D6BF95u, "-2.5e-8", "-2.5e-8"},
+    {"16777217", 0x4170000010000000u, 0x4B800000u, "16777217.0", "16777216.0"},
+    {"0x1.8p1", 0x4008000000000000u, 0x40400000u, "3.0", "3.0"},
+    {"0.3333333333333333", 0x3FD5555555555555u, 0x3EAAAAABu, "0.3333333333333333", "0.33333334"},
+    {"1e-46", 0x366244CE242C5561u, 0x00000000u, "1e-46", "0.0"},
+    {"-0", 0x8000000000000000u, 0x80000000u, "-0.0", "-0.0"},
+    {"-inf", 0xFFF0000000000000u, 0xFF800000u, "-inf", "-inf"},
+};
+
+typedef struct test_float_call {
+    f64 wide;
+    f32 narrow;
+    bool32 is_wide;
+    const char* text;
+} test_float_call;
+
+static bool32 test_arena_float_call(arena* memory, const void* input, span* result) {
+    const test_float_call* call = (const test_float_call*)input;
+    string text =
+        call->is_wide ? string_from_f64_in_arena(memory, call->wide) : string_from_f32_in_arena(memory, call->narrow);
+
+    *result = memory_make_span((void*)text.data, text.size);
+    return (text.data == NULL) || test_string_is(text, call->text);
+}
+
+/* The values of the two types in both directions. The bits show the exact value, also for a negative zero. */
+static bool32 test_floats_check(void) {
+    char digits[STRING_FLOAT_SIZE_MAX];
+    f64 wide = 0.75;
+    f32 narrow = 0.75f;
+
+    for (usize index = 0; index < ARRAY_COUNT(FLOAT_NUMBERS); index += 1) {
+        const test_float_number* number = &FLOAT_NUMBERS[index];
+        string text = string_from_terminated(number->text);
+        test_float_call call;
+        u64 wide_bits;
+        u32 narrow_bits;
+
+        error_code_set(ERROR_CODE_STREAM_UNAVAILABLE);
+        CHECK(string_to_f64(text, &call.wide) && string_to_f32(text, &call.narrow));
+        CHECK(error_code_get() == ERROR_CODE_STREAM_UNAVAILABLE);
+        memory_copy(&wide_bits, &call.wide, sizeof(wide_bits));
+        memory_copy(&narrow_bits, &call.narrow, sizeof(narrow_bits));
+        CHECK((wide_bits == number->wide_bits) && (narrow_bits == number->narrow_bits));
+
+        CHECK(test_number_is(string_from_f64(SPAN_FROM_ARRAY(digits), call.wide), string_from_f64_size(call.wide),
+                             number->wide_text));
+        CHECK(test_number_is(string_from_f32(SPAN_FROM_ARRAY(digits), call.narrow), string_from_f32_size(call.narrow),
+                             number->narrow_text));
+        call.is_wide = TRUE;
+        call.text = number->wide_text;
+        CHECK(test_arena_check(test_arena_float_call, &call, string_from_f64_size(call.wide), 1));
+        call.is_wide = FALSE;
+        call.text = number->narrow_text;
+        CHECK(test_arena_check(test_arena_float_call, &call, string_from_f32_size(call.narrow), 1));
+    }
+
+    /* The largest f32 is not the largest f64. A failure does not change the result. */
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!string_to_f32(STRING_LITERAL("-1e39"), &narrow) && (error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE));
+    CHECK(string_to_f64(STRING_LITERAL("-1e39"), &wide) && (wide < -9e38));
+    wide = 0.75;
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!string_to_f64(STRING_LITERAL("1e309"), &wide) && (error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!string_to_f64(STRING_LITERAL("1.5 "), &wide) && (error_code_get() == ERROR_CODE_NUMBER_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!string_to_f32(STRING_LITERAL(""), &narrow) && (error_code_get() == ERROR_CODE_NUMBER_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!string_to_f32(string_make(NULL, 1), &narrow) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    CHECK((wide > 0.7) && (wide < 0.8) && (narrow > 0.7f) && (narrow < 0.8f));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!string_to_f64(STRING_LITERAL("1.5"), NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!string_to_f32(STRING_LITERAL("1.5"), NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(test_failure_is(string_from_f64(memory_make_span(digits, 2), 0.1), ERROR_CODE_SPAN_TOO_SMALL));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(test_failure_is(string_from_f32(memory_make_span(NULL, 9), 0.1f), ERROR_CODE_ARGUMENT_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    return TRUE;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Steps through a text
+ * ------------------------------------------------------------------------------------------ */
+
+/* The largest size of a text whose parts and lines the tests examine for each text of a few letters. */
+#define TEST_STEP_TEXT_SIZE 7
+
+/* Makes the text with a number: each digit of the number in the base of the letters is one letter. */
+static string test_step_text(char* bytes, usize size, u32 number, const char* letters, u32 letter_count) {
+    for (usize index = 0; index < size; index += 1) {
+        bytes[index] = letters[number % letter_count];
+        number /= letter_count;
+    }
+    return string_make(bytes, size);
+}
+
+/* Compares the parts of a text with an examination of each position. */
+static bool32 test_parts_are_correct(string text, string separator) {
+    string_parts parts = string_parts_start(text, separator);
+    string part = STRING_INITIALIZER("before");
+    usize start = 0;
+    usize position = 0;
+
+    while ((separator.size > 0) && ((position + separator.size) <= text.size)) {
+        if (!memory_match(text.data + position, separator.data, separator.size)) {
+            position += 1;
+            continue;
+        }
+        CHECK(string_parts_next(&parts, &part));
+        CHECK((part.data == (text.data + start)) && (part.size == (position - start)));
+        position += separator.size;
+        start = position;
+    }
+    CHECK(string_parts_next(&parts, &part));
+    CHECK((part.data == (text.data + start)) && (part.size == (text.size - start)));
+    part = STRING_LITERAL("after");
+    CHECK(!string_parts_next(&parts, &part) && test_string_is(part, "after"));
+    CHECK(!string_parts_next(&parts, &part) && test_string_is(part, "after"));
+    return TRUE;
+}
+
+static bool32 test_parts_check(void) {
+    static const string SEPARATORS[] = {
+        STRING_INITIALIZER(","),  STRING_INITIALIZER(",,"), STRING_INITIALIZER("a,"),
+        STRING_INITIALIZER(",a"), STRING_INITIALIZER(""),   STRING_INITIALIZER("a,a"),
+    };
+    char bytes[TEST_STEP_TEXT_SIZE + 3];
+    string part = STRING_INITIALIZER("before");
+    string_parts parts = string_parts_start(string_make(NULL, 0), STRING_LITERAL(","));
+
+    for (usize size = 0; size <= ARRAY_COUNT(bytes); size += 1) {
+        for (u32 number = 0; number < (1u << size); number += 1) {
+            string text = test_step_text(bytes, size, number, "a,", 2);
+
+            for (usize index = 0; index < ARRAY_COUNT(SEPARATORS); index += 1) {
+                CHECK(test_parts_are_correct(text, SEPARATORS[index]));
+            }
+        }
+    }
+    CHECK(string_parts_next(&parts, &part) && (part.size == 0));
+    CHECK(!string_parts_next(&parts, &part));
+    return TRUE;
+}
+
+static bool32 test_lines_check(void) {
+    char bytes[TEST_STEP_TEXT_SIZE];
+    string line = STRING_INITIALIZER("before");
+    string_lines lines = string_lines_start(string_make(NULL, 0));
+    u32 count = 1;
+
+    CHECK(!string_lines_next(&lines, &line) && test_string_is(line, "before"));
+    for (usize size = 0; size <= TEST_STEP_TEXT_SIZE; size += 1) {
+        for (u32 number = 0; number < count; number += 1) {
+            string text = test_step_text(bytes, size, number, "a\r\n", 3);
+            usize start = 0;
+
+            lines = string_lines_start(text);
+            for (usize position = 0; position < size; position += 1) {
+                usize end = position;
+
+                if (bytes[position] != '\n') {
+                    continue;
+                }
+                if ((end > start) && (bytes[end - 1] == '\r')) {
+                    end -= 1;
+                }
+                CHECK(string_lines_next(&lines, &line));
+                CHECK((line.data == (bytes + start)) && (line.size == (end - start)));
+                start = position + 1;
+            }
+            if (start < size) {
+                CHECK(string_lines_next(&lines, &line));
+                CHECK((line.data == (bytes + start)) && (line.size == (size - start)));
+            }
+            line = STRING_LITERAL("after");
+            CHECK(!string_lines_next(&lines, &line) && !string_lines_next(&lines, &line));
+            CHECK(test_string_is(line, "after"));
+        }
+        count *= 3;
+    }
     return TRUE;
 }
 
@@ -1650,34 +2094,39 @@ static bool32 test_arena_overlap_check(void) {
 
 typedef struct test_arena_number {
     bool32 is_signed;
+    u32 base;
     u64 bits;
 } test_arena_number;
 
 static bool32 test_arena_number_call(arena* memory, const void* input, span* result) {
     const test_arena_number* number = (const test_arena_number*)input;
     char digits[STRING_NUMBER_SIZE_MAX];
-    string text = number->is_signed ? string_from_i64_in_arena(memory, -(i64)(~number->bits) - 1)
-                                    : string_from_u64_in_arena(memory, number->bits);
+    string text = number->is_signed ? string_from_i64_in_arena(memory, -(i64)(~number->bits) - 1, number->base)
+                                    : string_from_u64_in_arena(memory, number->bits, number->base);
 
     *result = memory_make_span((void*)text.data, text.size);
     return (text.data == NULL) ||
-           string_match(text, number->is_signed ? string_from_i64(SPAN_FROM_ARRAY(digits), -(i64)(~number->bits) - 1)
-                                                : string_from_u64(SPAN_FROM_ARRAY(digits), number->bits));
+           string_match(text, number->is_signed
+                                  ? string_from_i64(SPAN_FROM_ARRAY(digits), -(i64)(~number->bits) - 1, number->base)
+                                  : string_from_u64(SPAN_FROM_ARRAY(digits), number->bits, number->base));
 }
 
 static bool32 test_arena_numbers_check(void) {
     static const u64 VALUES[] = {0, 7, 10, 4000000000u, (u64)1 << 63, ~(u64)0, ~(u64)0 - 99};
+    static const u32 BASES[] = {16, 10, 2, 36, 7};
 
     for (usize index = 0; index < ARRAY_COUNT(VALUES); index += 1) {
         test_arena_number number;
 
         number.bits = VALUES[index];
+        number.base = BASES[index % ARRAY_COUNT(BASES)];
         number.is_signed = FALSE;
-        CHECK(test_arena_check(test_arena_number_call, &number, string_from_u64_size(number.bits), 1));
+        CHECK(test_arena_check(test_arena_number_call, &number, string_from_u64_size(number.bits, number.base), 1));
         /* The smallest and the largest signed numbers have the same bits as these unsigned numbers. */
         if ((number.bits >> 63) != 0) {
             number.is_signed = TRUE;
-            CHECK(test_arena_check(test_arena_number_call, &number, string_from_i64_size(-(i64)(~number.bits) - 1), 1));
+            CHECK(test_arena_check(test_arena_number_call, &number,
+                                   string_from_i64_size(-(i64)(~number.bits) - 1, number.base), 1));
         }
     }
     return TRUE;
@@ -1778,6 +2227,12 @@ static test_function* const TESTS[] = {
     test_list_failure_check,
     test_list_overlap_check,
     test_numbers_check,
+    test_number_bases_check,
+    test_number_limits_check,
+    test_number_failures_check,
+    test_floats_check,
+    test_parts_check,
+    test_lines_check,
     test_list_random_check,
     test_arena_results_check,
     test_arena_failures_check,

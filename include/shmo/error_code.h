@@ -59,7 +59,9 @@ typedef enum error_code {
     /** The command line has more arguments than `PLATFORM_ARGUMENT_COUNT_MAX`. */
     ERROR_CODE_ARGUMENTS_TOO_MANY,
     /** The type of the result has no value that is equal to the number. */
-    ERROR_CODE_NUMBER_OUT_OF_RANGE
+    ERROR_CODE_NUMBER_OUT_OF_RANGE,
+    /** The text is not a number of the form that the function reads. */
+    ERROR_CODE_NUMBER_INVALID
 } error_code;
 
 /**

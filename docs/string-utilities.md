@@ -1,6 +1,6 @@
 # String utilities
 
-The string utilities are the functions of the library that examine and make strings. `include/shmo/string_utilities.h` declares them. Each function name starts with `string_`.
+The string utilities are the functions of the library that examine and make strings. `include/shmo/string_utilities.h` declares most of them, and their names start with `string_`. Three more modules are for the parts of a text: the string builder, UTF-8, and the texts of floating-point numbers.
 
 The functions obey the [Interface rules](interface-rules.md).
 
@@ -10,7 +10,11 @@ The functions obey the [Interface rules](interface-rules.md).
 | --- | --- |
 | `include/shmo/string_utilities.h` | The `string` type and the declarations of the functions |
 | `src/string_utilities.c` | The functions |
-| `tests/string_test.c` | The test program |
+| `include/shmo/string_builder.h`, `src/string_builder.c` | The string builder, which makes a text part by part in an arena |
+| `include/shmo/utf8.h`, `src/utf8.c` | The decoding and the encoding of code points in UTF-8 |
+| `src/utf8_sequence.h` | The rules for the bytes of one code point, which `utf8.c` and `json.c` use |
+| `include/shmo/float_text.h`, `src/float_text.c` | The change of floating-point numbers into text, and of text into floating-point numbers |
+| `tests/string_test.c`, `tests/string_builder_test.c`, `tests/utf8_test.c`, `tests/float_text_test.c` | The test programs |
 
 ## The `string` type
 
@@ -88,18 +92,49 @@ Only `string_slice` can fail. It sets `ERROR_CODE_RANGE_INVALID` for a range tha
 
 White space is a space, a tab, a line feed, a vertical tab, a form feed, or a carriage return.
 
-`string_cut` gives the part before the separator and the part after it. This example reads each item of a list.
+`string_cut` gives the part before the separator and the part after it. This example divides an option into its name and its value.
 
 ```c
-string rest = STRING_LITERAL("a,b,c");
+string name;
+string value;
 
-while (rest.size > 0) {
-    string item;
-
-    string_cut(rest, STRING_LITERAL(","), &item, &rest);
-    item_use(item);
+if (string_cut(STRING_LITERAL("--output=a.txt"), STRING_LITERAL("="), &name, &value)) {
+    option_set(name, value);
 }
 ```
+
+## Steps through a text
+
+These functions give the pieces of a text one by one. They take no memory, and they do not fail. Each piece refers to the bytes of the text.
+
+| Functions | Pieces |
+| --- | --- |
+| `string_parts_start`, `string_parts_next` | The parts between the occurrences of a separator |
+| `string_lines_start`, `string_lines_next` | The lines |
+| `utf8_code_points_start`, `utf8_code_points_next` | The code points. Refer to [UTF-8](#utf-8). |
+
+The start function gives an object that holds the position in the text. The next function gives one piece. It gives `FALSE` after the last piece, and it then does not change its result.
+
+```c
+string_lines lines = string_lines_start(text);
+string line;
+
+while (string_lines_next(&lines, &line)) {
+    line_use(line);
+}
+```
+
+These rules apply to the parts:
+
+- A text has one part more than it has separators. Thus `a,,b` has three parts, and `a,` has two parts.
+- An empty text has one empty part.
+- A separator that has no bytes does not occur. The text is then one part.
+
+These rules apply to the lines:
+
+- An LF ends a line, and also a CR and an LF together. The line does not include these bytes.
+- A CR alone is a byte of its line.
+- A line end that is the last bytes of the text does not start one more line. Thus an empty text has no line, and a text with only an LF has one empty line.
 
 ## Functions that write into a destination
 
@@ -141,33 +176,151 @@ A function with the suffix `_in_arena` has no destination. The other causes are 
 
 ## Numbers as text
 
-These functions write an integer as decimal digits into a destination. `string_from_u64_in_arena` and `string_from_i64_in_arena` take the memory from an arena.
+### Integers
 
-| Function | Size function | Result |
-| --- | --- | --- |
-| `string_from_u64` | `string_from_u64_size` | The text of an unsigned integer |
-| `string_from_i64` | `string_from_i64_size` | The text of a signed integer |
+These functions write an integer as text. The suffix `_size` gives the size, and the suffix `_in_arena` gives the function that takes the memory from an arena.
 
-These rules apply to the text:
+| Function | Result |
+| --- | --- |
+| `string_from_u64(destination, value, base)` | The text of an unsigned integer |
+| `string_from_i64(destination, value, base)` | The text of a signed integer |
+
+The base is from `STRING_BASE_MIN`, which is 2, to `STRING_BASE_MAX`, which is 36. These rules apply to the text:
 
 - The text has a minus sign before a negative number.
-- The text has no zeros before the first digit that is not zero.
-- The number zero gives the text `0`.
-- The text has no terminator.
+- The digits above 9 are lowercase letters: `a` is 10, and `z` is 35.
+- The text has no zeros before the first digit that is not zero. The number zero gives the text `0`.
+- The text has no prefix for the base, and no terminator.
 
-The text has 1 to `STRING_NUMBER_SIZE_MAX` bytes. `STRING_NUMBER_SIZE_MAX` is 20. Thus a destination of `STRING_NUMBER_SIZE_MAX` bytes is always sufficient. The size functions do not fail.
+The text has 1 to `STRING_NUMBER_SIZE_MAX` bytes. `STRING_NUMBER_SIZE_MAX` is 65: 64 binary digits and a sign. Thus a destination of `STRING_NUMBER_SIZE_MAX` bytes is always sufficient.
 
 ```c
 char digits[STRING_NUMBER_SIZE_MAX];
-string count = string_from_u64(SPAN_FROM_ARRAY(digits), args.size);
+string count = string_from_u64(SPAN_FROM_ARRAY(digits), args.size, 10);
 ```
 
-On failure, the data of the result is `NULL`, and the function does not write to the destination.
+These functions read an integer from a text.
+
+| Function | Result |
+| --- | --- |
+| `string_to_u64(text, base, &value)` | An unsigned integer |
+| `string_to_i64(text, base, &value)` | A signed integer. The text can start with a minus sign. |
+
+A function that reads an integer reads all bytes of the text. The letters can be uppercase or lowercase, and zeros before the number are correct. White space, a plus sign, a prefix for the base, and a separator between the digits are not correct.
+
+### Floating-point numbers
+
+| Function | Operation |
+| --- | --- |
+| `string_from_f64(destination, value)`, `string_from_f32(destination, value)` | Write the shortest decimal text that gives the number again |
+| `string_to_f64(text, &value)`, `string_to_f32(text, &value)` | Give the number of the type that is nearest to the number of a text |
+
+`string_from_f64` and `string_from_f32` also have the forms with the suffixes `_size` and `_in_arena`. The text has 3 to `STRING_FLOAT_SIZE_MAX` bytes, and `STRING_FLOAT_SIZE_MAX` is 24.
+
+These rules apply to the text of a number:
+
+- The text has a fraction or an exponent. Examples are `3.0`, `0.1`, `1e30`, and `-2.5e-8`.
+- A number whose decimal exponent is from -4 to 15 has no exponent in its text.
+- An infinity gives `inf` or `-inf`, and each NaN gives `nan`. A negative zero gives `-0.0`.
+- An `f32` and an `f64` can have different texts for one number. The `f32` that is nearest to 1/3 gives `0.33333334`, and the `f64` gives `0.3333333333333333`.
+
+A text to read has one of these forms, after an optional minus sign:
+
+| Form | Examples |
+| --- | --- |
+| Decimal digits, with an optional fraction and an optional exponent | `15`, `0.1`, `2.5e-8` |
+| `0x` and hexadecimal digits, with an optional fraction, then `p` and a power of two in decimal digits | `0x1.8p1`, `0xffp-4` |
+| A word | `inf`, `nan` |
+
+A `.` must have a digit on each side. The letters of a digit, `x`, `e`, and `p` can be uppercase or lowercase.
+
+The result is exact: no other number of the type is nearer to the number of the text. If two numbers are equally near, the result is the number whose last bit is zero. A number that is too small for the type gives zero.
+
+`float_text.h` has the functions below these. They use the bits of a number, and thus no operation on floating-point numbers. A program for a different processor can use them.
+
+| Function | Operation |
+| --- | --- |
+| `float_text_decode(text, format, &value)` | Gives the bits. It also tells if the function rounded the number, and if the number is too large for the format. |
+| `float_text_encode(destination, bits, format)` | Writes the text of the bits |
+
+`float_text_decode` gives an infinity for a number that is too large. `string_to_f64` and `string_to_f32` fail for such a number.
+
+A text of 19 digits or fewer with a decimal exponent from -27 to 27 needs one product or one quotient of integers. All other texts, and each text that a function writes, need calculations with decimal digits. The number of these calculations increases with the magnitude of the exponent. Thus a number near the limits of an `f64` takes approximately 100 times the time of a number near 1.
+
+### Failures of the numbers
+
+On failure, the data of a text is `NULL`, and the function does not write to the destination. A function that reads a number then gives `FALSE`, and it does not change the result. A size function gives `STRING_SIZE_INVALID`.
 
 | Code | Cause |
 | --- | --- |
-| `ERROR_CODE_ARGUMENT_INVALID` | The data of the destination is `NULL`. |
+| `ERROR_CODE_ARGUMENT_INVALID` | The base is not correct. The data of the destination or the result pointer is `NULL`. The text has bytes and `NULL` data. |
 | `ERROR_CODE_SPAN_TOO_SMALL` | The destination has fewer bytes than the text. |
+| `ERROR_CODE_NUMBER_INVALID` | The text is not a number of the form that the function reads. |
+| `ERROR_CODE_NUMBER_OUT_OF_RANGE` | The type cannot hold the number. |
+
+The functions with the suffix `_in_arena` have the failures of [Failures](#failures).
+
+## String builder
+
+A `string_builder` makes one text in an arena, part by part. `string_builder_start` starts it, each add function adds one part, and `string_builder_end` gives the text.
+
+```c
+string_builder text = string_builder_start(memory);
+string result;
+
+string_builder_add(&text, STRING_LITERAL("address 0x"));
+string_builder_add_u64(&text, address, 16);
+string_builder_add_code_point(&text, '\n');
+result = string_builder_end(&text);
+if (result.data == NULL) {
+    return error_code_get();
+}
+```
+
+| Function | Part |
+| --- | --- |
+| `string_builder_add(&text, part)` | A string |
+| `string_builder_add_repeat(&text, part, count)` | A string many times |
+| `string_builder_add_aligned(&text, part, width, alignment, fill)` | A string in a field |
+| `string_builder_add_code_point(&text, code_point)` | A code point in UTF-8, such as `','` |
+| `string_builder_add_u64(&text, value, base)`, `string_builder_add_i64(&text, value, base)` | An integer |
+| `string_builder_add_f64(&text, value)`, `string_builder_add_f32(&text, value)` | A floating-point number |
+
+`string_builder_add_aligned` makes a string as wide as a field. The width counts code points. `STRING_ALIGNMENT_LEFT` puts the fill characters after the string, and `STRING_ALIGNMENT_RIGHT` puts them before it. `STRING_ALIGNMENT_CENTER` puts them on the two sides. A string that is wider than the field gets no fill characters, and it keeps all of its bytes.
+
+The member `size` is the number of bytes of the text until now. A part can be a piece of the text itself. After `string_builder_end`, the builder is ready for the first part of a new text.
+
+### Memory of the builder
+
+While the text has the last bytes of the arena, each part goes directly after it. The caller can also take other memory from the arena between two parts. The next part then moves the text into a new block, which has room for two times the text. Thus the bytes that the builder copies increase only as the size of the text. The old blocks stay in the arena until the caller resets it. All blocks together have less than four times the size of the text.
+
+`string_builder_end` gives the room that is left back to the arena, if no other memory comes after it. Do not reset the arena to a mark before the text while the builder is in use.
+
+### Failures of the builder
+
+The first failure stops the builder. It sets the error code, and the builder then ignores each subsequent part. `string_builder_end` gives a `NULL` result and sets the code of the first failure again. Thus one examination after `string_builder_end` is sufficient.
+
+| Code | Cause |
+| --- | --- |
+| `ERROR_CODE_ARGUMENT_INVALID` | The arena is `NULL`, or it has no block. A string has bytes and `NULL` data. A base, an alignment, or a code point is not correct. |
+| `ERROR_CODE_SPAN_OVERLAP` | A string has bytes in the free bytes of the arena. |
+| `ERROR_CODE_ARENA_FULL` | The arena has too few free bytes for the text. |
+| `ERROR_CODE_SIZE_OVERFLOW` | The size of the text is too large for a `usize`. |
+
+## UTF-8
+
+Correct UTF-8 is the form that RFC 3629 defines. An overlong form, the form of a surrogate, and a code point above U+10FFFF are not correct.
+
+| Function | Operation |
+| --- | --- |
+| `utf8_decode_code_point(text, position, &code_point)` | Decodes the code point at a position, and gives its number of bytes |
+| `utf8_code_points_start(text)`, `utf8_code_points_next(&points, &code_point)` | Give each code point of a text |
+| `utf8_find_invalid(text)` | Gives the position of the first bytes that are not correct, or `UTF8_INDEX_NONE` |
+| `utf8_code_point_encode(destination, code_point)` | Writes the bytes of a code point. The function also has the forms with the suffixes `_size` and `_in_arena`. |
+
+Bytes that are not correct are a result, and not a failure. They give the value `UTF8_CODE_POINT_INVALID`. The number of bytes is then the size of the longest start of a correct sequence, and a minimum of one byte. This is the "maximal subpart" of the Unicode standard. Thus a caller can continue after these bytes.
+
+`utf8_decode_code_point` fails with `ERROR_CODE_RANGE_INVALID` for a position that is not in the text. `utf8_code_point_encode` fails with `ERROR_CODE_ARGUMENT_INVALID` for a surrogate and for a value above U+10FFFF.
 
 ## Lists that the function writes into a destination
 
@@ -246,12 +399,18 @@ path = string_replace(destination, path, STRING_LITERAL("/"), STRING_LITERAL("::
 
 - `string_to_upper` and `string_to_lower` change only the ASCII letters. All other bytes stay the same.
 - `string_compare` uses the values of the bytes. It does not use the rules of a language.
-- `string_from_u64` and `string_from_i64` write only decimal digits. The module has no functions for a different base.
-- The module has no functions that change a string into a number.
+- The width of a field counts code points. It does not count the cells that a terminal shows.
 
 ## Tests
 
-The program `shmo_string_test` examines the functions. The CMake test `string_functions_pass` runs it.
+| Program | CMake test | Subject |
+| --- | --- | --- |
+| `shmo_string_test` | `string_functions_pass` | The functions of `string_utilities.h` |
+| `shmo_string_builder_test` | `string_builder_functions_pass` | The string builder |
+| `shmo_utf8_test` | `utf8_functions_pass` | UTF-8 |
+| `shmo_float_text_test` | `float_text_functions_pass` | The texts of floating-point numbers |
+
+### Strings
 
 The tests have five groups:
 
@@ -263,6 +422,12 @@ The tests have five groups:
 
 Each overlap test calculates the correct result from a copy of the area. It also calculates if the function must fail. Then it compares these values with the result of the function.
 
-One test examines `string_from_u64` and `string_from_i64`: the limits of each type, the size functions, and the failures. A second test compares `string_find` and `string_find_last` with a search that examines each position. It uses each pattern and each text of two letters up to a size, and random texts that hold parts of their pattern.
+The tests of the integers use each base. They add one to the text of the largest number of each type, and make sure that the function refuses the new text. The tests of the steps use each text of a few letters up to a size. One test compares `string_find` and `string_find_last` with a search that examines each position. It uses each pattern and each text of two letters up to a size, and random texts that hold parts of their pattern.
 
-The exit status of the program is zero if all tests pass. If a test fails, the exit status is the position of that test in the table `TESTS`.
+### String builder, UTF-8, and floating-point numbers
+
+- The random test of the builder writes each text a second time with simple code. It takes other memory from the arena between the parts, and makes sure that this memory stays the same.
+- The tests of UTF-8 use each code point. For random bytes, they compare the results with the table of correct sequences of the Unicode standard.
+- The tests of the floating-point numbers use numbers that are halfway between two values, and texts of one million digits. One test compares the two calculations that read a text.
+
+The exit status of a program is zero if all tests pass. If a test fails, the exit status is the position of that test in the table `TESTS`.

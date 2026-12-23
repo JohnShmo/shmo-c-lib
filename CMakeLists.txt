@@ -49,8 +49,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
         list(APPEND SHMO_IMAGE_THREAD_SOURCES src/image_windows_x86.S)
     endif()
     set(SHMO_PLATFORM_STATIC_SOURCES src/platform_windows.c)
-    set(SHMO_PLATFORM_SOURCES ${SHMO_PLATFORM_STATIC_SOURCES} ${SHMO_IMAGE_THREAD_SOURCES})
-    set(SHMO_START_SOURCES src/start_windows.c src/image_windows_float.c ${SHMO_IMAGE_THREAD_SOURCES})
+    set(SHMO_IMAGE_SOURCES src/image_windows_float.c ${SHMO_IMAGE_THREAD_SOURCES})
+    set(SHMO_PLATFORM_SOURCES ${SHMO_PLATFORM_STATIC_SOURCES} ${SHMO_IMAGE_SOURCES})
+    set(SHMO_START_SOURCES src/start_windows.c ${SHMO_IMAGE_SOURCES})
 else()
     # Each assembly file is for one processor family. For all other processors, it is empty.
     set(SHMO_PLATFORM_SOURCES
@@ -96,12 +97,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
 endif()
 set(SHMO_SOURCES
     src/arena.c
+    src/array.c
     src/base.c
     src/command_line.c
     src/error_code.c
     src/file_io.c
+    src/float_text.c
+    src/hash.c
     src/json.c
-    src/string_utilities.c)
+    src/map.c
+    src/string_builder.c
+    src/string_utilities.c
+    src/utf8.c)
 
 # Adds a shared library of shmo. The library exports only the functions of its interface.
 function(shmo_add_library name symbol)

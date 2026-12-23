@@ -14,6 +14,9 @@
 
 #include "shmo/json.h"
 
+#include "shmo/utf8.h"
+#include "utf8_sequence.h"
+
 /* The bytes of the character U+FFFD in UTF-8. */
 static const u8 JSON_REPLACEMENT[] = {0xEFu, 0xBFu, 0xBDu};
 
@@ -102,68 +105,6 @@ static u32 json_hex_value(u8 byte) {
 }
 
 /*
- * Gives the number of bytes of the UTF-8 character at the start of `bytes`. Gives zero if the
- * bytes do not start a correct character. The rules are those of the Unicode standard: no
- * overlong form, no surrogate, and no value above U+10FFFF.
- */
-static usize json_utf8_size(const u8* bytes, usize remaining) {
-    u8 first = bytes[0];
-    u8 low = 0x80u;
-    u8 high = 0xBFu;
-    usize size;
-
-    if (first < 0x80u) {
-        return 1;
-    }
-    if ((first >= 0xC2u) && (first <= 0xDFu)) {
-        size = 2;
-    } else if ((first >= 0xE0u) && (first <= 0xEFu)) {
-        size = 3;
-        low = (first == 0xE0u) ? 0xA0u : low;
-        high = (first == 0xEDu) ? 0x9Fu : high;
-    } else if ((first >= 0xF0u) && (first <= 0xF4u)) {
-        size = 4;
-        low = (first == 0xF0u) ? 0x90u : low;
-        high = (first == 0xF4u) ? 0x8Fu : high;
-    } else {
-        return 0;
-    }
-    if ((remaining < size) || (bytes[1] < low) || (bytes[1] > high)) {
-        return 0;
-    }
-    for (usize index = 2; index < size; index += 1) {
-        if ((bytes[index] < 0x80u) || (bytes[index] > 0xBFu)) {
-            return 0;
-        }
-    }
-    return size;
-}
-
-/* Writes a code point in UTF-8 at `output`. Gives the number of bytes. */
-static usize json_write_code_point(u8* output, u32 code_point) {
-    if (code_point < 0x80u) {
-        output[0] = (u8)code_point;
-        return 1;
-    }
-    if (code_point < 0x800u) {
-        output[0] = (u8)(0xC0u | (code_point >> 6));
-        output[1] = (u8)(0x80u | (code_point & 0x3Fu));
-        return 2;
-    }
-    if (code_point < 0x10000u) {
-        output[0] = (u8)(0xE0u | (code_point >> 12));
-        output[1] = (u8)(0x80u | ((code_point >> 6) & 0x3Fu));
-        output[2] = (u8)(0x80u | (code_point & 0x3Fu));
-        return 3;
-    }
-    output[0] = (u8)(0xF0u | (code_point >> 18));
-    output[1] = (u8)(0x80u | ((code_point >> 12) & 0x3Fu));
-    output[2] = (u8)(0x80u | ((code_point >> 6) & 0x3Fu));
-    output[3] = (u8)(0x80u | (code_point & 0x3Fu));
-    return 4;
-}
-
-/*
  * Examination of a text
  */
 
@@ -217,7 +158,7 @@ static usize json_string_scan(json_parse_state* parse, usize start) {
             json_set_defect(parse, JSON_DEFECT_CONTROL_CHARACTER, position);
             return 0;
         } else {
-            usize character_size = json_utf8_size(bytes + position, size - position);
+            usize character_size = utf8_sequence_size(bytes + position, size - position);
 
             if (character_size == 0) {
                 json_set_defect(parse, JSON_DEFECT_UTF8_INVALID, position);
@@ -726,7 +667,7 @@ static usize json_character_next(const u8* bytes, usize size, usize* position, u
                 memory_copy(character, JSON_REPLACEMENT, sizeof(JSON_REPLACEMENT));
                 return sizeof(JSON_REPLACEMENT);
             }
-            return json_write_code_point(character, code_point);
+            return utf8_code_point_encode(memory_make_span(character, UTF8_CODE_POINT_SIZE_MAX), code_point).size;
         default:
             character[0] = bytes[at + 1];
             break;
@@ -998,6 +939,13 @@ bool32 json_number_to_u64(json_document document, u32 value, u64* result) {
     return TRUE;
 }
 
+bool32 json_number_to_f64(json_document document, u32 value, f64* result) {
+    if ((result == NULL) || (json_get_kind(document, value) != JSON_KIND_NUMBER)) {
+        return json_fail(ERROR_CODE_ARGUMENT_INVALID);
+    }
+    return string_to_f64(json_get_text(document, value), result);
+}
+
 /*
  * The writer
  */
@@ -1107,7 +1055,7 @@ static usize json_escaped_character_size(const u8* bytes, usize size, usize posi
     if (byte < 0x20u) {
         return 6;
     }
-    character_size = json_utf8_size(bytes + position, size - position);
+    character_size = utf8_sequence_size(bytes + position, size - position);
     if (character_size == 0) {
         return sizeof(JSON_REPLACEMENT);
     }
@@ -1286,7 +1234,7 @@ void json_write_i64(json_writer* writer, i64 value) {
     if (!json_value_begin(writer)) {
         return;
     }
-    json_writer_append(writer, string_from_i64(SPAN_FROM_ARRAY(digits), value));
+    json_writer_append(writer, string_from_i64(SPAN_FROM_ARRAY(digits), value, 10));
     json_value_finish(writer);
 }
 
@@ -1296,7 +1244,24 @@ void json_write_u64(json_writer* writer, u64 value) {
     if (!json_value_begin(writer)) {
         return;
     }
-    json_writer_append(writer, string_from_u64(SPAN_FROM_ARRAY(digits), value));
+    json_writer_append(writer, string_from_u64(SPAN_FROM_ARRAY(digits), value, 10));
+    json_value_finish(writer);
+}
+
+void json_write_f64(json_writer* writer, f64 value) {
+    char digits[STRING_FLOAT_SIZE_MAX];
+    string text;
+
+    if (!json_value_begin(writer)) {
+        return;
+    }
+    text = string_from_f64(SPAN_FROM_ARRAY(digits), value);
+    if (!json_is_digit((u8)text.data[text.size - 1])) {
+        /* The text is a word: an infinity or a NaN. */
+        json_writer_fail(writer, ERROR_CODE_NUMBER_OUT_OF_RANGE);
+        return;
+    }
+    json_writer_append(writer, text);
     json_value_finish(writer);
 }
 
