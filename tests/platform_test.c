@@ -1041,7 +1041,7 @@ static i32 test_mode_input(void) {
             return TEST_MODE_FAILED + 1;
         }
     }
-    count = string_from_u64(SPAN_FROM_ARRAY(digits), total);
+    count = string_from_u64(SPAN_FROM_ARRAY(digits), total, 10);
     if ((count.data == NULL) || !io_print(count) || !io_print(STRING_LITERAL(":")) ||
         !io_print(string_make((const char*)test_destination_bytes, total))) {
         return TEST_MODE_FAILED + 2;

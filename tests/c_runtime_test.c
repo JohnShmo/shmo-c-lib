@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
     char digits[STRING_NUMBER_SIZE_MAX];
     char block[64];
     const char* text = "c runtime\n";
-    string number = string_from_i64(SPAN_FROM_ARRAY(digits), -42);
+    string number = string_from_i64(SPAN_FROM_ARRAY(digits), -42, 10);
     arena memory = arena_make(SPAN_FROM_ARRAY(block));
     char* part = ARENA_ALLOCATE_ARRAY(&memory, char, 8);
     usize size;

@@ -18,6 +18,11 @@ shmo_add_test(shmo_arena_test arena_functions_pass arena_test.c)
 shmo_add_test(shmo_string_test string_functions_pass string_test.c)
 shmo_add_test(shmo_command_line_test command_line_functions_pass command_line_test.c)
 shmo_add_test(shmo_json_test json_functions_pass json_test.c)
+shmo_add_test(shmo_utf8_test utf8_functions_pass utf8_test.c)
+shmo_add_test(shmo_float_text_test float_text_functions_pass float_text_test.c)
+shmo_add_test(shmo_map_test map_functions_pass map_test.c)
+shmo_add_test(shmo_array_test array_functions_pass array_test.c)
+shmo_add_test(shmo_string_builder_test string_builder_functions_pass string_builder_test.c)
 
 # The tests of other programs start the same test program as a child. The second test finds the
 # line of the child in the output, thus the child has the standard output stream of its parent.

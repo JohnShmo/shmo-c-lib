@@ -113,6 +113,11 @@ Each preset puts its build files in `build/<preset>/`. The libraries and the exe
 | `shmo_string_test` | The tests of the string utilities |
 | `shmo_command_line_test` | The tests of the command line functions |
 | `shmo_json_test` | The tests of the JSON parser and of the JSON writer |
+| `shmo_utf8_test` | The tests of the UTF-8 functions |
+| `shmo_float_text_test` | The tests of the texts of floating-point numbers |
+| `shmo_string_builder_test` | The tests of the string builder |
+| `shmo_map_test` | The tests of the maps and of the hash functions |
+| `shmo_array_test` | The tests of the sort and of the search |
 | `shmo_argument_test` | The program that examines the arguments that it receives |
 | `shmo_platform_test` | The tests of the files, streams, memory, directories, and process functions |
 | `shmo_child_test` | The tests of the functions that find and start other programs |
@@ -158,6 +163,11 @@ The check script does these three steps for each available preset with one comma
 | `string_functions_pass` | Runs the tests of the string utilities |
 | `command_line_functions_pass` | Runs the tests of the command line functions |
 | `json_functions_pass` | Runs the tests of the JSON functions |
+| `utf8_functions_pass` | Runs the tests of the UTF-8 functions |
+| `float_text_functions_pass` | Runs the tests of the texts of floating-point numbers |
+| `string_builder_functions_pass` | Runs the tests of the string builder |
+| `map_functions_pass` | Runs the tests of the maps and of the hash functions |
+| `array_functions_pass` | Runs the tests of the sort and of the search |
 | `c_runtime_program_passes` | Runs `shmo_c_runtime_test` |
 | `base_layer_static_passes`, `string_functions_static_pass`, `child_functions_static_pass` | Run the same tests in programs that link the static libraries |
 | `thread_storage_passes`, `thread_storage_static_passes`, `thread_storage_odd_static_passes` | Run `shmo_thread_storage_test` and its two static programs. The thread-local objects of these programs need an alignment of 4 bytes only. One static program has a thread-local block whose size is not a multiple of 8 bytes. |

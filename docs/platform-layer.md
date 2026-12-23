@@ -20,7 +20,7 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `src/image_windows_thread.c` | `shmo`, `shmo_start` | The directory of the thread-local objects of a Windows image |
 | `src/image_windows_x86.S` | `shmo`, `shmo_start` | The thread-local symbol for Clang on 32-bit x86 Windows |
 | `src/image_windows_msvc_x86.asm` | `shmo`, `shmo_start` | The thread-local symbol for MSVC on 32-bit x86 Windows |
-| `src/image_windows_float.c` | `shmo_runtime`, `shmo_start` | The mark of a Windows image that uses floating-point numbers |
+| `src/image_windows_float.c` | `shmo`, `shmo_runtime`, `shmo_start` | The mark of a Windows image that uses floating-point numbers |
 
 `CMakeLists.txt` selects the source files from the target operating system. `shmo` is a shared library. `shmo_start` is a static library, the start library. Refer to [Build](build.md).
 
@@ -406,7 +406,7 @@ The library `shmo` contains `image_windows_thread.c` for its own thread-local ob
 
 On 32-bit x86, code for a thread-local object reads the list of blocks from the data of its thread. MSVC and Clang take the position of the list from the address of the symbol `__tls_array`. C cannot define a symbol that has a constant address. Thus one assembly file for each of these compilers defines the symbol. `shmo` and the start library contain the file. GCC does not use the symbol.
 
-The Microsoft linker looks for the object `_fltused` in each image that has floating-point code. The object has no other use. The runtime library `shmo_runtime` contains `image_windows_float.c`. The start library gives the file to each other image.
+The Microsoft linker looks for the object `_fltused` in each image that has floating-point code. The object has no other use. The libraries `shmo` and `shmo_runtime` contain `image_windows_float.c`. The start library gives the file to each other image.
 
 ### Memory, directories, and the process on Windows
 

@@ -1,6 +1,6 @@
 # Base layer
 
-The base layer is the set of files that all other modules of the library use. It gives the facts about the platform, the primitive types, and the common macros. It also gives the memory functions, the arena, the collections, and the error code. The base layer contains no code for one specific module. This document also describes the runtime library `shmo_runtime`.
+The base layer is the set of files that all other modules of the library use. It gives the facts about the platform, the primitive types, and the common macros. It also gives the memory functions, the arena, the collections, the maps, the sort, and the error code. The base layer contains no code for one specific module. This document also describes the runtime library `shmo_runtime`.
 
 The document [Interface rules](interface-rules.md) gives the rules for the library functions that use the base layer.
 
@@ -16,6 +16,9 @@ In this document, "the compiler" is the C compiler.
 | `include/shmo/memory_utilities.h` | Operations on blocks of bytes, and the `span` type |
 | `include/shmo/arena.h`, `src/arena.c` | The arena: a block of memory that gives its bytes in parts |
 | `include/shmo/collection.h` | The macro that defines the `list` type and the `array` type of one item type, and the collections of `u8`, `u32`, and `u64` values |
+| `include/shmo/map.h`, `src/map.c` | The maps from a string or a number to a number |
+| `include/shmo/hash.h`, `src/hash.c` | The hash functions |
+| `include/shmo/array.h`, `src/array.c` | The sort of an array, and the search in an array that has a sequence |
 | `include/shmo/error_code.h` | The error codes, and the access to the error code of the current thread |
 | `src/error_code.c` | The object that holds the error code of each thread |
 | `include/shmo/runtime.h` | Operations on 64-bit integers that use only 32-bit instructions, the remainder of a floating-point division, and the mark `SHMO_RUNTIME_API` |
@@ -28,6 +31,8 @@ In this document, "the compiler" is the C compiler.
 | `tests/test.h` | The parts that the test programs use |
 | `tests/base_test.c` | The test program for the base layer |
 | `tests/arena_test.c` | The test program for the arena |
+| `tests/map_test.c` | The test program for the maps and the hash functions |
+| `tests/array_test.c` | The test program for the sort and the search |
 | `tests/c_runtime_test.c` | The test program that uses the C runtime library |
 
 The headers are in `include/shmo/`. A source file includes a header with the name of its directory, for example `#include "shmo/base.h"`. Each C source file includes `shmo/base.h`, directly or through a different header. `base.h` includes `compiler.h`. An assembly file includes only `shmo/compiler.h`. The guard macro of each header starts with `SHMO_`, for example `SHMO_BASE_H`.
@@ -40,7 +45,7 @@ The build makes three libraries. The document [Build](build.md) gives the files 
 
 | Library | Kind | Contents |
 | --- | --- | --- |
-| `shmo` | Shared | The base layer, the arena, the strings, the command line, JSON, the files, and the platform layer |
+| `shmo` | Shared | The base layer, the arena, the maps, the sort, the strings, the command line, JSON, the files, and the platform layer |
 | `shmo_runtime` | Shared | The runtime functions, the helper functions, the functions of `runtime.h`, and on Windows the stack probe function |
 | `shmo_start` | Static | The entry point of an executable, the function `COMPILER_MAIN_START`, and the objects that each Windows image needs |
 
@@ -374,6 +379,79 @@ The argument `Type` is the type of one item. The argument `Name` is the start of
 
 C changes no array into a list automatically. Use `<item>_list_from_array`.
 
+## Maps
+
+A map finds the number that belongs to a key. A `string_map` has keys that are strings, and a `u64_map` has keys that are numbers. The value of each key is a `u64`. A program that has other values puts them in an array, and uses their positions as the values of the map.
+
+```c
+string_map names = string_map_make(memory, 64);
+u64 index;
+
+if (!string_map_set(&names, STRING_LITERAL("width"), 3)) {
+    return error_code_get();
+}
+if (string_map_find(&names, name, &index)) {
+    item_use(&items[index]);
+}
+```
+
+| Function | Operation |
+| --- | --- |
+| `string_map_make(memory, count)`, `u64_map_make(memory, count)` | Makes a map with no entries that has memory for `count` keys |
+| `string_map_set(&map, key, value)`, `u64_map_set(&map, key, value)` | Sets the value of a key. A new key gets a new entry. |
+| `string_map_find(&map, key, &value)`, `u64_map_find(&map, key, &value)` | Finds the value of a key, and tells if the map has the key. The pointer to the value can be `NULL`. |
+
+These rules apply:
+
+- A map keeps its entries in the sequence in which the program added their keys. The members `entries` and `count` give access to them.
+- A program can change the value of an entry, but not its key.
+- A `string_map` does not copy the bytes of a key. They must stay the same while the map is in use.
+- A key must not be in the free bytes of the arena. `string_map_set` fails with `ERROR_CODE_SPAN_OVERLAP` for such a key.
+- A map does not remove a key.
+
+A map that is full takes a block for two times the entries from its arena, and copies its entries. The old block stays in the arena until the caller resets it. Thus all blocks together have approximately two times the size of the last block, or less. A map that gets its number of keys at the start takes memory one time only.
+
+A key that the map does not have is not a failure. `string_map_make` and `u64_map_make` give a map whose `entries` are `NULL` on failure. A map has `MAP_COUNT_MAX` entries at most.
+
+## Hash functions
+
+`hash_string(text)` gives a hash value of 64 bits for a string. A hash value of more than one part starts with `HASH_START`, and each function adds one part.
+
+| Function | Operation |
+| --- | --- |
+| `hash_string(text)` | Gives the hash value of a string |
+| `hash_add_bytes(hash, data, size)` | Adds bytes with the function FNV-1a of 64 bits |
+| `hash_add_u64(hash, value)` | Adds a number. It is faster than the bytes of the number. |
+
+The functions give the same values on each processor and in each run. Thus a person who selects the keys can find many keys that have one hash value. Such keys make a map slow. Do not use the maps for keys from a person or a computer that you do not trust.
+
+## Sort and search
+
+| Function | Operation |
+| --- | --- |
+| `array_sort(memory, items, count, size, compare, context)` | Puts the items of an array in a sequence |
+| `array_find_first(items, count, size, key, compare, context)` | Gives the position of the first item that does not come before a key |
+
+The functions operate on items of each type. The caller gives a function of the type `array_compare_function`. It gives a negative number if its first item comes before its second item, a positive number if it comes after, and zero if not. The functions give the pointer `context` to it with no change.
+
+```c
+static i32 name_compare(const void* left, const void* right, const void* context) {
+    UNUSED(context);
+    return string_compare(*(const string*)left, *(const string*)right);
+}
+
+if (!array_sort(memory, names.data, names.size, sizeof(string), name_compare, NULL)) {
+    return error_code_get();
+}
+```
+
+- The sort is stable: two items for which the function gives zero keep their sequence.
+- The number of comparisons increases as `count` times its logarithm. An array that already has the sequence needs fewer than `count` comparisons.
+- The sort takes memory for one half of the items from the arena, and gives it back before it returns.
+- On failure, the array does not change. The array must not be in the free bytes of the arena.
+
+`array_find_first` divides the array into halves. Its result is also the place where the key can go into the array. A result that is equal to `count` shows that all items come before the key. The array has the key only if the item at the position is equal to it.
+
 ## Error code
 
 Each thread has one error code. A library function that fails sets it. `error_code.h` declares the type `error_code` and the functions `error_code_get` and `error_code_set`.
@@ -427,7 +505,7 @@ The Microsoft linker and the loader of Windows need some objects in each image. 
 
 Each library contains the objects that it needs itself:
 
-- `shmo` contains the files for the thread-local objects. The error code is a thread-local object of `shmo`.
+- `shmo` contains all of these files. The error code is a thread-local object of `shmo`, and the functions for numbers as text get floating-point numbers.
 - `shmo_runtime` contains `image_windows_float.c`. The functions of `runtime.h` use floating-point numbers.
 - `shmo_start` contains all of these files.
 
@@ -525,6 +603,10 @@ The program `shmo_arena_test` examines the arena. The CMake test `arena_function
 - An arena from its members, and a `size` that the test makes smaller
 - A reserved arena with a commit function of the test. The tests examine the size of each call: two times the usable bytes, a part that needs more, and the end of the block. A function that refuses a size, and an arena that has no function, are also in the tests.
 - Adjacent parts on the two sides of the end of the usable bytes, and a reset that keeps the usable bytes
+
+The program `shmo_map_test` examines the maps and the hash functions. The CMake test `map_functions_pass` runs it. The tests set random keys and compare each map with a search through a list of all keys. They also make the arena full at many positions, and make sure that the map then stays the same. The hash functions have the known values of FNV-1a and of the generator SplitMix64.
+
+The program `shmo_array_test` examines the sort and the search. The CMake test `array_functions_pass` runs it. The tests sort arrays of many sizes with items of 3 bytes and of 40 bytes. The keys are random, few, equal, in sequence, in the opposite sequence, or in sequence with one wrong item. Each test has an arena with exactly the necessary memory. It makes sure that each item is there one time, and that the sort is stable.
 
 The program `shmo_c_runtime_test` uses the C runtime library and its start code. The CMake test `c_runtime_program_passes` runs it. `tests/c_runtime_test.c` includes `<string.h>` together with the headers of the library. The program links only `shmo`. It uses the memory functions of the C runtime library, an arena, a number as text, an environment variable, and the standard output stream. A build for a different system does not make this program, because that build has no C runtime library for the other system.
 

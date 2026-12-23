@@ -9,6 +9,9 @@
 #include "shmo/string_utilities.h"
 
 #include "shmo/error_code.h"
+#include "shmo/float_text.h"
+
+STATIC_ASSERT(STRING_FLOAT_SIZE_MAX == FLOAT_TEXT_SIZE_MAX, float_texts_have_one_largest_size);
 
 /* ---------------------------------------------------------------------------------------------
  * Common operations
@@ -350,6 +353,50 @@ bool32 string_cut(string text, string separator, string* before, string* after) 
     rest = index + separator.size;
     *before = string_make(text.data, index);
     *after = string_make(text.data + rest, text.size - rest);
+    return TRUE;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Steps through a text
+ * ------------------------------------------------------------------------------------------ */
+
+string_parts string_parts_start(string text, string separator) {
+    string_parts self;
+
+    self.rest = text;
+    self.separator = separator;
+    self.finished = FALSE;
+    return self;
+}
+
+bool32 string_parts_next(string_parts* self, string* part) {
+    ASSERT((self != NULL) && (part != NULL));
+    if (self->finished) {
+        return FALSE;
+    }
+    self->finished = !string_cut(self->rest, self->separator, part, &self->rest);
+    return TRUE;
+}
+
+string_lines string_lines_start(string text) {
+    string_lines self;
+
+    self.rest = text;
+    return self;
+}
+
+bool32 string_lines_next(string_lines* self, string* line) {
+    string found;
+
+    ASSERT((self != NULL) && (line != NULL));
+    if (self->rest.size == 0) {
+        return FALSE;
+    }
+    if (string_cut(self->rest, STRING_LITERAL("\n"), &found, &self->rest) && (found.size > 0) &&
+        (found.data[found.size - 1] == '\r')) {
+        found.size -= 1;
+    }
+    *line = found;
     return TRUE;
 }
 
@@ -822,16 +869,35 @@ string string_replace_in_arena(arena* memory, string text, string pattern, strin
  * Numbers as text
  * ------------------------------------------------------------------------------------------ */
 
+/* Tells if a base is correct. A base that is not correct sets the error code. */
+static bool32 string_base_check(u32 base) {
+    if ((base < STRING_BASE_MIN) || (base > STRING_BASE_MAX)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /* Writes the digits of a number at the end of `digits`, which has `STRING_NUMBER_SIZE_MAX`
  * bytes. A negative number gets a minus sign. Gives the position of the first byte. */
-static usize string_write_number(char* digits, u64 magnitude, bool32 negative) {
+static usize string_write_number(char* digits, u64 magnitude, bool32 negative, u32 base) {
+    static const char DIGITS[] = "0123456789abcdefghijklmnopqrstuvwxyz";
     usize start = STRING_NUMBER_SIZE_MAX;
 
-    do {
-        start -= 1;
-        digits[start] = (char)('0' + (magnitude % 10u));
-        magnitude /= 10u;
-    } while (magnitude > 0);
+    if (base == 10) {
+        /* A division by a constant is a multiplication, thus the usual base has its own loop. */
+        do {
+            start -= 1;
+            digits[start] = (char)('0' + (magnitude % 10u));
+            magnitude /= 10u;
+        } while (magnitude > 0);
+    } else {
+        do {
+            start -= 1;
+            digits[start] = DIGITS[magnitude % base];
+            magnitude /= base;
+        } while (magnitude > 0);
+    }
     if (negative) {
         start -= 1;
         digits[start] = '-';
@@ -842,11 +908,25 @@ static usize string_write_number(char* digits, u64 magnitude, bool32 negative) {
 /* Gives the magnitude of a number: its value without the sign. */
 static u64 string_i64_magnitude(i64 value) { return (value < 0) ? (0u - (u64)value) : (u64)value; }
 
-static string string_number_copy(span destination, u64 magnitude, bool32 negative) {
+static usize string_number_size(u64 magnitude, bool32 negative, u32 base) {
     char digits[STRING_NUMBER_SIZE_MAX];
-    usize start = string_write_number(digits, magnitude, negative);
-    usize size = STRING_NUMBER_SIZE_MAX - start;
 
+    if (!string_base_check(base)) {
+        return STRING_SIZE_INVALID;
+    }
+    return STRING_NUMBER_SIZE_MAX - string_write_number(digits, magnitude, negative, base);
+}
+
+static string string_number_copy(span destination, u64 magnitude, bool32 negative, u32 base) {
+    char digits[STRING_NUMBER_SIZE_MAX];
+    usize start;
+    usize size;
+
+    if (!string_base_check(base)) {
+        return string_make(NULL, 0);
+    }
+    start = string_write_number(digits, magnitude, negative, base);
+    size = STRING_NUMBER_SIZE_MAX - start;
     if (!string_destination_check(destination, size)) {
         return string_make(NULL, 0);
     }
@@ -854,12 +934,18 @@ static string string_number_copy(span destination, u64 magnitude, bool32 negativ
     return string_make((const char*)destination.data, size);
 }
 
-static string string_number_in_arena(arena* memory, u64 magnitude, bool32 negative) {
+static string string_number_in_arena(arena* memory, u64 magnitude, bool32 negative, u32 base) {
     char digits[STRING_NUMBER_SIZE_MAX];
-    usize start = string_write_number(digits, magnitude, negative);
-    usize size = STRING_NUMBER_SIZE_MAX - start;
-    char* output = string_arena_take(memory, size);
+    usize start;
+    usize size;
+    char* output;
 
+    if (!string_base_check(base)) {
+        return string_make(NULL, 0);
+    }
+    start = string_write_number(digits, magnitude, negative, base);
+    size = STRING_NUMBER_SIZE_MAX - start;
+    output = string_arena_take(memory, size);
     if (output == NULL) {
         return string_make(NULL, 0);
     }
@@ -867,28 +953,200 @@ static string string_number_in_arena(arena* memory, u64 magnitude, bool32 negati
     return string_make(output, size);
 }
 
-usize string_from_u64_size(u64 value) {
-    char digits[STRING_NUMBER_SIZE_MAX];
+usize string_from_u64_size(u64 value, u32 base) { return string_number_size(value, FALSE, base); }
 
-    return STRING_NUMBER_SIZE_MAX - string_write_number(digits, value, FALSE);
+string string_from_u64(span destination, u64 value, u32 base) {
+    return string_number_copy(destination, value, FALSE, base);
 }
 
-string string_from_u64(span destination, u64 value) { return string_number_copy(destination, value, FALSE); }
-
-string string_from_u64_in_arena(arena* memory, u64 value) { return string_number_in_arena(memory, value, FALSE); }
-
-usize string_from_i64_size(i64 value) {
-    char digits[STRING_NUMBER_SIZE_MAX];
-
-    return STRING_NUMBER_SIZE_MAX - string_write_number(digits, string_i64_magnitude(value), value < 0);
+string string_from_u64_in_arena(arena* memory, u64 value, u32 base) {
+    return string_number_in_arena(memory, value, FALSE, base);
 }
 
-string string_from_i64(span destination, i64 value) {
-    return string_number_copy(destination, string_i64_magnitude(value), value < 0);
+usize string_from_i64_size(i64 value, u32 base) {
+    return string_number_size(string_i64_magnitude(value), value < 0, base);
 }
 
-string string_from_i64_in_arena(arena* memory, i64 value) {
-    return string_number_in_arena(memory, string_i64_magnitude(value), value < 0);
+string string_from_i64(span destination, i64 value, u32 base) {
+    return string_number_copy(destination, string_i64_magnitude(value), value < 0, base);
+}
+
+string string_from_i64_in_arena(arena* memory, i64 value, u32 base) {
+    return string_number_in_arena(memory, string_i64_magnitude(value), value < 0, base);
+}
+
+/* Gives the value of a digit, or a value that is not smaller than each base for another byte. */
+static u32 string_digit_value(char byte) {
+    if ((byte >= '0') && (byte <= '9')) {
+        return (u32)(byte - '0');
+    }
+    if ((byte >= 'a') && (byte <= 'z')) {
+        return (u32)(byte - 'a') + 10u;
+    }
+    if ((byte >= 'A') && (byte <= 'Z')) {
+        return (u32)(byte - 'A') + 10u;
+    }
+    return STRING_BASE_MAX;
+}
+
+/* Reads the digits of a text from `start` to its end. Gives the error code of the text. A byte that is not a digit
+ * decides before a value that is too large. */
+static error_code string_read_digits(string text, usize start, u32 base, u64* value) {
+    u64 limit = U64_MAX / base;
+    u64 result = 0;
+    bool32 too_large = FALSE;
+
+    if (start >= text.size) {
+        return ERROR_CODE_NUMBER_INVALID;
+    }
+    for (usize index = start; index < text.size; index += 1) {
+        u32 digit = string_digit_value(text.data[index]);
+        u64 next;
+
+        if (digit >= base) {
+            return ERROR_CODE_NUMBER_INVALID;
+        }
+        next = (result * base) + digit;
+        too_large = too_large || (result > limit) || (next < digit);
+        result = next;
+    }
+    *value = result;
+    return too_large ? ERROR_CODE_NUMBER_OUT_OF_RANGE : ERROR_CODE_NONE;
+}
+
+static bool32 string_number_fail(error_code code) {
+    error_code_set(code);
+    return FALSE;
+}
+
+bool32 string_to_u64(string text, u32 base, u64* value) {
+    u64 result = 0;
+    error_code code;
+
+    if ((value == NULL) || !string_is_valid(text)) {
+        return string_number_fail(ERROR_CODE_ARGUMENT_INVALID);
+    }
+    if (!string_base_check(base)) {
+        return FALSE;
+    }
+    code = string_read_digits(text, 0, base, &result);
+    if (code != ERROR_CODE_NONE) {
+        return string_number_fail(code);
+    }
+    *value = result;
+    return TRUE;
+}
+
+bool32 string_to_i64(string text, u32 base, i64* value) {
+    bool32 negative = (text.data != NULL) && (text.size > 0) && (text.data[0] == '-');
+    u64 limit = (u64)I64_MAX + (negative ? 1u : 0u);
+    u64 magnitude = 0;
+    error_code code;
+
+    if ((value == NULL) || !string_is_valid(text)) {
+        return string_number_fail(ERROR_CODE_ARGUMENT_INVALID);
+    }
+    if (!string_base_check(base)) {
+        return FALSE;
+    }
+    code = string_read_digits(text, negative ? 1 : 0, base, &magnitude);
+    if (code != ERROR_CODE_NONE) {
+        return string_number_fail(code);
+    }
+    if (magnitude > limit) {
+        return string_number_fail(ERROR_CODE_NUMBER_OUT_OF_RANGE);
+    }
+    if (!negative) {
+        *value = (i64)magnitude;
+    } else {
+        /* The magnitude of I64_MIN is not a value of the type, thus the sum keeps each step in range. */
+        *value = (magnitude == 0) ? 0 : (-(i64)(magnitude - 1u) - 1);
+    }
+    return TRUE;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Floating-point numbers as text
+ * ------------------------------------------------------------------------------------------ */
+
+/* Gives the bits of a value. */
+static u64 string_f64_bits(f64 value) {
+    u64 bits;
+
+    memory_copy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+usize string_from_f64_size(f64 value) { return float_text_encode_size(string_f64_bits(value), FLOAT_TEXT_FORMAT_F64); }
+
+string string_from_f64(span destination, f64 value) {
+    return float_text_encode(destination, string_f64_bits(value), FLOAT_TEXT_FORMAT_F64);
+}
+
+string string_from_f64_in_arena(arena* memory, f64 value) {
+    return float_text_encode_in_arena(memory, string_f64_bits(value), FLOAT_TEXT_FORMAT_F64);
+}
+
+/* Gives the bits of a value. */
+static u64 string_f32_bits(f32 value) {
+    u32 bits;
+
+    memory_copy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+usize string_from_f32_size(f32 value) { return float_text_encode_size(string_f32_bits(value), FLOAT_TEXT_FORMAT_F32); }
+
+string string_from_f32(span destination, f32 value) {
+    return float_text_encode(destination, string_f32_bits(value), FLOAT_TEXT_FORMAT_F32);
+}
+
+string string_from_f32_in_arena(arena* memory, f32 value) {
+    return float_text_encode_in_arena(memory, string_f32_bits(value), FLOAT_TEXT_FORMAT_F32);
+}
+
+/* Reads the bits of a number. A number that is too large is a failure. */
+static bool32 string_read_float(string text, float_text_format format, u64* bits) {
+    float_text_value result;
+
+    if (!float_text_decode(text, format, &result)) {
+        return FALSE;
+    }
+    if (result.too_large) {
+        return string_number_fail(ERROR_CODE_NUMBER_OUT_OF_RANGE);
+    }
+    *bits = result.bits;
+    return TRUE;
+}
+
+bool32 string_to_f64(string text, f64* value) {
+    u64 read;
+    u64 bits;
+
+    if (value == NULL) {
+        return string_number_fail(ERROR_CODE_ARGUMENT_INVALID);
+    }
+    if (!string_read_float(text, FLOAT_TEXT_FORMAT_F64, &read)) {
+        return FALSE;
+    }
+    bits = read;
+    memory_copy(value, &bits, sizeof(bits));
+    return TRUE;
+}
+
+bool32 string_to_f32(string text, f32* value) {
+    u64 read;
+    u32 bits;
+
+    if (value == NULL) {
+        return string_number_fail(ERROR_CODE_ARGUMENT_INVALID);
+    }
+    if (!string_read_float(text, FLOAT_TEXT_FORMAT_F32, &read)) {
+        return FALSE;
+    }
+    bits = (u32)read;
+    memory_copy(value, &bits, sizeof(bits));
+    return TRUE;
 }
 
 /* ---------------------------------------------------------------------------------------------

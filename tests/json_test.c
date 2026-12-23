@@ -438,6 +438,124 @@ static bool32 test_numbers_check(void) {
     return TRUE;
 }
 
+typedef struct test_fraction {
+    const char* text;
+    u64 bits;
+    /** The text that the writer makes. */
+    const char* written;
+} test_fraction;
+
+static const test_fraction FRACTIONS[] = {
+    {"0", 0x0000000000000000u, "0.0"},
+    {"-0", 0x8000000000000000u, "-0.0"},
+    {"0.1", 0x3FB999999999999Au, "0.1"},
+    {"-1.5E+3", 0xC097700000000000u, "-1500.0"},
+    {"2.50e-8", 0x3E5AD7F29ABCAF48u, "2.5e-8"},
+    {"9007199254740993", 0x4340000000000000u, "9007199254740992.0"},
+    {"1e30", 0x46293E5939A08CEAu, "1e30"},
+    {"1e-999999999999", 0x0000000000000000u, "0.0"},
+    {"1.7976931348623157e308", 0x7FEFFFFFFFFFFFFFu, "1.7976931348623157e308"},
+};
+
+/* Numbers with a fraction in both directions, as an item of an array and as a member of an object. */
+static bool32 test_fractions_check(void) {
+    static const char* const WORDS[] = {"inf", "-inf", "nan"};
+    static test_block block;
+    u8 bytes[256];
+    f64 value = 0.75;
+    json_document document;
+
+    for (usize index = 0; index < ARRAY_COUNT(FRACTIONS); index += 1) {
+        const test_fraction* fraction = &FRACTIONS[index];
+        string text = string_from_terminated(fraction->text);
+        arena memory = arena_make(SPAN_FROM_ARRAY(bytes));
+        json_writer writer;
+        string written;
+        string expected;
+        u64 bits;
+
+        document = test_parse(&block, text);
+        CHECK(document.values.size == 1);
+        error_code_set(ERROR_CODE_STREAM_UNAVAILABLE);
+        CHECK(json_number_to_f64(document, 0, &value) && (error_code_get() == ERROR_CODE_STREAM_UNAVAILABLE));
+        memory_copy(&bits, &value, sizeof(bits));
+        CHECK(bits == fraction->bits);
+
+        writer = json_writer_start(&memory);
+        json_write_object_start(&writer);
+        json_write_name(&writer, STRING_LITERAL("a"));
+        json_write_f64(&writer, value);
+        json_write_name(&writer, STRING_LITERAL("b"));
+        json_write_array_start(&writer);
+        json_write_f64(&writer, value);
+        json_write_f64(&writer, value);
+        json_write_array_end(&writer);
+        json_write_object_end(&writer);
+        written = json_writer_end(&writer);
+        CHECK(written.data != NULL);
+        text = string_from_terminated(fraction->written);
+        {
+            string parts[7];
+
+            parts[0] = STRING_LITERAL("{\"a\":");
+            parts[1] = text;
+            parts[2] = STRING_LITERAL(",\"b\":[");
+            parts[3] = text;
+            parts[4] = STRING_LITERAL(",");
+            parts[5] = text;
+            parts[6] = STRING_LITERAL("]}");
+            expected = string_join_in_arena(&memory, parts, ARRAY_COUNT(parts), string_make(NULL, 0));
+        }
+        CHECK(string_match(written, expected));
+
+        /* The parse of the written text gives the value again. */
+        document = test_parse(&block, written);
+        CHECK(document.values.data != NULL);
+        value = 0.75;
+        CHECK(json_number_to_f64(document, json_find_member(document, 0, STRING_LITERAL("a")), &value));
+        memory_copy(&bits, &value, sizeof(bits));
+        CHECK(bits == fraction->bits);
+    }
+
+    /* A number that is too large, a value that is not a number, and a result pointer that is NULL. */
+    value = 0.75;
+    document = test_parse(&block, STRING_LITERAL("[-1e309, \"1.5\", 1.5]"));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!json_number_to_f64(document, 1, &value) && (error_code_get() == ERROR_CODE_NUMBER_OUT_OF_RANGE));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!json_number_to_f64(document, 2, &value) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!json_number_to_f64(document, 0, &value) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!json_number_to_f64(document, JSON_VALUE_NONE, &value) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!json_number_to_f64(document, 3, NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    CHECK((value > 0.7) && (value < 0.8));
+
+    /* JSON has no text for an infinity and a NaN. A position that permits no value is a failure also. */
+    for (usize index = 0; index <= ARRAY_COUNT(WORDS); index += 1) {
+        arena memory = arena_make(SPAN_FROM_ARRAY(bytes));
+        json_writer writer = json_writer_start(&memory);
+        bool32 word = index < ARRAY_COUNT(WORDS);
+
+        value = 1.5;
+        CHECK(!word || string_to_f64(string_from_terminated(WORDS[index]), &value));
+        error_code_set(ERROR_CODE_NONE);
+        if (word) {
+            json_write_array_start(&writer);
+        } else {
+            json_write_object_start(&writer);
+        }
+        json_write_f64(&writer, value);
+        CHECK(error_code_get() == (word ? ERROR_CODE_NUMBER_OUT_OF_RANGE : ERROR_CODE_ARGUMENT_INVALID));
+        json_write_f64(&writer, 1.5);
+        error_code_set(ERROR_CODE_NONE);
+        CHECK((json_writer_end(&writer).data == NULL) && (memory.used == 0));
+        CHECK(error_code_get() == (word ? ERROR_CODE_NUMBER_OUT_OF_RANGE : ERROR_CODE_ARGUMENT_INVALID));
+    }
+    return TRUE;
+}
+
 /* Writes a number text: `head`, then the digit 0 `zeros` times, then `tail`. Gives the text. */
 static string test_make_long_number(char* bytes, const char* head, usize zeros, const char* tail) {
     string first = string_from_terminated(head);
@@ -1459,10 +1577,10 @@ static bool32 test_fuzz_round_trip_check(void) {
 }
 
 static test_function* const TESTS[] = {
-    test_values_check,          test_access_check,         test_strings_check,         test_string_failures_check,
-    test_numbers_check,         test_long_numbers_check,   test_defects_check,         test_failures_check,
-    test_overlap_check,         test_writer_check,         test_writer_failures_check, test_fuzz_reference_check,
-    test_fuzz_round_trip_check, test_arena_failures_check,
+    test_values_check,         test_access_check,          test_strings_check,        test_string_failures_check,
+    test_numbers_check,        test_fractions_check,       test_long_numbers_check,   test_defects_check,
+    test_failures_check,       test_overlap_check,         test_writer_check,         test_writer_failures_check,
+    test_fuzz_reference_check, test_fuzz_round_trip_check, test_arena_failures_check,
 };
 
 i32 main(string_list args) {

@@ -296,6 +296,24 @@ SHMO_API bool32 json_number_to_i64(json_document document, u32 value, i64* resul
 SHMO_API bool32 json_number_to_u64(json_document document, u32 value, u64* result);
 
 /**
+ * Gives the value of a number as an `f64`.
+ *
+ * The result is the `f64` that is nearest to the number. An integer above 2^53 can thus get a
+ * different value.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the value is not a number, or that the
+ * result pointer is `NULL`.
+ * The code `ERROR_CODE_NUMBER_OUT_OF_RANGE` shows that the number is too large for an `f64`.
+ *
+ * @param document A document that `json_parse` gave.
+ * @param value The index of a value of the document.
+ * @param result The object that receives the number. The function changes it only on success.
+ * @return `TRUE` on success, or `FALSE` on failure.
+ */
+SHMO_API bool32 json_number_to_f64(json_document document, u32 value, f64* result);
+
+/**
  * A writer that makes a JSON text in an arena. The writer adds the bytes of the text at the end
  * of the arena, one part after the other. Thus the text is one block. Do not take memory from the
  * arena between `json_writer_start` and `json_writer_end`.
@@ -419,6 +437,21 @@ SHMO_API void json_write_i64(json_writer* writer, i64 value);
  * @param value The integer.
  */
 SHMO_API void json_write_u64(json_writer* writer, u64 value);
+
+/**
+ * Writes a number value from an `f64`.
+ *
+ * The text is the shortest decimal text that gives the number again. It has a fraction or an
+ * exponent.
+ *
+ * JSON has no text for an infinity or a NaN. For such a number, the writer fails with
+ * `ERROR_CODE_NUMBER_OUT_OF_RANGE`. The other failures are the failures of
+ * `json_write_object_start`.
+ *
+ * @param writer The writer.
+ * @param value The number.
+ */
+SHMO_API void json_write_f64(json_writer* writer, f64 value);
 
 /**
  * Writes the value `true` or `false`.

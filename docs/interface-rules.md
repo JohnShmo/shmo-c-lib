@@ -99,6 +99,8 @@ These rules apply to a function that gets an arena:
 - The function takes the memory for its result from the arena. It can also take memory for its work.
 - The result stays correct until the caller resets the arena to a mark before the result.
 - On each failure, the function sets the error code and gives a `NULL` result. It also resets the arena to the mark at the start of the call. The free bytes of the arena can then have different values.
+- A function that takes memory only for its work gives this memory back before it returns. `array_sort` is an example.
+- An object such as a `string_builder`, a `json_writer`, or a map keeps the pointer to the arena. Each of its functions can take more memory. The header tells what a failure does to the object.
 - An arena that has too few free bytes is a failure with the code `ERROR_CODE_ARENA_FULL`. A reserved arena that cannot make more bytes usable gives the same code.
 
 In this example, `document_format` is a function of a program. It gets an arena. The example makes a text, writes it, and then gives its memory back to the arena.
@@ -172,6 +174,7 @@ if (copy.data == NULL) {
 | `ERROR_CODE_ARENA_FULL` | The arena has too few free bytes for the part, or it cannot make the bytes usable. |
 | `ERROR_CODE_ARGUMENTS_TOO_MANY` | The command line has more arguments than `PLATFORM_ARGUMENT_COUNT_MAX`. `platform_process_run` sets it before it calls `main`, and `platform_make_process_arguments` sets it. |
 | `ERROR_CODE_NUMBER_OUT_OF_RANGE` | The type of the result has no value that is equal to the number. A number with a fraction is an example for an integer type. |
+| `ERROR_CODE_NUMBER_INVALID` | The text is not a number of the form that the function reads. |
 
 The JSON functions set `ERROR_CODE_INPUT_TOO_LARGE` for a text that has too many bytes. `platform_child_start` and its size function set it for a command line that the system does not accept. A program can set it in its own functions.
 
