@@ -350,6 +350,18 @@ SHMO_API COMPILER_NO_RETURN void platform_process_run(platform_main_function fun
 SHMO_API COMPILER_NO_RETURN void platform_process_exit(i32 exit_code);
 
 /**
+ * Tells if a debugger controls the process. A program can then stop at a defect with the instruction for a breakpoint.
+ * With no debugger, that instruction ends the process.
+ *
+ * A debugger can start and stop its control at each moment. Thus the result is the state during the call. On Linux,
+ * each program that traces the process counts as a debugger, such as `strace`.
+ *
+ * @return `TRUE` if a debugger controls the process. `FALSE` if no debugger does, and if the system cannot tell. The
+ *         function does not change the error code.
+ */
+SHMO_API bool32 platform_process_has_debugger(void);
+
+/**
  * Gives the arguments of the command line in UTF-8 to a program that uses the C runtime library.
  * The C function `main` of such a program calls it with its two parameters. The list and the
  * bytes of its strings stay in memory until the process stops. Call the function one time.

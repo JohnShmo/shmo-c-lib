@@ -1079,6 +1079,37 @@ bool32 platform_directory_close(platform_directory directory) {
  * The process
  * ------------------------------------------------------------------------------------------ */
 
+/* The number of bytes of `/proc/self/status` that hold the line `TracerPid`. The lines before it have fewer than 256
+ * bytes, because the kernel gives the name of the process 64 bytes or fewer. */
+#define LINUX_STATUS_SIZE 1024
+
+/* The line gives the process that traces this one, or 0. The kernel writes a line end in the name of the process as two
+ * characters, `\` and `n`. Thus no name of a process can contain the line. */
+bool32 platform_process_has_debugger(void) {
+    static const char LABEL[] = "\nTracerPid:\t";
+    char text[LINUX_STATUS_SIZE];
+    string label = string_make(LABEL, sizeof(LABEL) - 1);
+    iptr descriptor = linux_open("/proc/self/status", LINUX_OPEN_READ);
+    iptr result;
+
+    if (linux_result_is_error(descriptor)) {
+        return FALSE;
+    }
+    do {
+        result = linux_system_call(LINUX_CALL_READ, descriptor, (iptr)text, (iptr)sizeof(text), 0, 0, 0);
+    } while (result == -LINUX_ERROR_INTERRUPTED);
+    linux_close(descriptor);
+    if (linux_result_is_error(result)) {
+        return FALSE;
+    }
+    for (usize start = 0; (start + label.size) < (usize)result; start += 1) {
+        if (memory_compare(text + start, label.data, label.size) == 0) {
+            return text[start + label.size] != '0';
+        }
+    }
+    return FALSE;
+}
+
 /* Reads the path of the executable into `text`, which has `PLATFORM_PATH_SIZE_MAX + 1` bytes.
  * Gives the number of bytes, or `PLATFORM_SIZE_INVALID` on failure. */
 static usize linux_read_process_path(char* text) {

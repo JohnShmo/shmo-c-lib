@@ -32,6 +32,7 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `tests/platform_run.cmake` | The script that starts the test program of the platform layer in an empty work directory |
 | `tests/c_runtime_test.c` | A test program that uses the C runtime library together with the library |
 | `tests/child_test.c` | The test program for the functions that find and start other programs |
+| `tests/debugger_test.c` | The test program for `platform_process_has_debugger` |
 
 ## Interface
 
@@ -39,6 +40,7 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | --- | --- |
 | `platform_process_run` | Collects the arguments of the command line, calls the function of the program, and stops the process with its result |
 | `platform_process_exit` | Stops the process immediately and gives an exit status to the operating system |
+| `platform_process_has_debugger` | Tells if a debugger controls the process |
 | `platform_allocate_memory` | Gets a block of memory from the system |
 | `platform_reserve_memory` | Gets a block of addresses from the system, with no usable byte |
 | `platform_memory_commit` | Makes the first bytes of a reserved block usable |
@@ -251,6 +253,8 @@ platform_directory_close(directory);
 
 On Windows, the case of a letter in the name has no effect. On Linux, the case has an effect.
 
+`platform_process_has_debugger` tells if a debugger controls the process. A program can then stop at a defect, and its user sees the state in the debugger. A debugger can start and stop its control at each moment, thus the result is the state during the call. The function does not change the error code. It gives `FALSE` if the system cannot tell.
+
 ### Arguments of a program with the C runtime library
 
 In a program with the C runtime library, `platform_process_run` does not run. The C function `main` gets the arguments from the C runtime library. It gives its two parameters to `platform_make_process_arguments`. That function gives the arguments as a `string_list` in UTF-8, with the limit of `platform_process_run`.
@@ -414,7 +418,7 @@ Windows uses UTF-16 for each path, name, and value. `MultiByteToWideChar` change
 
 | Operation | Functions of `kernel32` |
 | --- | --- |
-| The process | `GetCommandLineW`, `ExitProcess`, `GetModuleFileNameW`, `GetEnvironmentVariableW` |
+| The process | `GetCommandLineW`, `ExitProcess`, `IsDebuggerPresent`, `GetModuleFileNameW`, `GetEnvironmentVariableW` |
 | Other programs | `CreateProcessW`, `GetStdHandle`, `DuplicateHandle`, `WaitForSingleObject`, `GetExitCodeProcess`, `CloseHandle` |
 | Memory | `VirtualAlloc`, `VirtualFree` |
 | Directories | `GetFileAttributesW`, `FindFirstFileW`, `FindNextFileW`, `FindClose` |
@@ -601,6 +605,8 @@ The kernel examines the directory flag before the access rights. Thus a director
 
 `platform_get_process_path` reads the link `/proc/self/exe` with `readlinkat`. The kernel cuts a path that does not fit into the block. Thus a full block shows a path that is too long.
 
+`platform_process_has_debugger` reads the file `/proc/self/status`. The line `TracerPid` has the number of the process that traces this one, or 0. A debugger uses `ptrace` for its control. Thus each other program that uses it also counts, such as `strace`. A system with no `/proc` gives `FALSE`.
+
 ### Other programs on Linux
 
 `platform_child_start` writes the work block before it starts the child. The block holds one pointer for the path, one for each argument, and a null pointer. The texts follow, each with a zero byte. The child gets the environment that `platform_get_environment` reads.
@@ -710,6 +716,12 @@ The test `c_runtime_program_passes` starts the program `shmo_c_runtime_test`. Th
 The test gives the program the arguments `a b` and the letter U+00E9. The program gets them through `platform_make_process_arguments`. On Windows, the letter examines the conversion of the command line to UTF-8.
 
 A build for a different system has no C runtime library for that system. Thus a Linux build on a Windows computer does not have this test.
+
+### Test of the debugger
+
+The test `debugger_found` starts the program `shmo_debugger_test`, which uses the C runtime library. The program starts itself with no debugger, and `platform_process_has_debugger` gives `FALSE` there. Then it starts itself again and traces the second process. The function gives `TRUE` there. On Windows, `CreateProcessW` with `DEBUG_ONLY_THIS_PROCESS` makes the program a debugger. On Linux, the second process calls `ptrace`. The function must not change the error code.
+
+A Linux build on a Windows computer does not have this test, because it has no C runtime library for Linux.
 
 ### Tests of other programs
 

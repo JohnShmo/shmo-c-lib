@@ -38,6 +38,12 @@ if(NOT CMAKE_CROSSCOMPILING)
     shmo_target_link(shmo_c_runtime_test C_RUNTIME)
     target_compile_options(shmo_c_runtime_test PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
     add_test(NAME c_runtime_program_passes COMMAND shmo_c_runtime_test "a b" "é")
+
+    # The debugger of this test is the test program: it traces a second process of the same program.
+    add_executable(shmo_debugger_test debugger_test.c)
+    shmo_target_link(shmo_debugger_test C_RUNTIME)
+    target_compile_options(shmo_debugger_test PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+    add_test(NAME debugger_found COMMAND shmo_debugger_test)
 endif()
 
 # The tests of the platform layer start the test program with a script. The script makes a new
