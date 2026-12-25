@@ -122,6 +122,7 @@ Each preset puts its build files in `build/<preset>/`. The libraries and the exe
 | `shmo_platform_test` | The tests of the files, streams, memory, directories, and process functions |
 | `shmo_child_test` | The tests of the functions that find and start other programs |
 | `shmo_c_runtime_test` | A program that uses the C runtime library and shmo |
+| `shmo_debugger_test` | The tests of `platform_process_has_debugger` |
 | `shmo_thread_storage_test` | The tests of the thread-local objects of a program whose own objects need an alignment of 4 bytes only |
 
 On Windows, each file name of an executable has the suffix `.exe`.
@@ -169,6 +170,7 @@ The check script does these three steps for each available preset with one comma
 | `map_functions_pass` | Runs the tests of the maps and of the hash functions |
 | `array_functions_pass` | Runs the tests of the sort and of the search |
 | `c_runtime_program_passes` | Runs `shmo_c_runtime_test` |
+| `debugger_found` | Runs `shmo_debugger_test` |
 | `base_layer_static_passes`, `string_functions_static_pass`, `child_functions_static_pass` | Run the same tests in programs that link the static libraries |
 | `thread_storage_passes`, `thread_storage_static_passes`, `thread_storage_odd_static_passes` | Run `shmo_thread_storage_test` and its two static programs. The thread-local objects of these programs need an alignment of 4 bytes only. One static program has a thread-local block whose size is not a multiple of 8 bytes. |
 | `c_runtime_static_program_passes` | Runs `shmo_c_runtime_test` with `shmo_static` |

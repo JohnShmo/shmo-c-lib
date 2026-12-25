@@ -64,6 +64,8 @@ void platform_process_run(platform_main_function function, const void* stack) {
 
 void platform_process_exit(i32 exit_code) { ExitProcess((UINT)exit_code); }
 
+bool32 platform_process_has_debugger(void) { return IsDebuggerPresent() != 0; }
+
 /* ---------------------------------------------------------------------------------------------
  * Text and errors
  * ------------------------------------------------------------------------------------------ */
