@@ -27,6 +27,10 @@ shmo_add_test(shmo_string_builder_test string_builder_functions_pass string_buil
 # The tests of other programs start the same test program as a child. The second test finds the
 # line of the child in the output, thus the child has the standard output stream of its parent.
 shmo_add_test(shmo_child_test child_functions_pass child_test.c)
+if(WIN32)
+    # The test of the interruptions of a terminal calls the system.
+    target_link_libraries(shmo_child_test PRIVATE kernel32)
+endif()
 add_test(NAME child_streams_inherited COMMAND shmo_child_test --print-child)
 set_tests_properties(child_streams_inherited PROPERTIES PASS_REGULAR_EXPRESSION "the child writes this line")
 
@@ -47,7 +51,7 @@ if(NOT CMAKE_CROSSCOMPILING)
 endif()
 
 # The tests of the platform layer start the test program with a script. The script makes a new
-# work directory for each mode in the build tree, and examines the files and the output.
+# working directory for each mode in the build tree, and examines the files and the output.
 shmo_add_test_program(shmo_platform_test platform_test.c)
 
 function(shmo_add_platform_test test mode)

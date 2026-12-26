@@ -13,7 +13,7 @@
  * functions for files and for the standard streams.
  *
  * A path is UTF-8 text with no terminator. The character `/` divides its parts on each system.
- * A relative path starts at the work directory of the process. An empty path, a path that
+ * A relative path starts at the working directory of the process. An empty path, a path that
  * contains a zero byte, and a path of more than `PLATFORM_PATH_SIZE_MAX` bytes are failures.
  *
  * A function that fails sets the error code of the thread. Refer to error_code.h. Each function
@@ -292,6 +292,44 @@ SHMO_API string platform_get_process_path(span destination);
 SHMO_API string platform_get_process_path_in_arena(arena* memory);
 
 /**
+ * Gives the size of the destination that `platform_get_working_directory` needs.
+ *
+ * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
+ */
+SHMO_API usize platform_get_working_directory_size(void);
+
+/**
+ * Gives the complete path of the working directory of the process. Each relative path starts there.
+ *
+ * The character `/` divides the parts of the path. The path has no `/` at its end, unless it is the root of a file
+ * system or of a drive.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`.
+ * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination is smaller than the path.
+ * The code `ERROR_CODE_FILE_NOT_FOUND` shows that a different program removed the directory. Only Linux gives it.
+ * The code `ERROR_CODE_PATH_TOO_LONG` shows that the path has too many bytes.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
+ *
+ * @param destination The block that receives the path.
+ * @return The path, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string platform_get_working_directory(span destination);
+
+/**
+ * Gives the complete path of the working directory of the process, in memory from an arena.
+ *
+ * The function can fail with the error codes of `platform_get_working_directory` that do not depend on
+ * the destination, and with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @return The path, or a `string` that has `NULL` data on failure.
+ */
+SHMO_API string platform_get_working_directory_in_arena(arena* memory);
+
+/**
  * Gives the size of the destination that `platform_get_environment` needs.
  *
  * @param name The name of the environment variable.
@@ -378,6 +416,22 @@ SHMO_API COMPILER_NO_RETURN void platform_process_exit(i32 exit_code);
 SHMO_API bool32 platform_process_has_debugger(void);
 
 /**
+ * Makes the process go on when a user interrupts the program of the terminal.
+ *
+ * The function is for a program that waits for a child. Ctrl+C goes to each program that uses the terminal. The child
+ * can use it for its own work, or it can stop. This process then waits until the child stops, and it can do its last
+ * work. There is no function that takes the effect back.
+ *
+ * On Windows, the process ignores Ctrl+C and Ctrl+Break. On Linux, it ignores the signals SIGINT and SIGQUIT.
+ *
+ * Call the function after the start of the child. On Linux, a child that starts after the call also ignores the two
+ * signals, until it sets a function for them. On Windows, the call has no effect on a child.
+ *
+ * @return `TRUE` on success. `FALSE` on failure, with `ERROR_CODE_SYSTEM_FAILED`.
+ */
+SHMO_API bool32 platform_process_ignore_interrupts(void);
+
+/**
  * Gives the arguments of the command line in UTF-8 to a program that uses the C runtime library.
  * The C function `main` of such a program calls it with its two parameters. The list and the
  * bytes of its strings stay in memory until the process stops. Call the function one time.
@@ -455,31 +509,68 @@ SHMO_API string platform_find_program(span destination, string name);
 SHMO_API string platform_find_program_in_arena(arena* memory, string name);
 
 /**
+ * What a child gets in place of a part of this process. A member that is zero changes nothing, thus
+ * `platform_child_options_make` gives a value with no change.
+ */
+typedef struct platform_child_options {
+    /**
+     * More variables for the environment of the child. Each text has the form `NAME=value`.
+     *
+     * The child also gets each variable of this process whose name is not in the list. On Windows, the case of the
+     * letters of a name has no effect. If a name is in the list two times, the last text counts. The value can be
+     * empty: the child then has the variable, with an empty value. The value can contain a `=`.
+     */
+    string_list variables;
+    /**
+     * The handle of the `io_file` that is the standard output stream of the child. `NULL` gives the child the stream
+     * of this process.
+     */
+    void* output;
+    /** The handle of the standard error stream of the child, as `output`. The two can have one handle. */
+    void* error;
+} platform_child_options;
+
+/** Gives the options of a child that gets the environment and the streams of this process. */
+static inline platform_child_options platform_child_options_make(void) {
+    platform_child_options options;
+
+    options.variables = string_list_make(NULL, 0);
+    options.output = NULL;
+    options.error = NULL;
+    return options;
+}
+
+/**
  * Gives the size of the destination that `platform_child_start` needs.
+ *
+ * With variables in the options, the size depends on the environment of this process.
  *
  * @param path The path of the executable file.
  * @param arguments The arguments after the name of the program.
+ * @param options What the child gets in place of a part of this process.
  * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
  */
-SHMO_API usize platform_child_start_size(string path, string_list arguments);
+SHMO_API usize platform_child_start_size(string path, string_list arguments, platform_child_options options);
 
 /**
  * Starts a program in a new process, the child. The function does not wait for the child.
  *
  * The child gets the path as its first argument, and then the arguments. It gets the
- * environment variables, the work directory, and the three standard streams of this process.
+ * environment variables, the working directory, and the three standard streams of this process.
+ * The options can change the variables and two of the streams.
  * The function uses the destination only during the call.
  *
  * The function can fail with these error codes, in addition to the codes of a path.
  * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`. It
- * also shows an argument that has `NULL` data and bytes, or that contains a zero byte. On
- * Windows, it also shows an argument that is not correct UTF-8.
+ * also shows an argument or a variable that has `NULL` data and bytes, or that contains a zero
+ * byte. It shows a variable that has no `=` or no name, and a stream that is not an open file. On
+ * Windows, it also shows an argument or a variable that is not correct UTF-8.
  * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination is smaller than the size
  * that `platform_child_start_size` gives.
  * The code `ERROR_CODE_SPAN_MISALIGNED` shows that the destination does not start at an
  * address that a pointer permits.
- * The code `ERROR_CODE_SPAN_OVERLAP` shows that the destination overlaps the path, the list, or
- * an argument.
+ * The code `ERROR_CODE_SPAN_OVERLAP` shows that the destination overlaps the path, a list, an
+ * argument, or a variable.
  * The code `ERROR_CODE_INPUT_TOO_LARGE` shows a command line that the system does not accept.
  * The code `ERROR_CODE_FILE_NOT_FOUND` shows that no file has the path.
  * The code `ERROR_CODE_FILE_ACCESS_DENIED` shows that the system does not permit the start.
@@ -490,9 +581,11 @@ SHMO_API usize platform_child_start_size(string path, string_list arguments);
  * @param destination The block for the work of the function.
  * @param path The path of the executable file. `platform_find_program` gives it from a name.
  * @param arguments The arguments after the name of the program, in UTF-8.
+ * @param options What the child gets in place of a part of this process.
  * @return The child, or a child that has a `NULL` handle on failure.
  */
-SHMO_API platform_child platform_child_start(span destination, string path, string_list arguments);
+SHMO_API platform_child platform_child_start(span destination, string path, string_list arguments,
+                                             platform_child_options options);
 
 /**
  * Starts a program in a new process as `platform_child_start` does. The function takes the memory for its work from an
@@ -502,14 +595,17 @@ SHMO_API platform_child platform_child_start(span destination, string path, stri
  * these error codes.
  * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`.
  * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes.
- * The code `ERROR_CODE_SPAN_OVERLAP` shows that the path, the list, or an argument is in the free bytes of the arena.
+ * The code `ERROR_CODE_SPAN_OVERLAP` shows that the path, a list, an argument, or a variable is in the free bytes of
+ * the arena.
  *
  * @param memory The arena that gives the memory for the work of the function.
  * @param path The path of the executable file. `platform_find_program_in_arena` gives it from a name.
  * @param arguments The arguments after the name of the program, in UTF-8.
+ * @param options What the child gets in place of a part of this process.
  * @return The child, or a child that has a `NULL` handle on failure.
  */
-SHMO_API platform_child platform_child_start_in_arena(arena* memory, string path, string_list arguments);
+SHMO_API platform_child platform_child_start_in_arena(arena* memory, string path, string_list arguments,
+                                                      platform_child_options options);
 
 /**
  * Waits until a child stops, and gives its exit status. After the call, the handle of the

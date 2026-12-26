@@ -29,7 +29,7 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `tests/argument_test.c` | The test program for the arguments |
 | `tests/argument_count.cmake` | The script that starts a program with a number of arguments |
 | `tests/platform_test.c` | The test program for files, streams, memory, directories, and the process |
-| `tests/platform_run.cmake` | The script that starts the test program of the platform layer in an empty work directory |
+| `tests/platform_run.cmake` | The script that starts the test program of the platform layer in an empty working directory |
 | `tests/c_runtime_test.c` | A test program that uses the C runtime library together with the library |
 | `tests/child_test.c` | The test program for the functions that find and start other programs |
 | `tests/debugger_test.c` | The test program for `platform_process_has_debugger` |
@@ -41,6 +41,7 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `platform_process_run` | Collects the arguments of the command line, calls the function of the program, and stops the process with its result |
 | `platform_process_exit` | Stops the process immediately and gives an exit status to the operating system |
 | `platform_process_has_debugger` | Tells if a debugger controls the process |
+| `platform_process_ignore_interrupts` | Makes the process go on when a user interrupts the program of the terminal |
 | `platform_allocate_memory` | Gets a block of memory from the system |
 | `platform_reserve_memory` | Gets a block of addresses from the system, with no usable byte |
 | `platform_memory_commit` | Makes the first bytes of a reserved block usable |
@@ -57,6 +58,9 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `platform_get_process_path_size` | Gives the size of the path of the executable file |
 | `platform_get_process_path` | Gives the path of the executable file |
 | `platform_get_process_path_in_arena` | Gives the path of the executable file in memory from an arena |
+| `platform_get_working_directory_size` | Gives the size of the path of the working directory |
+| `platform_get_working_directory` | Gives the path of the working directory |
+| `platform_get_working_directory_in_arena` | Gives the path of the working directory in memory from an arena |
 | `platform_get_environment_size` | Gives the size of the value of an environment variable |
 | `platform_get_environment` | Gives the value of an environment variable |
 | `platform_get_environment_in_arena` | Gives the value of an environment variable in memory from an arena |
@@ -64,6 +68,7 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `platform_find_program_size` | Gives the size of the path of the executable file of a program |
 | `platform_find_program` | Finds the executable file of a program, also in the directories of `PATH` |
 | `platform_find_program_in_arena` | Finds the executable file as `platform_find_program` does, and gives its path in memory from an arena |
+| `platform_child_options_make` | Gives the options of a child that gets the environment and the streams of the process |
 | `platform_child_start_size` | Gives the size of the work block of `platform_child_start` |
 | `platform_child_start` | Starts a program in a new process, the child |
 | `platform_child_start_in_arena` | Starts a child, and takes the memory for its work from an arena |
@@ -161,7 +166,7 @@ In a program that uses the C runtime library, the platform layer does not collec
 
 ## Paths
 
-A path is UTF-8 text with no terminator, as an argument of `main` is. The character `/` divides the parts of a path on each system. Windows also accepts `\`. A relative path starts at the work directory of the process.
+A path is UTF-8 text with no terminator, as an argument of `main` is. The character `/` divides the parts of a path on each system. Windows also accepts `\`. A relative path starts at the working directory of the process.
 
 These paths are failures:
 
@@ -258,6 +263,8 @@ platform_directory_close(directory);
 
 `platform_get_process_path` gives the path of the executable file of the process. The character `/` divides its parts on each system.
 
+`platform_get_working_directory` gives the complete path of the working directory. Each relative path of the process starts there. The path has no `/` at its end, unless it is the root of a file system or of a drive. On Linux, a different program can remove the directory during the run. The function then gives `ERROR_CODE_FILE_NOT_FOUND`.
+
 `platform_get_environment` gives the value of an environment variable. A name must have 1 to `PLATFORM_PATH_SIZE_MAX` bytes, and no zero byte and no `=`. A variable that the process does not have gives `ERROR_CODE_VARIABLE_NOT_FOUND`. A variable that has an empty value gives an empty result with the data of the destination.
 
 On Windows, the case of a letter in the name has no effect. On Linux, the case has an effect.
@@ -302,7 +309,7 @@ i32 status;
 if (found.data == NULL) {
     return error_code_get();
 }
-child = platform_child_start_in_arena(memory, found, arguments);
+child = platform_child_start_in_arena(memory, found, arguments, platform_child_options_make());
 if ((child.handle == NULL) || !platform_child_wait(child, &status)) {
     return error_code_get();
 }
@@ -314,9 +321,9 @@ if ((child.handle == NULL) || !platform_child_wait(child, &status)) {
 
 - A name that contains `/` is a path. On Windows, a `\` also makes a path. The result is that path if it names a file.
 - Each other name is the name of a file in a directory of `PATH`. The function examines the directories in their sequence, and the first file is the result.
-- On Windows, a name with no `.` in its last part gets the extension `.exe`. The function does not read `PATHEXT`, and it does not examine the work directory.
+- On Windows, a name with no `.` in its last part gets the extension `.exe`. The function does not read `PATHEXT`, and it does not examine the working directory.
 - On Windows, a directory of `PATH` can have quotation marks around it. The character `;` divides the directories.
-- On Linux, the file in a directory of `PATH` must be executable. The character `:` divides the directories, and an empty directory is the work directory.
+- On Linux, the file in a directory of `PATH` must be executable. The character `:` divides the directories, and an empty directory is the working directory.
 - On Windows, the character `/` divides the parts of the result.
 
 The function gives `ERROR_CODE_FILE_NOT_FOUND` if no file agrees.
@@ -326,10 +333,12 @@ The function gives `ERROR_CODE_FILE_NOT_FOUND` if no file agrees.
 The child gets the path as its first argument, and then the arguments. The child also gets these parts of the process:
 
 - The environment variables
-- The work directory
+- The working directory
 - The three standard streams
 
-`platform_child_start` uses its destination only during the call. The destination must start at an address that a pointer permits. `platform_child_start_size` gives its size. The path, the list, and the arguments must not have bytes in the destination. The function fails with `ERROR_CODE_SPAN_OVERLAP` for such an input. `platform_child_start_in_arena` takes the same memory from an arena, and gives it back before it returns.
+The options can change a part of this list. Refer to [Options of a child](#options-of-a-child).
+
+`platform_child_start` uses its destination only during the call. The destination must start at an address that a pointer permits. `platform_child_start_size` gives its size. The path, the lists, the arguments, and the variables must not have bytes in the destination. The function fails with `ERROR_CODE_SPAN_OVERLAP` for such an input. `platform_child_start_in_arena` takes the same memory from an arena, and gives it back before it returns.
 
 `platform_child_wait` waits until the child stops. After the call, the handle of the child is not correct, also on failure. Call `platform_child_wait` one time for each child.
 
@@ -342,6 +351,64 @@ The child gets the path as its first argument, and then the arguments. The child
 | A signal stops the child on Linux. | A child | `PLATFORM_CHILD_EXIT_SIGNAL_BASE` (128) plus the number of the signal |
 
 On Linux, the list of variables comes from the first stack of the process, or from the C runtime library. Refer to [Environment on Linux](#environment-on-linux).
+
+### Options of a child
+
+`platform_child_options` tells what a child gets in place of a part of the process. A member that is zero changes nothing. `platform_child_options_make` gives a value with no change.
+
+| Member | Contents |
+| --- | --- |
+| `variables` | More variables for the environment, each in the form `NAME=value` |
+| `output` | The handle of the `io_file` that is the standard output stream of the child |
+| `error` | The handle of the `io_file` that is the standard error stream of the child |
+
+These rules apply to the variables:
+
+- The child gets each variable of the list, and each variable of the process whose name is not in the list.
+- On Windows, the case of a letter in a name has no effect. On Linux, the case has an effect.
+- If a name is in the list two times, the last text counts.
+- The name ends before the first `=`. The value can have more of them.
+- The value can be empty. The child then has the variable with an empty value. An option cannot remove a variable.
+- A text with no `=`, with no name, or with a zero byte gives `ERROR_CODE_ARGUMENT_INVALID`. On Windows, a text that is not correct UTF-8 gives it also.
+
+With variables, the work block also holds the environment of the child. Thus its size depends on the environment of the process.
+
+The two streams can have one handle. The error stream of the process can be the output stream of the child, and the other way round. A handle that is not an open file gives `ERROR_CODE_ARGUMENT_INVALID`.
+
+`io_open_pipe` gives a pipe for the output of a child. Close the writer after the start, read the output to its end, and then wait for the child. Refer to [Pipes](file-io.md#pipes).
+
+```c
+platform_child_options options = platform_child_options_make();
+io_file reader;
+io_file writer;
+platform_child child;
+string output;
+
+if (!io_open_pipe(&reader, &writer)) {
+    return error_code_get();
+}
+options.output = writer.handle;
+child = platform_child_start_in_arena(memory, path, arguments, options);
+io_close(writer);
+output = io_read_full_in_arena(memory, reader);
+io_close(reader);
+if ((child.handle == NULL) || !platform_child_wait(child, &status)) {
+    return error_code_get();
+}
+```
+
+### An interruption during the wait
+
+The key Ctrl+C interrupts each program that uses the terminal: the process and its child. A process stops there, unless it does something different. But a child can use Ctrl+C for its own work, as a debugger does. The process then stops first, and the child has no parent that waits for it.
+
+`platform_process_ignore_interrupts` makes the process go on. It then waits until the child stops, and it can do its last work. There is no function that takes the effect back.
+
+| System | What the process ignores | A child that starts after the call |
+| --- | --- | --- |
+| Windows | Ctrl+C and Ctrl+Break | No effect |
+| Linux | The signals `SIGINT` and `SIGQUIT` | The child also ignores the signals, until it sets a function for them. |
+
+Call the function after the start of the child. An interruption between the two calls stops the process and the child.
 
 ## Error codes
 
@@ -428,8 +495,8 @@ Windows uses UTF-16 for each path, name, and value. `MultiByteToWideChar` change
 
 | Operation | Functions of `kernel32` |
 | --- | --- |
-| The process | `GetCommandLineW`, `ExitProcess`, `IsDebuggerPresent`, `GetModuleFileNameW`, `GetEnvironmentVariableW` |
-| Other programs | `CreateProcessW`, `GetStdHandle`, `DuplicateHandle`, `WaitForSingleObject`, `GetExitCodeProcess`, `CloseHandle` |
+| The process | `GetCommandLineW`, `ExitProcess`, `IsDebuggerPresent`, `SetConsoleCtrlHandler`, `GetModuleFileNameW`, `GetCurrentDirectoryW`, `GetEnvironmentVariableW` |
+| Other programs | `CreateProcessW`, `GetStdHandle`, `DuplicateHandle`, `WaitForSingleObject`, `GetExitCodeProcess`, `CloseHandle`, `GetEnvironmentStringsW`, `FreeEnvironmentStringsW`, `CompareStringOrdinal` |
 | Memory | `VirtualAlloc`, `VirtualFree` |
 | Directories | `GetFileAttributesW`, `CreateDirectoryW`, `FindFirstFileW`, `FindNextFileW`, `FindClose` |
 
@@ -437,11 +504,13 @@ Windows uses UTF-16 for each path, name, and value. `MultiByteToWideChar` change
 
 Windows gives `ERROR_INVALID_NAME` for a path with a separator after the name of a file. But if a part of the path is a junction, Windows ignores that separator. Thus each function that gets such a path first examines it with no separator at its end. If the shorter path names a file, the path names nothing.
 
-`FindFirstFileW` gives the first entry when it opens the directory. Thus the state of a directory keeps the next entry until a read takes it. The pattern of the search is the path, a `\` if the path does not end with a separator or with `:`, and `*`. Thus a drive with no separator, such as `E:`, is the work directory of that drive. A path with the prefix `\\?\` keeps its form.
+`FindFirstFileW` gives the first entry when it opens the directory. Thus the state of a directory keeps the next entry until a read takes it. The pattern of the search is the path, a `\` if the path does not end with a separator or with `:`, and `*`. Thus a drive with no separator, such as `E:`, is the working directory of that drive. A path with the prefix `\\?\` keeps its form.
 
 A read that gives a name also moves the search to the next entry. If the system fails in that move, the read still gives its name, and the state keeps the error code. Each later read of the directory, and each later call of the size function, then fails with that code. A name that UTF-8 cannot hold gives `ERROR_CODE_PATH_INVALID`, and the read goes to the entry after it. Thus a later read gives the names after such a name.
 
-`platform_get_process_path` changes each `\` in the path into `/`.
+`platform_get_process_path` and `platform_get_working_directory` change each `\` in the path into `/`.
+
+`platform_process_ignore_interrupts` gives `SetConsoleCtrlHandler` a function. The system calls that function in a new thread. A child inherits the state that `SetConsoleCtrlHandler` sets with no function, but it does not inherit a function.
 
 The name of an environment variable that is not correct UTF-8 gives `ERROR_CODE_ARGUMENT_INVALID`. A value that UTF-8 cannot hold gives `ERROR_CODE_SYSTEM_FAILED`.
 
@@ -449,7 +518,9 @@ The name of an environment variable that is not correct UTF-8 gives `ERROR_CODE_
 
 A path that ends with `.bat` or `.cmd` gives `ERROR_CODE_SYSTEM_FAILED` from `platform_child_start` and from its size function. The letters can have each case, and spaces and periods after the extension do not change the result. Windows starts such a batch file with its command interpreter. The command interpreter reads the command line with rules of its own. Thus the child does not get the arguments as they are, and an argument can run as a command.
 
-`CreateProcessW` gets the path of the file. Thus Windows does not search for the program. The child inherits copies of the three standard handles. The files that the library opens are not inheritable, thus the child gets no handle of them.
+`CreateProcessW` gets the path of the file. Thus Windows does not search for the program. The child inherits copies of the three standard handles, or of the handles of the options. The files that the library opens are not inheritable, thus the child gets no handle of them.
+
+Windows wants the variables of an environment in the sequence of their names, with no difference between the cases of a letter. The environment of the process has this sequence. Thus `platform_child_start` puts each new variable at its place. The time is the number of the variables of the process times the number of the new ones.
 
 ### Stack on Windows
 
@@ -499,6 +570,10 @@ The numbers come from the system call tables of the Linux kernel sources.
 | `execve` | 59 | 11 | 11 | 221 |
 | `waitid` | 247 | 284 | 280 | 95 |
 | `pipe2` | 293 | 331 | 359 | 59 |
+| `dup3` | 292 | 330 | 358 | 24 |
+| `renameat`, or `renameat2` on RISC-V | 264 | 302 | 329 | 38 on ARM64, 276 on RISC-V |
+| `getcwd` | 79 | 183 | 183 | 17 |
+| `rt_sigaction` | 13 | 174 | 174 | 134 |
 
 | Flag of `openat` | Value | Exception |
 | --- | --- | --- |
@@ -684,7 +759,7 @@ The functions that divide a command line have their own tests. Refer to [Command
 
 ### Tests of the platform functions
 
-The script `tests/platform_run.cmake` starts the test program `shmo_platform_test`. For each mode, the script removes the work directory of that mode in the build tree, and makes it again. Then it starts the program in that directory. Each path in the tests is relative. Thus the same tests run on Windows and, through WSL, on Linux. Refer to [Build](build.md).
+The script `tests/platform_run.cmake` starts the test program `shmo_platform_test`. For each mode, the script removes the working directory of that mode in the build tree, and makes it again. Then it starts the program in that directory. Each path in the tests is relative. Thus the same tests run on Windows and, through WSL, on Linux. Refer to [Build](build.md).
 
 | Test | Mode | What it examines |
 | --- | --- | --- |
@@ -713,12 +788,13 @@ Before the test `platform_functions_pass`, the script makes the directory `fixtu
 | Directories | A destination that is too small for a name, and each failure of an open |
 | Directories | The state and each name in an arena. The names are the same as the names of the functions that have a destination. An arena that is one byte too small keeps the entry. |
 | The process | The path of the executable ends with the name of the test program, contains no `\`, and has the kind `FILE`. |
+| The process | The path of the working directory is complete, contains no `\`, does not end with a `/`, and has the directory `fixture`. |
 | The process | The variable `PATH` has a value. A variable that does not exist is a failure. Each failure of a name. |
-| The process | The path and the variable `PATH` in an arena, with `test_arena_check` of `arena_check.h` |
+| The process | The two paths and the variable `PATH` in an arena, with `test_arena_check` of `arena_check.h` |
 
 The program also examines the files and the streams. The tests `platform_streams_match`, `platform_input_matches`, `platform_pipe_matches`, and `platform_pipe_full_stops` examine only the io module. Refer to [File input and output](file-io.md#tests).
 
-In the test `platform_names_match`, CMake writes a file with a name that is not ASCII. The program reads the file, and it finds its name in the work directory. Then the program writes a second file, and CMake reads it. Thus a different program examines each conversion of a path.
+In the test `platform_names_match`, CMake writes a file with a name that is not ASCII. The program reads the file, and it finds its name in the working directory. Then the program writes a second file, and CMake reads it. Thus a different program examines each conversion of a path.
 
 In the test `platform_environment_matches`, the script sets the variable `SHMO_PLATFORM_VALUE`. Its value is not ASCII, and it contains `=`. WSL gives a Windows variable to a Linux program only if the variable `WSLENV` names it. Thus the script also adds the name to `WSLENV`.
 
@@ -760,6 +836,10 @@ The test `child_functions_pass` does these tests:
 | Failures | Each failure of a destination. An argument with a zero byte. A path that does not exist, and a directory. A wait with no child. |
 | Results in an arena | The path of the test program and the search in `PATH`. Two children from one arena that has exactly the bytes for one start. An arena that is one byte too small. |
 | Overlap | The path, the list, and an argument in the bytes that the start writes, and after these bytes |
+| Variables | A child examines one variable: a new one, an empty value, a value with a `=`, a name that is not ASCII, a name two times, and a new value for `PATH`. The other variables stay. Each text that is not correct. |
+| Streams | The two streams of a child in one pipe, in two pipes, and in the other sequence. 200 KB from a child through a pipe. A handle that is not an open file. |
+| Interruptions | A program interrupts its own terminal: it stops, or it goes on after `platform_process_ignore_interrupts`. A child of a program that ignores the interruption stops. On Windows, the program has a console of its own with no window. |
+| A new path for a program that runs | Only on Windows: the old path is then free for a different program. That program cannot replace the first one. |
 | Arguments with the C runtime library | Each failure of `platform_make_process_arguments`. On Linux, a list of texts. On Windows, the arguments of `main`. |
 
 ## How to add a processor for Linux

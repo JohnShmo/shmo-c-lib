@@ -15,7 +15,7 @@ The io module gives input and output through files. Each input and each output g
 | `src/platform_windows.c` | The other functions for Windows |
 | `src/platform_linux.c` | The other functions for Linux |
 | `tests/platform_test.c` | The test program for files and streams. It also examines the platform layer. |
-| `tests/platform_run.cmake` | The script that starts the test program in an empty work directory |
+| `tests/platform_run.cmake` | The script that starts the test program in an empty working directory |
 
 The functions are in the shared library `shmo`. Refer to [Build](build.md).
 
@@ -31,6 +31,8 @@ The functions are in the shared library `shmo`. Refer to [Build](build.md).
 | `io_read_full_in_arena` | Reads the bytes from the position of a file to its end into memory from an arena |
 | `io_write` | Writes all bytes of a `string` to a file |
 | `io_remove` | Removes a file |
+| `io_rename` | Gives a file a new path |
+| `io_open_pipe` | Opens the two ends of a pipe |
 | `io_get_stream` | Gives a standard stream as an open file |
 | `io_print` | Writes all bytes of a `string` to the standard output stream |
 | `io_scan` | Reads bytes from the standard input stream into a destination |
@@ -61,6 +63,15 @@ The directory of the file must exist for each mode. A path that names a director
 `io_close` closes a file that `io_open` opened. A `NULL` handle gives `ERROR_CODE_ARGUMENT_INVALID`. Do not close a standard stream.
 
 `io_remove` removes a file. It gives the same error codes as `io_open`, except the code for the mode.
+
+`io_rename` gives a file a new path. It gives the same error codes as `io_remove`, for each of the two paths. These rules apply:
+
+- The function replaces a file that has the new path.
+- The directory of the new path must exist. A new path on a different file system or drive gives `ERROR_CODE_SYSTEM_FAILED`.
+- A new path that is the same as the old one changes nothing.
+- The function refuses a directory for each of the two paths.
+- After a failure, the file has its old path.
+- On Windows, a program that runs can get a new path. A linker can then write a new program to the old path. But the function cannot replace a program that runs: it gives `ERROR_CODE_FILE_ACCESS_DENIED`.
 
 ## Read
 
@@ -141,6 +152,20 @@ A console and a terminal have no end until the user gives one. Thus do not use t
 
 A failure of the system in `io_read_full`, in `io_read_full_in_arena`, or in `io_write` can occur after a part of the bytes. The destination or the file then contains that part. This is the only condition in which a function of the io module writes to its destination and fails.
 
+## Pipes
+
+`io_open_pipe` gives the two ends of a pipe as open files. A read from the reader gives the bytes that a program writes to the writer. The usual use is the output of a child. Refer to [Options of a child](platform-layer.md#options-of-a-child).
+
+These rules apply:
+
+- The read gives its end when no process has the writer. Thus close the writer after the start of the child, and before the read. If a child of the child also has the writer, the end comes after that process stops.
+- The pipe holds a limited number of bytes: 64 KiB. A write to a full pipe waits for a read. Thus read the pipe to its end, and then wait for the child.
+- For the same reason, do not read two pipes of one child in sequence. The child can wait for the second pipe while the process waits for the end of the first one. Give the two streams one pipe, or give a pipe to only one of them.
+- A child gets the ends of a pipe only as its streams. It inherits no different handle of them.
+- Close the reader and the writer with `io_close`.
+
+A destination that is `NULL` gives `ERROR_CODE_ARGUMENT_INVALID`, and an error of the system gives `ERROR_CODE_SYSTEM_FAILED`. Each destination that is not `NULL` then gets a `NULL` handle.
+
 ## Standard streams
 
 `io_get_stream` gives a standard stream of the process as an `io_file`. Read the input stream with `io_read` or `io_read_full`. Write to the output streams with `io_write`. Do not close a stream.
@@ -216,7 +241,7 @@ The code calls the functions of the system library `kernel32`.
 
 | Operation | Functions of `kernel32` |
 | --- | --- |
-| Files | `CreateFileW`, `ReadFile`, `WriteFile`, `GetFileType`, `GetFileSizeEx`, `SetFilePointerEx`, `CloseHandle`, `DeleteFileW`, `GetFileAttributesW` |
+| Files | `CreateFileW`, `ReadFile`, `WriteFile`, `GetFileType`, `GetFileSizeEx`, `SetFilePointerEx`, `CloseHandle`, `DeleteFileW`, `MoveFileExW`, `GetFileAttributesW`, `CreatePipe` |
 | Streams and consoles | `GetStdHandle`, `GetConsoleMode`, `ReadConsoleW`, `WriteConsoleW` |
 | Text | `MultiByteToWideChar`, `WideCharToMultiByte` |
 
@@ -243,6 +268,8 @@ The handle of an `io_file` is the file descriptor plus 1. Thus the standard inpu
 The kernel opens a directory for a read with no error. Thus `io_open` calls `getdents64` on the opened file with a block of 64 bytes. Each file that is not a directory gives `ENOTDIR`. Each other result shows a directory, and the function closes it and fails.
 
 `unlinkat` can give `EPERM` for a directory. The function then gets the kind of the path. A directory gives `ERROR_CODE_FILE_IS_DIRECTORY`.
+
+`io_rename` gets the kind of the two paths before the call, because `renameat` also gives a new path to a directory. `io_open_pipe` calls `pipe2` with the flag close on exec.
 
 `io_read_size` uses three seek calls. They get the position, get the end, and then move back to the position. On a 32-bit processor, the seek call gives the 64-bit position through a pointer. Thus the function can give the size of a file of 2 GiB or more. A pipe and a terminal give `ESPIPE`.
 
@@ -277,6 +304,8 @@ The test `platform_functions_pass` does these tests of the io module:
 | Files | `io_read_full_in_arena` with files of 0 bytes to 1 MiB, from different positions, and with an arena that has exactly the bytes. An arena that is one byte too small. On Linux, a file of `/proc` whose size is not known. |
 | Files | A read in parts with a small destination, and the size function after the first part |
 | Files | A second write that removes the old bytes. Writes of 0, 1, and 2 bytes to one file. A remove, and an open and a remove after the remove. |
+| Files | A new path for a file, also with a name that is not ASCII, for a path that has a file already, and for the same path. Each failure, which changes nothing. |
+| Pipes | Two writes, the end after the writer closes, and a `NULL` destination |
 | Files | A read of each file in `fixture`. The names include characters that are not ASCII. |
 | Failures of files | Each error code of a path and of an open. A directory as a file, for each mode and for a remove. A mode that is not an `io_file_mode`. A path that is not UTF-8. |
 | Failures of files | A read or a write in the incorrect mode. A `NULL` handle. A destination or bytes with `NULL` data. A function that fails does not change the destination. |

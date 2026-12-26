@@ -10,6 +10,14 @@
  * The argument `--child` examines the other arguments. The argument `--exit` gives the exit
  * status 42. The argument `--print` writes a line to the standard output stream. With `--print-child`, the program
  * starts a child with `--print` and gives its exit status. Thus a test can find the line.
+ *
+ * The argument `--variables` examines the environment: a name and its value follow, or a name and `--absent`. The
+ * argument `--streams` writes one line to each of the two output streams. With `--streams-exchanged`, the program
+ * starts a child with `--streams` whose output streams are the ones of the program in the other sequence. The argument
+ * `--fill` writes more bytes than a pipe holds. The argument `--wait` reads the standard input stream to its end.
+ *
+ * The argument `--interrupt` sends the interruptions of a terminal to the program itself. With `--ignore` before it,
+ * the program ignores them. With `--ignore-parent`, only the parent of the program that interrupts itself ignores them.
  */
 
 #include "arena_check.h"
@@ -19,9 +27,24 @@
 #include "shmo/string_utilities.h"
 #include "test.h"
 
+#if PLATFORM_OS_WINDOWS
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 #define TEST_EXIT_STATUS 42
 #define TEST_CHILD_PASSES 7
 #define TEST_CHILD_FAILS 9
+
+/* The exit status of a program that an interruption stops. */
+#if PLATFORM_OS_WINDOWS
+#define TEST_INTERRUPTED_STATUS ((i32)0xC000013A)
+#else
+#define TEST_INTERRUPTED_STATUS (PLATFORM_CHILD_EXIT_SIGNAL_BASE + 2)
+#endif
+
+/* The number of bytes that `--fill` writes. */
+#define TEST_FILL_SIZE KILOBYTES(200)
 
 /* The arguments that the child examines. They need the quotation rules of Windows. */
 static const string TEST_CHILD_ARGUMENTS[] = {
@@ -29,10 +52,13 @@ static const string TEST_CHILD_ARGUMENTS[] = {
     {"\\\"", 2},    {"\xC3\xA9", 2}, {"tab\there", 8}, {"-o", 2},   {"\xF0\x9F\x98\x80", 4},
 };
 
+/* The number of pointers in the destination of a child. The environment of a process can have many bytes. */
+#define TEST_BLOCK_POINTERS 65536
+
 /* A destination that starts at an address that a pointer permits. */
 typedef union test_block {
-    void* pointers[1024];
-    char bytes[1024 * sizeof(void*)];
+    void* pointers[TEST_BLOCK_POINTERS];
+    char bytes[TEST_BLOCK_POINTERS * sizeof(void*)];
 } test_block;
 
 static test_block test_memory;
@@ -45,12 +71,13 @@ static string test_path;
 static i32 test_child_run(string_list arguments) {
     platform_child child;
     i32 status = -1;
-    usize size = platform_child_start_size(test_path, arguments);
+    usize size = platform_child_start_size(test_path, arguments, platform_child_options_make());
 
     if ((size == PLATFORM_SIZE_INVALID) || (size > sizeof(test_memory))) {
         return -1;
     }
-    child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), test_path, arguments);
+    child =
+        platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), test_path, arguments, platform_child_options_make());
     if (child.handle == NULL) {
         return -1;
     }
@@ -149,7 +176,7 @@ static bool32 test_find_arena_check(void) {
 
 /* Starts this program with an arena, and gives the exit status, or -1 on failure. */
 static i32 test_child_run_in_arena(arena* memory, string_list arguments) {
-    platform_child child = platform_child_start_in_arena(memory, test_path, arguments);
+    platform_child child = platform_child_start_in_arena(memory, test_path, arguments, platform_child_options_make());
     i32 status = -1;
 
     return ((child.handle != NULL) && platform_child_wait(child, &status)) ? status : -1;
@@ -159,7 +186,7 @@ static bool32 test_child_start_fails(arena* memory, string path, string_list arg
     usize used = (memory != NULL) ? memory->used : 0;
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(platform_child_start_in_arena(memory, path, arguments).handle == NULL);
+    CHECK(platform_child_start_in_arena(memory, path, arguments, platform_child_options_make()).handle == NULL);
     CHECK(error_code_get() == code);
     return (memory == NULL) || (memory->used == used);
 }
@@ -169,7 +196,7 @@ static bool32 test_child_arena_check(void) {
     static const string ZERO[] = {{"a\0b", 3}};
     string_list arguments = string_list_make(TEST_CHILD_ARGUMENTS, ARRAY_COUNT(TEST_CHILD_ARGUMENTS));
     string_list none = string_list_make(NULL, 0);
-    usize size = platform_child_start_size(test_path, arguments);
+    usize size = platform_child_start_size(test_path, arguments, platform_child_options_make());
 #if PLATFORM_OS_WINDOWS
     usize alignment = COMPILER_ALIGN_OF(u16);
 #else
@@ -241,12 +268,12 @@ static bool32 test_child_overlap_check(void) {
             if (place == 0) {
                 CHECK(test_child_start_fails(&memory, path, arguments, ERROR_CODE_SPAN_OVERLAP));
                 error_code_set(ERROR_CODE_NONE);
-                child = platform_child_start(destination, path, arguments);
+                child = platform_child_start(destination, path, arguments, platform_child_options_make());
                 CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SPAN_OVERLAP));
             } else {
-                child = platform_child_start_in_arena(&memory, path, arguments);
+                child = platform_child_start_in_arena(&memory, path, arguments, platform_child_options_make());
                 CHECK((child.handle != NULL) && platform_child_wait(child, &status) && (status == TEST_EXIT_STATUS));
-                child = platform_child_start(destination, path, arguments);
+                child = platform_child_start(destination, path, arguments, platform_child_options_make());
                 CHECK((child.handle != NULL) && platform_child_wait(child, &status) && (status == TEST_EXIT_STATUS));
             }
         }
@@ -270,40 +297,326 @@ static bool32 test_child_status_check(void) {
 static bool32 test_child_failures_check(void) {
     static const string ZERO[] = {{"a\0b", 3}};
     string_list none = string_list_make(NULL, 0);
-    usize size = platform_child_start_size(test_path, none);
+    usize size = platform_child_start_size(test_path, none, platform_child_options_make());
     platform_child child;
     i32 status = 0;
 
     CHECK((size != PLATFORM_SIZE_INVALID) && (size <= sizeof(test_memory)));
 
     error_code_set(ERROR_CODE_NONE);
-    CHECK(platform_child_start_size(test_path, string_list_make(ZERO, 1)) == PLATFORM_SIZE_INVALID);
+    CHECK(platform_child_start_size(test_path, string_list_make(ZERO, 1), platform_child_options_make()) ==
+          PLATFORM_SIZE_INVALID);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
     error_code_set(ERROR_CODE_NONE);
-    CHECK(platform_child_start_size(test_path, string_list_make(NULL, 1)) == PLATFORM_SIZE_INVALID);
+    CHECK(platform_child_start_size(test_path, string_list_make(NULL, 1), platform_child_options_make()) ==
+          PLATFORM_SIZE_INVALID);
     CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
 
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(memory_make_span(NULL, size), test_path, none);
+    child = platform_child_start(memory_make_span(NULL, size), test_path, none, platform_child_options_make());
     CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(memory_make_span(test_memory.bytes, size - 1), test_path, none);
+    child = platform_child_start(memory_make_span(test_memory.bytes, size - 1), test_path, none,
+                                 platform_child_options_make());
     CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SPAN_TOO_SMALL));
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(memory_make_span(test_memory.bytes + 1, size), test_path, none);
+    child = platform_child_start(memory_make_span(test_memory.bytes + 1, size), test_path, none,
+                                 platform_child_options_make());
     CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SPAN_MISALIGNED));
 
     /* A file that does not exist, and a directory. */
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), STRING_LITERAL("missing/directory/tool"), none);
+    child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), STRING_LITERAL("missing/directory/tool"), none,
+                                 platform_child_options_make());
     CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_FILE_NOT_FOUND));
     error_code_set(ERROR_CODE_NONE);
-    child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), STRING_LITERAL("."), none);
+    child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), STRING_LITERAL("."), none,
+                                 platform_child_options_make());
     CHECK((child.handle == NULL) && (error_code_get() != ERROR_CODE_NONE));
 
     error_code_set(ERROR_CODE_NONE);
     child.handle = NULL;
     CHECK(!platform_child_wait(child, &status) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    return TRUE;
+}
+
+/* Starts this program with the arguments and the options, and gives the exit status, or -1 on failure. */
+static i32 test_child_run_with(string_list arguments, platform_child_options options) {
+    static test_block block;
+    usize size = platform_child_start_size(test_path, arguments, options);
+    platform_child child;
+    i32 status = -1;
+
+    if ((size == PLATFORM_SIZE_INVALID) || (size > sizeof(block))) {
+        return -1;
+    }
+    child = platform_child_start(memory_make_span(block.bytes, size), test_path, arguments, options);
+    return ((child.handle != NULL) && platform_child_wait(child, &status)) ? status : -1;
+}
+
+/* The variables of a child, and what the child must find. The last text is `--absent` for no variable. */
+static bool32 test_child_variables_check(void) {
+#define TEST_NAME "SHMO_CHILD_TEST"
+    static const struct {
+        string variables[3];
+        usize count;
+        string name;
+        string value;
+    } CASES[] = {
+        {{STRING_INITIALIZER(TEST_NAME "=one")}, 1, STRING_INITIALIZER(TEST_NAME), STRING_INITIALIZER("one")},
+        {{STRING_INITIALIZER(TEST_NAME "=")}, 1, STRING_INITIALIZER(TEST_NAME), STRING_INITIALIZER("")},
+        {{STRING_INITIALIZER(TEST_NAME "=a=b c\"")}, 1, STRING_INITIALIZER(TEST_NAME), STRING_INITIALIZER("a=b c\"")},
+        {{STRING_INITIALIZER(TEST_NAME "=\xF0\x9F\x98\x80")},
+         1,
+         STRING_INITIALIZER(TEST_NAME),
+         STRING_INITIALIZER("\xF0\x9F\x98\x80")},
+        {{STRING_INITIALIZER("\xC3\xA9=x")}, 1, STRING_INITIALIZER("\xC3\xA9"), STRING_INITIALIZER("x")},
+        /* A name two times: the last text counts, in each sequence of the other names. */
+        {{STRING_INITIALIZER(TEST_NAME "=1"), STRING_INITIALIZER("A=2"), STRING_INITIALIZER(TEST_NAME "=3")},
+         3,
+         STRING_INITIALIZER(TEST_NAME),
+         STRING_INITIALIZER("3")},
+        {{STRING_INITIALIZER("~LAST=1"), STRING_INITIALIZER("A=2"), STRING_INITIALIZER("M=3")},
+         3,
+         STRING_INITIALIZER("A"),
+         STRING_INITIALIZER("2")},
+        {{STRING_INITIALIZER("~LAST=1"), STRING_INITIALIZER("A=2"), STRING_INITIALIZER("M=3")},
+         3,
+         STRING_INITIALIZER("~LAST"),
+         STRING_INITIALIZER("1")},
+        /* The name of a different variable starts with the name. */
+        {{STRING_INITIALIZER(TEST_NAME "_2=1")}, 1, STRING_INITIALIZER(TEST_NAME), STRING_INITIALIZER("--absent")},
+        /* A variable of the process gets a new value. */
+        {{STRING_INITIALIZER("PATH=/new")}, 1, STRING_INITIALIZER("PATH"), STRING_INITIALIZER("/new")},
+        {{{NULL, 0}}, 0, STRING_INITIALIZER(TEST_NAME), STRING_INITIALIZER("--absent")},
+#if PLATFORM_OS_WINDOWS
+        {{STRING_INITIALIZER("path=/new")}, 1, STRING_INITIALIZER("PATH"), STRING_INITIALIZER("/new")},
+        {{STRING_INITIALIZER("\xC3\xA9=x"), STRING_INITIALIZER("\xC3\x89=y")},
+         2,
+         STRING_INITIALIZER("\xC3\xA9"),
+         STRING_INITIALIZER("y")},
+#else
+        {{STRING_INITIALIZER("shmo_child_test=x")}, 1, STRING_INITIALIZER(TEST_NAME), STRING_INITIALIZER("--absent")},
+#endif
+    };
+    static char bytes[KILOBYTES(4)];
+    string name = STRING_LITERAL("PATH");
+    platform_child_options options = platform_child_options_make();
+    string arguments[3];
+
+    arguments[0] = STRING_LITERAL("--variables");
+    for (usize index = 0; index < ARRAY_COUNT(CASES); index += 1) {
+        arguments[1] = CASES[index].name;
+        arguments[2] = CASES[index].value;
+        options.variables = string_list_make(CASES[index].variables, CASES[index].count);
+        CHECK(test_child_run_with(string_list_make(arguments, 3), options) == TEST_CHILD_PASSES);
+    }
+
+    /* The other variables of the process stay. */
+    if (platform_get_environment_size(name) <= sizeof(bytes)) {
+        arguments[1] = name;
+        arguments[2] = platform_get_environment(SPAN_FROM_ARRAY(bytes), name);
+        options.variables = string_list_make(CASES[0].variables, 1);
+        CHECK(test_child_run_with(string_list_make(arguments, 3), options) == TEST_CHILD_PASSES);
+    }
+    return TRUE;
+#undef TEST_NAME
+}
+
+static bool32 test_child_options_fail_check(void) {
+    static const string REFUSED[] = {
+        STRING_INITIALIZER("name"),      STRING_INITIALIZER("=value"), STRING_INITIALIZER(""), {NULL, 0}, {NULL, 3},
+        STRING_INITIALIZER("name=\0"),
+#if PLATFORM_OS_WINDOWS
+        STRING_INITIALIZER("name=\xFF"),
+#endif
+    };
+    static const string GOOD[] = {STRING_INITIALIZER("name=value")};
+    string_list none = string_list_make(NULL, 0);
+    platform_child_options options = platform_child_options_make();
+    platform_child child;
+    arena memory;
+    usize size;
+
+    for (usize index = 0; index < (ARRAY_COUNT(REFUSED) + 1); index += 1) {
+        options.variables =
+            (index < ARRAY_COUNT(REFUSED)) ? string_list_make(&REFUSED[index], 1) : string_list_make(NULL, 1);
+        error_code_set(ERROR_CODE_NONE);
+        CHECK(platform_child_start_size(test_path, none, options) == PLATFORM_SIZE_INVALID);
+        CHECK(error_code_get() == ERROR_CODE_ARGUMENT_INVALID);
+        error_code_set(ERROR_CODE_NONE);
+        child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), test_path, none, options);
+        CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    }
+
+    /* A destination that is one byte too small, and a variable in the free bytes of the arena. */
+    options.variables = string_list_make(GOOD, 1);
+    size = platform_child_start_size(test_path, none, options);
+    CHECK((size != PLATFORM_SIZE_INVALID) && (size <= sizeof(test_memory)));
+    error_code_set(ERROR_CODE_NONE);
+    child = platform_child_start(memory_make_span(test_memory.bytes, size - 1), test_path, none, options);
+    CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SPAN_TOO_SMALL));
+    memory = arena_make(memory_make_span(test_memory.bytes, size - 1));
+    error_code_set(ERROR_CODE_NONE);
+    child = platform_child_start_in_arena(&memory, test_path, none, options);
+    CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_ARENA_FULL) && (memory.used == 0));
+    memory_copy(test_memory.bytes + size - 10, "name=value", 10);
+    {
+        string moved = string_make(test_memory.bytes + size - 10, 10);
+
+        options.variables = string_list_make(&moved, 1);
+        error_code_set(ERROR_CODE_NONE);
+        child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), test_path, none, options);
+        CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SPAN_OVERLAP));
+    }
+
+    /* A stream that is not an open file */
+    for (usize index = 0; index < 2; index += 1) {
+        void* handle = (void*)(uptr)0x7FFF0;
+
+        options = platform_child_options_make();
+        options.output = (index == 0) ? handle : NULL;
+        options.error = (index == 1) ? handle : NULL;
+        error_code_set(ERROR_CODE_NONE);
+        child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), test_path, none, options);
+        CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    }
+    return TRUE;
+}
+
+/* Starts a child whose streams are pipes, and gives the bytes that the child writes. With one pipe, the two streams of
+ * the child go into `output`. Gives `NULL` data on failure. */
+static string test_child_read(arena* memory, string argument, string* error) {
+    platform_child_options options = platform_child_options_make();
+    io_file output_reader;
+    io_file output_writer;
+    io_file error_reader = {NULL};
+    io_file error_writer = {NULL};
+    platform_child child;
+    string text;
+    i32 status = -1;
+
+    if (!io_open_pipe(&output_reader, &output_writer) ||
+        ((error != NULL) && !io_open_pipe(&error_reader, &error_writer))) {
+        return string_make(NULL, 0);
+    }
+    options.output = output_writer.handle;
+    options.error = (error != NULL) ? error_writer.handle : output_writer.handle;
+    child = platform_child_start_in_arena(memory, test_path, string_list_make(&argument, 1), options);
+    io_close(output_writer);
+    text = io_read_full_in_arena(memory, output_reader);
+    io_close(output_reader);
+    if (error != NULL) {
+        /* The child writes one line to this stream, thus the pipe holds it during the first read. */
+        io_close(error_writer);
+        *error = io_read_full_in_arena(memory, error_reader);
+        io_close(error_reader);
+    }
+    return ((child.handle != NULL) && platform_child_wait(child, &status) && (status == TEST_CHILD_PASSES))
+               ? text
+               : string_make(NULL, 0);
+}
+
+static bool32 test_child_streams_check(void) {
+    static char bytes[TEST_FILL_SIZE + KILOBYTES(64)];
+    arena memory = arena_make(SPAN_FROM_ARRAY(bytes));
+    string text;
+    string error = string_make(NULL, 0);
+
+    text = test_child_read(&memory, STRING_LITERAL("--streams"), NULL);
+    CHECK(string_match(text, STRING_LITERAL("output\nerror\n")));
+    text = test_child_read(&memory, STRING_LITERAL("--streams"), &error);
+    CHECK(string_match(text, STRING_LITERAL("output\n")) && string_match(error, STRING_LITERAL("error\n")));
+    text = test_child_read(&memory, STRING_LITERAL("--streams-exchanged"), &error);
+    CHECK(string_match(text, STRING_LITERAL("error\n")) && string_match(error, STRING_LITERAL("output\n")));
+
+    memory.used = 0;
+    text = test_child_read(&memory, STRING_LITERAL("--fill"), NULL);
+    CHECK(text.size == TEST_FILL_SIZE);
+    return TRUE;
+}
+
+#if PLATFORM_OS_WINDOWS
+/* A program that runs gets a new path. A different program can then use the old path, and it cannot remove the first
+ * one. */
+static bool32 test_child_rename_check(void) {
+    static const string WAIT[] = {STRING_INITIALIZER("--wait")};
+    static u8 bytes[MEGABYTES(4)];
+    arena memory = arena_make(SPAN_FROM_ARRAY(bytes));
+    string file = string_concatenate_in_arena(&memory, test_path, STRING_LITERAL(".copy.exe"));
+    string moved = string_concatenate_in_arena(&memory, test_path, STRING_LITERAL(".moved"));
+    io_file reader = io_open(test_path, IO_FILE_MODE_READ);
+    string program = io_read_full_in_arena(&memory, reader);
+    platform_child child;
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    io_file wait_reader;
+    io_file wait_writer;
+    io_file writer;
+    i32 status = -1;
+
+    CHECK(io_close(reader) && (program.size > 0));
+    writer = io_open(file, IO_FILE_MODE_WRITE);
+    CHECK(io_write(writer, program) && io_close(writer));
+
+    /* The child runs until its input ends. */
+    CHECK(io_open_pipe(&wait_reader, &wait_writer));
+    CHECK(SetStdHandle(STD_INPUT_HANDLE, (HANDLE)wait_reader.handle));
+    child = platform_child_start_in_arena(&memory, file, string_list_make(WAIT, 1), platform_child_options_make());
+    CHECK(SetStdHandle(STD_INPUT_HANDLE, input));
+    CHECK(io_close(wait_reader) && (child.handle != NULL));
+
+    CHECK(io_open(file, IO_FILE_MODE_WRITE).handle == NULL);
+    CHECK(io_rename(file, moved));
+    writer = io_open(file, IO_FILE_MODE_WRITE);
+    CHECK(io_write(writer, program) && io_close(writer));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(!io_rename(file, moved) && (error_code_get() == ERROR_CODE_FILE_ACCESS_DENIED));
+    CHECK(platform_get_path_kind(file) == PLATFORM_PATH_KIND_FILE);
+    CHECK(!io_remove(moved));
+
+    CHECK(io_close(wait_writer) && platform_child_wait(child, &status) && (status == TEST_CHILD_PASSES));
+    CHECK(io_rename(file, moved) && io_remove(moved));
+    return TRUE;
+}
+#endif
+
+/* Starts this program in a terminal of its own, because an interruption goes to each program of a terminal. Gives the
+ * exit status, or -1 on failure. */
+static i32 test_interrupt_run(const char* line, string_list arguments) {
+#if PLATFORM_OS_WINDOWS
+    static WCHAR units[256];
+    WCHAR path[PLATFORM_PATH_SIZE_MAX + 1];
+    STARTUPINFOW startup;
+    PROCESS_INFORMATION information;
+    DWORD status = (DWORD)-1;
+
+    UNUSED(arguments);
+    memory_zero(&startup, sizeof(startup));
+    startup.cb = sizeof(startup);
+    if ((GetModuleFileNameW(NULL, path, ARRAY_COUNT(path)) == 0) ||
+        (MultiByteToWideChar(CP_UTF8, 0, line, -1, units, ARRAY_COUNT(units)) == 0) ||
+        !CreateProcessW(path, units, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &startup, &information)) {
+        return -1;
+    }
+    WaitForSingleObject(information.hProcess, INFINITE);
+    GetExitCodeProcess(information.hProcess, &status);
+    CloseHandle(information.hThread);
+    CloseHandle(information.hProcess);
+    return (i32)status;
+#else
+    UNUSED(line);
+    return test_child_run(arguments);
+#endif
+}
+
+static bool32 test_interrupts_check(void) {
+    static const string PLAIN[] = {STRING_INITIALIZER("--interrupt")};
+    static const string IGNORED[] = {STRING_INITIALIZER("--ignore"), STRING_INITIALIZER("--interrupt")};
+    static const string PARENT[] = {STRING_INITIALIZER("--ignore-parent")};
+
+    CHECK(test_interrupt_run("child --interrupt", string_list_make(PLAIN, 1)) == TEST_INTERRUPTED_STATUS);
+    CHECK(test_interrupt_run("child --ignore --interrupt", string_list_make(IGNORED, 2)) == TEST_CHILD_PASSES);
+    CHECK(test_interrupt_run("child --ignore-parent", string_list_make(PARENT, 1)) == TEST_INTERRUPTED_STATUS);
     return TRUE;
 }
 
@@ -322,14 +635,15 @@ static bool32 test_child_batch_check(void) {
         platform_child child;
 
         error_code_set(ERROR_CODE_NONE);
-        CHECK(platform_child_start_size(path, none) == PLATFORM_SIZE_INVALID);
+        CHECK(platform_child_start_size(path, none, platform_child_options_make()) == PLATFORM_SIZE_INVALID);
         CHECK(error_code_get() == ERROR_CODE_SYSTEM_FAILED);
         error_code_set(ERROR_CODE_NONE);
-        child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), path, none);
+        child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), path, none, platform_child_options_make());
         CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SYSTEM_FAILED));
     }
     for (usize index = 0; index < ARRAY_COUNT(OTHER); index += 1) {
-        CHECK(platform_child_start_size(string_from_terminated(OTHER[index]), none) != PLATFORM_SIZE_INVALID);
+        CHECK(platform_child_start_size(string_from_terminated(OTHER[index]), none, platform_child_options_make()) !=
+              PLATFORM_SIZE_INVALID);
     }
     return TRUE;
 }
@@ -372,11 +686,12 @@ static bool32 test_arguments_make_check(void) {
 }
 
 static test_function* const TESTS[] = {
-    test_find_path_check,    test_find_search_check,    test_child_arguments_check,
-    test_child_status_check, test_child_failures_check, test_arguments_make_check,
-    test_find_arena_check,   test_child_arena_check,    test_child_overlap_check,
+    test_find_path_check,      test_find_search_check,     test_child_arguments_check,    test_child_status_check,
+    test_child_failures_check, test_arguments_make_check,  test_find_arena_check,         test_child_arena_check,
+    test_child_overlap_check,  test_child_variables_check, test_child_options_fail_check, test_child_streams_check,
+    test_interrupts_check,
 #if PLATFORM_OS_WINDOWS
-    test_child_batch_check,
+    test_child_batch_check,    test_child_rename_check,
 #endif
 };
 
@@ -396,8 +711,136 @@ static i32 test_child_examine(string_list args) {
     return TEST_CHILD_PASSES;
 }
 
+/* Compares a variable of the environment with the arguments: its name, and its value or `--absent`. */
+static i32 test_child_variables_examine(string_list args) {
+    static char bytes[KILOBYTES(4)];
+    string value = platform_get_environment(SPAN_FROM_ARRAY(bytes), args.data[2]);
+    bool32 passes = string_match(args.data[3], STRING_LITERAL("--absent"))
+                        ? ((value.data == NULL) && (error_code_get() == ERROR_CODE_VARIABLE_NOT_FOUND))
+                        : ((value.data != NULL) && string_match(value, args.data[3]));
+
+    return passes ? TEST_CHILD_PASSES : TEST_CHILD_FAILS;
+}
+
+static i32 test_child_streams_write(void) {
+    return (io_write(io_get_stream(IO_STREAM_OUTPUT), STRING_LITERAL("output\n")) &&
+            io_write(io_get_stream(IO_STREAM_ERROR), STRING_LITERAL("error\n")))
+               ? TEST_CHILD_PASSES
+               : TEST_CHILD_FAILS;
+}
+
+/* Starts a child that writes to the streams of this program in the other sequence. */
+static i32 test_child_streams_exchange(void) {
+    static const string STREAMS[] = {STRING_INITIALIZER("--streams")};
+    platform_child_options options = platform_child_options_make();
+
+    options.output = io_get_stream(IO_STREAM_ERROR).handle;
+    options.error = io_get_stream(IO_STREAM_OUTPUT).handle;
+    return test_child_run_with(string_list_make(STREAMS, 1), options);
+}
+
+static i32 test_child_fill(void) {
+    static char bytes[TEST_FILL_SIZE];
+
+    return io_print(string_make(bytes, sizeof(bytes))) ? TEST_CHILD_PASSES : TEST_CHILD_FAILS;
+}
+
+/* Reads the input to its end. */
+static i32 test_child_input_wait(void) {
+    char bytes[16];
+    string part;
+
+    do {
+        part = io_scan(SPAN_FROM_ARRAY(bytes));
+    } while (part.size > 0);
+    return TEST_CHILD_PASSES;
+}
+
+#if PLATFORM_OS_WINDOWS
+static HANDLE test_interrupt_event;
+
+/* Tells that an interruption came, and lets the next function of the process use it. */
+static BOOL WINAPI test_interrupt_note(DWORD event) {
+    UNUSED(event);
+    SetEvent(test_interrupt_event);
+    return FALSE;
+}
+#endif
+
+/* Sends each interruption of a terminal to this program. A program that does not ignore them stops here. */
+static i32 test_child_interrupt(void) {
+#if PLATFORM_OS_WINDOWS
+    static const DWORD EVENTS[] = {CTRL_C_EVENT, CTRL_BREAK_EVENT};
+
+    /* A process inherits the state in which Ctrl+C has no effect. Thus the test takes it away first. */
+    SetConsoleCtrlHandler(NULL, FALSE);
+    test_interrupt_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    SetConsoleCtrlHandler(test_interrupt_note, TRUE);
+    for (usize index = 0; index < ARRAY_COUNT(EVENTS); index += 1) {
+        if (!GenerateConsoleCtrlEvent(EVENTS[index], 0) ||
+            (WaitForSingleObject(test_interrupt_event, 30000) != WAIT_OBJECT_0)) {
+            return TEST_CHILD_FAILS;
+        }
+    }
+    /* The function that stops a program runs after the one of this test. */
+    Sleep(500);
+    return TEST_CHILD_PASSES;
+#else
+    static const string SCRIPT[] = {STRING_INITIALIZER("-c"), STRING_INITIALIZER("kill -INT $PPID; kill -QUIT $PPID")};
+    static char bytes[KILOBYTES(64)];
+    arena memory = arena_make(SPAN_FROM_ARRAY(bytes));
+    string shell = platform_find_program_in_arena(&memory, STRING_LITERAL("sh"));
+    platform_child child =
+        platform_child_start_in_arena(&memory, shell, string_list_make(SCRIPT, 2), platform_child_options_make());
+    i32 status = -1;
+
+    return ((child.handle != NULL) && platform_child_wait(child, &status) && (status == 0)) ? TEST_CHILD_PASSES
+                                                                                            : TEST_CHILD_FAILS;
+#endif
+}
+
+/* Gives the exit status of a child that interrupts the terminal. Only this program ignores the interruptions. */
+static i32 test_child_interrupt_parent(void) {
+    static const string INTERRUPT[] = {STRING_INITIALIZER("--interrupt")};
+    platform_child child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), test_path,
+                                                string_list_make(INTERRUPT, 1), platform_child_options_make());
+    i32 status = -1;
+
+    if ((child.handle == NULL) || !platform_process_ignore_interrupts() || !platform_child_wait(child, &status)) {
+        return -1;
+    }
+    return status;
+}
+
+/* Does the work of a child that needs the path of the program. Gives `FALSE` if the argument names a different work. */
+static bool32 test_child_work(string_list args, i32* status) {
+    string work = args.data[1];
+
+    if (string_match(work, STRING_LITERAL("--variables")) && (args.size == 4)) {
+        *status = test_child_variables_examine(args);
+    } else if (string_match(work, STRING_LITERAL("--streams"))) {
+        *status = test_child_streams_write();
+    } else if (string_match(work, STRING_LITERAL("--streams-exchanged"))) {
+        *status = test_child_streams_exchange();
+    } else if (string_match(work, STRING_LITERAL("--fill"))) {
+        *status = test_child_fill();
+    } else if (string_match(work, STRING_LITERAL("--wait"))) {
+        *status = test_child_input_wait();
+    } else if (string_match(work, STRING_LITERAL("--interrupt"))) {
+        *status = test_child_interrupt();
+    } else if (string_match(work, STRING_LITERAL("--ignore"))) {
+        *status = platform_process_ignore_interrupts() ? test_child_interrupt() : TEST_CHILD_FAILS;
+    } else if (string_match(work, STRING_LITERAL("--ignore-parent"))) {
+        *status = test_child_interrupt_parent();
+    } else {
+        return FALSE;
+    }
+    return TRUE;
+}
+
 i32 main(string_list args) {
     static const string PRINT[] = {{"--print", 7}};
+    i32 status = 0;
 
     if (args.data == NULL) {
         return PLATFORM_EXIT_ARGUMENTS_REFUSED;
@@ -419,6 +862,9 @@ i32 main(string_list args) {
     test_path = platform_get_process_path(SPAN_FROM_ARRAY(test_path_bytes));
     if (test_path.data == NULL) {
         return (i32)ARRAY_COUNT(TESTS) + 1;
+    }
+    if ((args.size > 1) && test_child_work(args, &status)) {
+        return status;
     }
     if ((args.size > 1) && string_match(args.data[1], STRING_LITERAL("--print-child"))) {
         return test_child_run(string_list_make(PRINT, 1));
