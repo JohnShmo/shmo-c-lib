@@ -110,6 +110,10 @@ static error_code windows_get_error_code(DWORD error) {
         case ERROR_FILENAME_EXCED_RANGE:
             code = ERROR_CODE_PATH_TOO_LONG;
             break;
+        case ERROR_FILE_EXISTS:
+        case ERROR_ALREADY_EXISTS:
+            code = ERROR_CODE_PATH_EXISTS;
+            break;
         case ERROR_DISK_FULL:
         case ERROR_HANDLE_DISK_FULL:
             code = ERROR_CODE_STORAGE_FULL;
@@ -237,18 +241,15 @@ static string windows_write_text_in_arena(arena* memory, const WCHAR* units, usi
 static DWORD windows_get_attributes(const WCHAR* units) { return GetFileAttributesW(units); }
 
 /*
- * Tells if a path names nothing because it has a separator after the name of a file. Windows gives the error
- * of a name that is not correct for such a path. Each other system gives the result of a path below a file.
- * `units` has the `count` units of a path that `windows_path_convert` made.
+ * Tells if a path names nothing because it has a separator after the name of a file. Each other system gives the result
+ * of a path below a file. Windows gives the error of a name that is not correct. But it ignores the separator if a part
+ * of the path is a junction. The parameter `units` has the `count` units of a path that `windows_path_convert` made.
  */
-static bool32 windows_path_is_after_file(WCHAR* units, usize count, DWORD error) {
+static bool32 windows_path_is_after_file(WCHAR* units, usize count) {
     usize end = count;
     DWORD attributes;
     WCHAR separator;
 
-    if (error != ERROR_INVALID_NAME) {
-        return FALSE;
-    }
     while ((end > 0) && ((units[end - 1] == L'/') || (units[end - 1] == L'\\'))) {
         end -= 1;
     }
@@ -304,6 +305,10 @@ io_file io_open(string path, io_file_mode mode) {
         return windows_make_file(NULL);
     }
 
+    if (windows_path_is_after_file(units, count)) {
+        error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+        return windows_make_file(NULL);
+    }
     handle = CreateFileW(units, access, share, NULL, creation, FILE_ATTRIBUTE_NORMAL, NULL);
     if (handle == INVALID_HANDLE_VALUE) {
         DWORD error = GetLastError();
@@ -311,8 +316,6 @@ io_file io_open(string path, io_file_mode mode) {
         /* Windows gives the same error for a directory and for a file that it does not permit. */
         if ((error == ERROR_ACCESS_DENIED) && windows_path_is_directory(units)) {
             error_code_set(ERROR_CODE_FILE_IS_DIRECTORY);
-        } else if (windows_path_is_after_file(units, count, error)) {
-            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
         } else {
             windows_set_error(error);
         }
@@ -536,13 +539,15 @@ bool32 io_remove(string path) {
     if (count == 0) {
         return FALSE;
     }
+    if (windows_path_is_after_file(units, count)) {
+        error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+        return FALSE;
+    }
     if (!DeleteFileW(units)) {
         DWORD error = GetLastError();
 
         if ((error == ERROR_ACCESS_DENIED) && windows_path_is_directory(units)) {
             error_code_set(ERROR_CODE_FILE_IS_DIRECTORY);
-        } else if (windows_path_is_after_file(units, count, error)) {
-            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
         } else {
             windows_set_error(error);
         }
@@ -641,19 +646,40 @@ platform_path_kind platform_get_path_kind(string path) {
     if (count == 0) {
         return PLATFORM_PATH_KIND_UNKNOWN;
     }
+    if (windows_path_is_after_file(units, count)) {
+        return PLATFORM_PATH_KIND_NONE;
+    }
     attributes = windows_get_attributes(units);
     if (attributes == INVALID_FILE_ATTRIBUTES) {
         DWORD error = GetLastError();
 
         if ((error == ERROR_FILE_NOT_FOUND) || (error == ERROR_PATH_NOT_FOUND) || (error == ERROR_DIRECTORY) ||
-            (error == ERROR_BAD_NETPATH) || (error == ERROR_BAD_NET_NAME) ||
-            windows_path_is_after_file(units, count, error)) {
+            (error == ERROR_BAD_NETPATH) || (error == ERROR_BAD_NET_NAME)) {
             return PLATFORM_PATH_KIND_NONE;
         }
         windows_set_error(error);
         return PLATFORM_PATH_KIND_UNKNOWN;
     }
     return ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) ? PLATFORM_PATH_KIND_DIRECTORY : PLATFORM_PATH_KIND_FILE;
+}
+
+bool32 platform_make_directory(string path) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+
+    if (windows_path_convert(units, path) == 0) {
+        return FALSE;
+    }
+    if (!CreateDirectoryW(units, NULL)) {
+        DWORD error = GetLastError();
+
+        /* Windows does not permit a new directory at the root of a drive, which exists. */
+        if ((error == ERROR_ACCESS_DENIED) && windows_path_is_directory(units)) {
+            error = ERROR_ALREADY_EXISTS;
+        }
+        windows_set_error(error);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 usize platform_open_directory_size(string path) {
@@ -701,16 +727,15 @@ static void windows_directory_skip(windows_directory* state) {
 /* Starts the search for the entries of a directory. `units` has the `count` units of a path that `windows_path_convert`
  * made. Gives FALSE with the error code on failure. */
 static bool32 windows_directory_open(windows_directory* state, WCHAR* units, usize count) {
-    DWORD attributes = windows_get_attributes(units);
+    DWORD attributes;
 
+    if (windows_path_is_after_file(units, count)) {
+        error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+        return FALSE;
+    }
+    attributes = windows_get_attributes(units);
     if (attributes == INVALID_FILE_ATTRIBUTES) {
-        DWORD error = GetLastError();
-
-        if (windows_path_is_after_file(units, count, error)) {
-            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
-        } else {
-            windows_set_error(error);
-        }
+        windows_set_error(GetLastError());
         return FALSE;
     }
     if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {

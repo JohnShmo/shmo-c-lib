@@ -34,6 +34,8 @@ typedef enum error_code {
     ERROR_CODE_PATH_TOO_LONG,
     /** The path of a directory names a thing that is not a directory. */
     ERROR_CODE_PATH_NOT_DIRECTORY,
+    /** The path of a new directory names a thing that exists. */
+    ERROR_CODE_PATH_EXISTS,
     /** Nothing has the path. */
     ERROR_CODE_FILE_NOT_FOUND,
     /** The system does not permit the access to the file. */

@@ -46,6 +46,7 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `platform_memory_commit` | Makes the first bytes of a reserved block usable |
 | `platform_memory_release` | Gives a block of memory back to the system |
 | `platform_get_path_kind` | Tells if a path names a file, a directory, or nothing |
+| `platform_make_directory` | Makes a directory |
 | `platform_open_directory_size` | Gives the size of the state of an open directory |
 | `platform_open_directory` | Opens a directory, and writes its state into a destination |
 | `platform_open_directory_in_arena` | Opens a directory, and takes the memory for its state from an arena |
@@ -209,6 +210,14 @@ The type of `platform_memory_commit` is `arena_commit_function`, thus an arena c
 | `PLATFORM_PATH_KIND_FILE` | A thing that is not a directory |
 | `PLATFORM_PATH_KIND_DIRECTORY` | A directory |
 
+`platform_make_directory` makes one directory. It does not make the directories that hold the new one. A program that needs them makes each part of the path, from the first part.
+
+| Failure of `platform_make_directory` | Error code |
+| --- | --- |
+| A file or a directory has the path. | `ERROR_CODE_PATH_EXISTS` |
+| A part of the path before the last one does not exist, or it is not a directory. | `ERROR_CODE_FILE_NOT_FOUND` |
+| The system does not permit a new directory at that place. | `ERROR_CODE_FILE_ACCESS_DENIED` |
+
 `platform_directory` is an open directory. Its state is in the destination of `platform_open_directory`. Thus keep that destination until the call of `platform_directory_close`. The destination must start at an address that a pointer permits.
 
 `platform_directory_read` gives one name for each call. It does not give the names `.` and `..`. The sequence of the names comes from the system. After the last name, the result is empty and has the data of the destination.
@@ -345,6 +354,7 @@ The platform layer and the io module change each error of the system into a code
 | `ERROR_CODE_FILE_IS_DIRECTORY` | `ERROR_ACCESS_DENIED` for a path that names a directory | `EISDIR` |
 | `ERROR_CODE_PATH_INVALID` | `ERROR_INVALID_NAME`, `ERROR_BAD_PATHNAME`, `ERROR_NO_UNICODE_TRANSLATION`, text that is not correct UTF-8 | None |
 | `ERROR_CODE_PATH_TOO_LONG` | `ERROR_FILENAME_EXCED_RANGE` | `ENAMETOOLONG` |
+| `ERROR_CODE_PATH_EXISTS` | `ERROR_ALREADY_EXISTS`, `ERROR_FILE_EXISTS`, and `ERROR_ACCESS_DENIED` for a new directory at the root of a drive | `EEXIST` |
 | `ERROR_CODE_STORAGE_FULL` | `ERROR_DISK_FULL`, `ERROR_HANDLE_DISK_FULL` | `ENOSPC`, `EDQUOT`, `EFBIG` |
 | `ERROR_CODE_MEMORY_UNAVAILABLE` | `ERROR_NOT_ENOUGH_MEMORY`, `ERROR_OUTOFMEMORY`, `ERROR_COMMITMENT_LIMIT` | `ENOMEM` |
 | `ERROR_CODE_FILE_SIZE_UNKNOWN` | A file that is not a disk file | `ESPIPE`, and `EINVAL` from a seek |
@@ -421,9 +431,11 @@ Windows uses UTF-16 for each path, name, and value. `MultiByteToWideChar` change
 | The process | `GetCommandLineW`, `ExitProcess`, `IsDebuggerPresent`, `GetModuleFileNameW`, `GetEnvironmentVariableW` |
 | Other programs | `CreateProcessW`, `GetStdHandle`, `DuplicateHandle`, `WaitForSingleObject`, `GetExitCodeProcess`, `CloseHandle` |
 | Memory | `VirtualAlloc`, `VirtualFree` |
-| Directories | `GetFileAttributesW`, `FindFirstFileW`, `FindNextFileW`, `FindClose` |
+| Directories | `GetFileAttributesW`, `CreateDirectoryW`, `FindFirstFileW`, `FindNextFileW`, `FindClose` |
 
 `platform_allocate_memory` calls `VirtualAlloc` with `MEM_RESERVE` and `MEM_COMMIT`. `platform_reserve_memory` calls it with `MEM_RESERVE` and `PAGE_NOACCESS`. `platform_memory_commit` calls it with `MEM_COMMIT` for the first bytes of the block. Windows keeps memory for a page only after `MEM_COMMIT`.
+
+Windows gives `ERROR_INVALID_NAME` for a path with a separator after the name of a file. But if a part of the path is a junction, Windows ignores that separator. Thus each function that gets such a path first examines it with no separator at its end. If the shorter path names a file, the path names nothing.
 
 `FindFirstFileW` gives the first entry when it opens the directory. Thus the state of a directory keeps the next entry until a read takes it. The pattern of the search is the path, a `\` if the path does not end with a separator or with `:`, and `*`. Thus a drive with no separator, such as `E:`, is the work directory of that drive. A path with the prefix `\\?\` keeps its form.
 
@@ -479,6 +491,7 @@ The numbers come from the system call tables of the Linux kernel sources.
 | `getdents64` | 217 | 220 | 217 | 61 |
 | `exit_group` | 231 | 252 | 248 | 94 |
 | `openat` | 257 | 295 | 322 | 56 |
+| `mkdirat` | 258 | 296 | 323 | 34 |
 | `unlinkat` | 263 | 301 | 328 | 35 |
 | `readlinkat` | 267 | 305 | 332 | 78 |
 | `faccessat` | 269 | 307 | 334 | 48 |
@@ -591,6 +604,8 @@ The kernel has no call that gives the kind of a path without a `stat` struct. Th
 
 The kernel examines the directory flag before the access rights. Thus a directory that the process cannot read gives `EACCES`, and the function gives `PLATFORM_PATH_KIND_DIRECTORY`.
 
+`platform_make_directory` uses `mkdirat` with the access rights `0777`. The kernel removes the rights that the mask of the process does not permit.
+
 `platform_open_directory` opens the path with the directory flag. The kernel gives `ENOTDIR` for a file and for a path below a file. The function then gets the kind of the path to select `ERROR_CODE_PATH_NOT_DIRECTORY` or `ERROR_CODE_FILE_NOT_FOUND`.
 
 `platform_directory_read` reads the entries with `getdents64` into a block of 2048 bytes in the state. Each entry has the same layout on each processor:
@@ -692,6 +707,8 @@ Before the test `platform_functions_pass`, the script makes the directory `fixtu
 | Memory | A reserved block of 16 GiB, or of 256 MiB on a 32-bit system: the alignment, zero bytes after each commit, the values after a commit of usable bytes, the release. A block that is not a multiple of a page. |
 | Memory | An arena from a reserved block of 256 MiB and `platform_memory_commit`: 64 parts, their alignment, and their zero bytes. The arena makes 64 MiB or less usable. |
 | Paths | The kind of a file, a directory, a path that does not exist, and a path below a file |
+| New directories | A new directory, one in the new directory, and a path with a separator at its end. Each failure in the table of `platform_make_directory`, except the access. |
+| Links | A path through a link to `fixture`, with a separator after the name of a file. On a file system with no links, the test has no effect. |
 | Directories | All names of `fixture`, each one time. The size functions and the end. |
 | Directories | A destination that is too small for a name, and each failure of an open |
 | Directories | The state and each name in an arena. The names are the same as the names of the functions that have a destination. An arena that is one byte too small keeps the entry. |
