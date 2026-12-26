@@ -408,7 +408,8 @@ def check_preset(preset: Preset, fresh: bool) -> str | None:
         ("build", [cmake, "--build", "--preset", preset.name]),
     ]
     if preset.has_tests:
-        steps.append(("tests", [tool("ctest"), "--preset", preset.name, "--parallel"]))
+        # With the mode 0, a program that cannot start or that crashes opens no dialog of Windows.
+        steps.append(("tests", [tool("ctest"), "--preset", preset.name, "--parallel", "--interactive-debug-mode", "0"]))
     for step, command in steps:
         print(f"\n==> {preset.name}: {step}")
         started = time.monotonic()
