@@ -17,6 +17,10 @@ pipe. Without an option, the script does not read the stream: a test tool can
 give each test a stream that stays open, and the script must not wait for its
 end.
 
+A computer with little free memory can refuse the start of a program, and WSL
+can lose its connection. Such a result is not a result of the program, thus the
+script starts the program again. It shows the output of the last start only.
+
 Refer to docs/build.md.
 """
 from __future__ import annotations
@@ -25,10 +29,21 @@ import base64
 import shutil
 import subprocess
 import sys
+import time
 
 EXIT_STOPPED = 125
 INPUT_OPTION = "--input"
 INPUT_FILE_OPTION = "--input-file"
+
+# The largest number of starts of one program.
+START_COUNT = 5
+
+# The exit status and the end of the message of the shell when the system refuses the start of a program.
+START_REFUSALS = ((126, b": Invalid argument"), (2, b": Cannot fork"))
+
+# The exit status of wsl.exe for an error of its own, and a part of its message, which is UTF-16 text.
+WSL_EXIT_FAILED = 0xFFFFFFFF
+WSL_ERROR = "Error code: Wsl/".encode("utf-16-le")
 
 
 def shell_word(text: str) -> str:
@@ -41,6 +56,34 @@ def standard_input() -> bytes:
     if sys.stdin is None or sys.stdin.isatty():
         return b""
     return sys.stdin.buffer.read()
+
+
+def start_failed(status: int, output: bytes, error: bytes) -> bool:
+    """Tell if the result comes from the shell or from WSL. The shell gives a message of one line."""
+    if status & 0xFFFFFFFF == WSL_EXIT_FAILED:
+        return WSL_ERROR in output or WSL_ERROR in error
+    lines = error.splitlines()
+    return len(lines) == 1 and lines[0].startswith(b"/bin/sh: ") and any(
+        status == refused and lines[0].endswith(end) for refused, end in START_REFUSALS)
+
+
+def stream_write(stream, data: bytes) -> None:
+    """Write bytes to a standard stream of the script, if it has the stream."""
+    if stream is not None:
+        stream.buffer.write(data)
+        stream.flush()
+
+
+def shell_run(wsl: str, script: bytes) -> int:
+    """Run a script in the shell, and return its exit status. A start that failed occurs again."""
+    for count in range(1, START_COUNT + 1):
+        result = subprocess.run([wsl, "--exec", "/bin/sh", "-s"], input=script, capture_output=True)
+        if count == START_COUNT or not start_failed(result.returncode, result.stdout, result.stderr):
+            break
+        time.sleep(count)
+    stream_write(sys.stdout, result.stdout)
+    stream_write(sys.stderr, result.stderr)
+    return result.returncode
 
 
 def main() -> int:
@@ -74,7 +117,7 @@ def main() -> int:
         print("wsl_run.py stopped: an argument is not correct Unicode text.", file=sys.stderr)
         return EXIT_STOPPED
     sys.stdout.flush()
-    return subprocess.run([wsl, "--exec", "/bin/sh", "-s"], input=data).returncode
+    return shell_run(wsl, data)
 
 
 if __name__ == "__main__":

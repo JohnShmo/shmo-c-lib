@@ -272,6 +272,8 @@ Windows cannot start a Linux executable. Thus each test starts its executable wi
 
 A test that needs input gives the script the option `--input` before the executable. The script then reads its standard input stream to the end. The executable gets the same bytes from a pipe. With the option `--input-file` and the path of a file, the executable reads that file directly. Without the option, the script does not read the stream, and the executable gets no input. CTest can give each test a stream that stays open, thus only a test that needs input gives the option.
 
+A computer with little free memory can refuse the start of an executable in WSL. The shell then gives `Invalid argument` or `Cannot fork`. WSL can also lose its connection, and it gives a message with `Error code: Wsl/`. These results do not come from the executable. Thus the script starts it again, five times at most, and it shows the output of the last start only.
+
 When CMake makes the build files, it finds Python and sets `CMAKE_CROSSCOMPILING_EMULATOR` to the script. To use a different command, give a value for that variable.
 
 WSL has two versions:
