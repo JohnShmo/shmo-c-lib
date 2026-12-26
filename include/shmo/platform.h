@@ -119,7 +119,12 @@ typedef enum platform_path_kind {
     /** A thing that is not a directory. */
     PLATFORM_PATH_KIND_FILE,
     /** A directory. */
-    PLATFORM_PATH_KIND_DIRECTORY
+    PLATFORM_PATH_KIND_DIRECTORY,
+    /**
+     * A link: a symbolic link, or a junction of Windows. Only `platform_directory_read_kind` gives this kind.
+     * `platform_get_path_kind` gives the kind of the thing that the link leads to.
+     */
+    PLATFORM_PATH_KIND_LINK
 } platform_path_kind;
 
 /** An open directory. A `NULL` handle shows that the directory is not open. */
@@ -129,7 +134,8 @@ typedef struct platform_directory {
 } platform_directory;
 
 /**
- * Gives the kind of the thing that a path names. A path that nothing has is not a failure.
+ * Gives the kind of the thing that a path names. A path that nothing has is not a failure. For a link, the function
+ * gives the kind of the thing that the link leads to.
  *
  * The function can fail with the codes of a path, and with `ERROR_CODE_FILE_ACCESS_DENIED`
  * and `ERROR_CODE_SYSTEM_FAILED`.
@@ -207,6 +213,26 @@ SHMO_API platform_directory platform_open_directory_in_arena(arena* memory, stri
  *         the result is `PLATFORM_SIZE_INVALID`, with the codes of `platform_directory_read`.
  */
 SHMO_API usize platform_directory_read_size(platform_directory directory);
+
+/**
+ * Gives the kind of the next entry of a directory. The entry stays the next entry, thus call the function before
+ * the read of its name. The function does not go through a link. Thus a program can go through a tree of directories
+ * that has a link to a directory above it.
+ *
+ * The systems give the kind together with the name. Only a file system that does not know the kind needs one more
+ * access.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the handle is `NULL`.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
+ * On Linux, the codes `ERROR_CODE_FILE_NOT_FOUND` and `ERROR_CODE_FILE_ACCESS_DENIED` can occur
+ * for a file system that does not know the kind.
+ *
+ * @param directory The open directory.
+ * @return The kind: a file, a directory, or a link. `PLATFORM_PATH_KIND_NONE` shows that the directory has no more
+ *         entries. On failure, the result is `PLATFORM_PATH_KIND_UNKNOWN`.
+ */
+SHMO_API platform_path_kind platform_directory_read_kind(platform_directory directory);
 
 /**
  * Gives the name of the next entry of a directory. The function does not give the names `.`
@@ -522,9 +548,11 @@ typedef struct platform_child_options {
      */
     string_list variables;
     /**
-     * The handle of the `io_file` that is the standard output stream of the child. `NULL` gives the child the stream
+     * The handle of the `io_file` that is the standard input stream of the child. `NULL` gives the child the stream
      * of this process.
      */
+    void* input;
+    /** The handle of the standard output stream of the child, as `input`. */
     void* output;
     /** The handle of the standard error stream of the child, as `output`. The two can have one handle. */
     void* error;
@@ -535,6 +563,7 @@ static inline platform_child_options platform_child_options_make(void) {
     platform_child_options options;
 
     options.variables = string_list_make(NULL, 0);
+    options.input = NULL;
     options.output = NULL;
     options.error = NULL;
     return options;
@@ -557,7 +586,7 @@ SHMO_API usize platform_child_start_size(string path, string_list arguments, pla
  *
  * The child gets the path as its first argument, and then the arguments. It gets the
  * environment variables, the working directory, and the three standard streams of this process.
- * The options can change the variables and two of the streams.
+ * The options can change the variables and the streams.
  * The function uses the destination only during the call.
  *
  * The function can fail with these error codes, in addition to the codes of a path.

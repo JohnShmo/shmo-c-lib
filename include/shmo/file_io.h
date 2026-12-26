@@ -110,6 +110,25 @@ SHMO_API usize io_read_size(io_file file);
 SHMO_API string io_read(span destination, io_file file);
 
 /**
+ * Tells if a read of a file ends with no wait. The file has bytes, or it is at its end. The function reads nothing,
+ * and it does not wait. Thus a program can do other work until a different program writes to a pipe.
+ *
+ * The file must be open for a read. A disk file is always ready. A pipe is ready when it has bytes, and when no
+ * program has its writer any more. A file whose next read fails is ready also: the read gives the error code.
+ *
+ * On Linux, a terminal is ready when it has a complete line. On Windows, a console is ready when it has an event that
+ * no program read, such as a key. The read then waits if the line is not complete. On Windows, a socket is always
+ * ready.
+ *
+ * The function fails with the code `ERROR_CODE_ARGUMENT_INVALID` if the handle is `NULL`, or if the file is not open
+ * any more. A file that is not ready is not a failure: the error code does not change.
+ *
+ * @param file The open file.
+ * @return `TRUE` if a read ends with no wait. `FALSE` if a read waits, and on failure.
+ */
+SHMO_API bool32 io_is_ready(io_file file);
+
+/**
  * Reads bytes from the position of a file until the destination is full or the file ends, and
  * moves the position after them. The function calls `io_read` until one of the two occurs.
  *

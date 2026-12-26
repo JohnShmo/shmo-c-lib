@@ -52,6 +52,7 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `platform_open_directory` | Opens a directory, and writes its state into a destination |
 | `platform_open_directory_in_arena` | Opens a directory, and takes the memory for its state from an arena |
 | `platform_directory_read_size` | Gives the size of the next name of a directory |
+| `platform_directory_read_kind` | Tells if the next entry of a directory is a file, a directory, or a link |
 | `platform_directory_read` | Gives the next name of a directory |
 | `platform_directory_read_in_arena` | Gives the next name of a directory in memory from an arena |
 | `platform_directory_close` | Closes a directory |
@@ -214,6 +215,7 @@ The type of `platform_memory_commit` is `arena_commit_function`, thus an arena c
 | `PLATFORM_PATH_KIND_NONE` | Nothing has the path. This result is not a failure. |
 | `PLATFORM_PATH_KIND_FILE` | A thing that is not a directory |
 | `PLATFORM_PATH_KIND_DIRECTORY` | A directory |
+| `PLATFORM_PATH_KIND_LINK` | A symbolic link, or a junction of Windows. `platform_get_path_kind` never gives this kind: it gives the kind of the thing that the link leads to. |
 
 `platform_make_directory` makes one directory. It does not make the directories that hold the new one. A program that needs them makes each part of the path, from the first part.
 
@@ -228,6 +230,10 @@ The type of `platform_memory_commit` is `arena_commit_function`, thus an arena c
 `platform_directory_read` gives one name for each call. It does not give the names `.` and `..`. The sequence of the names comes from the system. After the last name, the result is empty and has the data of the destination.
 
 If the destination is too small for a name, the function fails with `ERROR_CODE_SPAN_TOO_SMALL`. The entry then stays the next entry. `platform_directory_read_size` gives the size of the next name, or zero after the last name. A destination of `PLATFORM_NAME_SIZE_MAX` bytes is sufficient for each name.
+
+`platform_directory_read_kind` gives the kind of the next entry, and the entry stays the next entry. After the last entry, the kind is `PLATFORM_PATH_KIND_NONE`. The function does not go through a link. Thus a program can go through a tree that has a link to a directory above it. The program goes only into the entries of the kind `PLATFORM_PATH_KIND_DIRECTORY`.
+
+The systems give the kind together with the name. Thus a program that needs the kind of each entry does not need `platform_get_path_kind`, which examines each path on the disk.
 
 `platform_open_directory_in_arena` keeps the state in an arena, thus do not give that memory back before the call of `platform_directory_close`. `platform_directory_read_in_arena` can take the memory for the names from the same arena. If the arena is too small for a name, the entry stays the next entry.
 
@@ -359,6 +365,7 @@ On Linux, the list of variables comes from the first stack of the process, or fr
 | Member | Contents |
 | --- | --- |
 | `variables` | More variables for the environment, each in the form `NAME=value` |
+| `input` | The handle of the `io_file` that is the standard input stream of the child |
 | `output` | The handle of the `io_file` that is the standard output stream of the child |
 | `error` | The handle of the `io_file` that is the standard error stream of the child |
 
@@ -373,7 +380,7 @@ These rules apply to the variables:
 
 With variables, the work block also holds the environment of the child. Thus its size depends on the environment of the process.
 
-The two streams can have one handle. The error stream of the process can be the output stream of the child, and the other way round. A handle that is not an open file gives `ERROR_CODE_ARGUMENT_INVALID`.
+Two streams can have one handle. A stream of the process can be a different stream of the child. A handle that is not an open file gives `ERROR_CODE_ARGUMENT_INVALID`.
 
 `io_open_pipe` gives a pipe for the output of a child. Close the writer after the start, read the output to its end, and then wait for the child. Refer to [Pipes](file-io.md#pipes).
 
@@ -396,6 +403,8 @@ if ((child.handle == NULL) || !platform_child_wait(child, &status)) {
     return error_code_get();
 }
 ```
+
+`input` gives a child the reader of a pipe. The process then writes to the child while it runs. Close the reader after the start. When the process closes the writer, the child gets the end of its input. `io_is_ready` tells if the child wrote an answer. Refer to [Read with no wait](file-io.md#read-with-no-wait).
 
 ### An interruption during the wait
 
@@ -506,6 +515,8 @@ Windows gives `ERROR_INVALID_NAME` for a path with a separator after the name of
 
 `FindFirstFileW` gives the first entry when it opens the directory. Thus the state of a directory keeps the next entry until a read takes it. The pattern of the search is the path, a `\` if the path does not end with a separator or with `:`, and `*`. Thus a drive with no separator, such as `E:`, is the working directory of that drive. A path with the prefix `\\?\` keeps its form.
 
+The entry of the search has the attributes and the tag of a reparse point. `platform_directory_read_kind` gives a link only when the macro `IsReparseTagNameSurrogate` accepts the tag. A file that a service keeps on a different computer also has a reparse point, and its tag is not that of a link.
+
 A read that gives a name also moves the search to the next entry. If the system fails in that move, the read still gives its name, and the state keeps the error code. Each later read of the directory, and each later call of the size function, then fails with that code. A name that UTF-8 cannot hold gives `ERROR_CODE_PATH_INVALID`, and the read goes to the entry after it. Thus a later read gives the names after such a name.
 
 `platform_get_process_path` and `platform_get_working_directory` change each `\` in the path into `/`.
@@ -574,6 +585,7 @@ The numbers come from the system call tables of the Linux kernel sources.
 | `renameat`, or `renameat2` on RISC-V | 264 | 302 | 329 | 38 on ARM64, 276 on RISC-V |
 | `getcwd` | 79 | 183 | 183 | 17 |
 | `rt_sigaction` | 13 | 174 | 174 | 134 |
+| `ppoll`, or `ppoll_time64` on 32-bit RISC-V | 271 | 309 | 336 | 73 on ARM64 and 64-bit RISC-V, 414 on 32-bit RISC-V |
 
 | Flag of `openat` | Value | Exception |
 | --- | --- | --- |
@@ -693,6 +705,11 @@ The kernel examines the directory flag before the access rights. Thus a director
 | 18 | 1 | The type of the entry |
 | 19 | The remaining bytes | The name, with a zero byte after it |
 
+The type is a directory, a link, or a different thing. A file system can give the type 0: it does not know the type. `platform_directory_read_kind` then uses two more calls in the open directory:
+
+1. `readlinkat`. Success shows a link. `EINVAL` shows a different thing.
+2. `openat` with the directory flag, as `platform_get_path_kind` does.
+
 `platform_get_process_path` reads the link `/proc/self/exe` with `readlinkat`. The kernel cuts a path that does not fit into the block. Thus a full block shows a path that is too long.
 
 `platform_process_has_debugger` reads the file `/proc/self/status`. The line `TracerPid` has the number of the process that traces this one, or 0. A debugger uses `ptrace` for its control. Thus each other program that uses it also counts, such as `strace`. A system with no `/proc` gives `FALSE`.
@@ -705,8 +722,13 @@ The function starts the child in these steps:
 
 1. `pipe2` makes a pipe that closes when a program starts.
 2. `clone` with the signal `SIGCHLD` makes the child. The child is a copy of the process.
-3. The child calls `execve`. If the call returns, the child writes the error to the pipe, and stops with the exit status 127.
+3. The child sets its standard streams with `dup3`. Then it calls `execve`. If the call returns, the child writes the error to the pipe, and stops with the exit status 127.
 4. The parent reads the pipe. No bytes show that the program started. An error shows that the program did not start: the parent waits for the child and gives the error.
+
+A process can have a closed standard stream, for example when it is a service. The kernel then gives the number of that stream to the next file that the process opens. Two rules follow from this:
+
+- The pipe of step 1 never has the number of a standard stream. The function opens more pipes until the numbers are higher, and it closes the pipes that it does not need.
+- A file of the options can have the number of its own stream. Each file of the library closes when a program starts. Thus the child makes a copy of the file with a different number, and then a copy with the number of the stream. The last copy stays open.
 
 `platform_child_wait` uses `waitid`, because 32-bit RISC-V has no `wait4`. The signal information gives the cause and the status. The union of that information starts after three 32-bit numbers, at the next 8 bytes on a 64-bit processor.
 
@@ -714,7 +736,6 @@ The function starts the child in these steps:
 
 - The platform layer has no function for time or for threads.
 - It cannot make a directory or change the name of a file.
-- A child gets the standard streams of the process. The platform layer has no pipe to a child.
 - `platform_child_wait` cannot stop after a time. It waits until the child stops.
 - On Linux, the dynamic loader or `platform_process_run` makes the thread-local block of the first thread only. A function that starts a thread without the C runtime library must make the block for that thread.
 - On a Windows computer, only x64 runs the code that makes the thread-local block of a static program. The other processors compile it.
@@ -837,7 +858,7 @@ The test `child_functions_pass` does these tests:
 | Results in an arena | The path of the test program and the search in `PATH`. Two children from one arena that has exactly the bytes for one start. An arena that is one byte too small. |
 | Overlap | The path, the list, and an argument in the bytes that the start writes, and after these bytes |
 | Variables | A child examines one variable: a new one, an empty value, a value with a `=`, a name that is not ASCII, a name two times, and a new value for `PATH`. The other variables stay. Each text that is not correct. |
-| Streams | The two streams of a child in one pipe, in two pipes, and in the other sequence. 200 KB from a child through a pipe. A handle that is not an open file. |
+| Streams | The two output streams of a child in one pipe, in two pipes, and in the other sequence. 200 KB from a child through a pipe. A child that answers each text of its input pipe while it runs. A handle that is not an open file. The starts of a process that closed its standard streams, one after the other: a pipe as the input, a pipe as the output, and a path that no file has. |
 | Interruptions | A program interrupts its own terminal: it stops, or it goes on after `platform_process_ignore_interrupts`. A child of a program that ignores the interruption stops. On Windows, the program has a console of its own with no window. |
 | A new path for a program that runs | Only on Windows: the old path is then free for a different program. That program cannot replace the first one. |
 | Arguments with the C runtime library | Each failure of `platform_make_process_arguments`. On Linux, a list of texts. On Windows, the arguments of `main`. |
