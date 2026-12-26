@@ -66,6 +66,20 @@ void platform_process_exit(i32 exit_code) { ExitProcess((UINT)exit_code); }
 
 bool32 platform_process_has_debugger(void) { return IsDebuggerPresent() != 0; }
 
+/* The system calls this function in a new thread. A child does not inherit it, but a child inherits the state that
+ * `SetConsoleCtrlHandler` sets with no function. */
+static BOOL WINAPI windows_interrupt_ignore(DWORD event) {
+    return (event == CTRL_C_EVENT) || (event == CTRL_BREAK_EVENT);
+}
+
+bool32 platform_process_ignore_interrupts(void) {
+    if (!SetConsoleCtrlHandler(windows_interrupt_ignore, TRUE)) {
+        error_code_set(ERROR_CODE_SYSTEM_FAILED);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Text and errors
  * ------------------------------------------------------------------------------------------ */
@@ -556,6 +570,56 @@ bool32 io_remove(string path) {
     return TRUE;
 }
 
+bool32 io_rename(string path, string new_path) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    WCHAR new_units[WINDOWS_PATH_UNITS];
+    usize count = windows_path_convert(units, path);
+    usize new_count = (count > 0) ? windows_path_convert(new_units, new_path) : 0;
+
+    if (new_count == 0) {
+        return FALSE;
+    }
+    if (windows_path_is_after_file(units, count) || windows_path_is_after_file(new_units, new_count)) {
+        error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+        return FALSE;
+    }
+    if (windows_path_is_directory(units) || windows_path_is_directory(new_units)) {
+        error_code_set(ERROR_CODE_FILE_IS_DIRECTORY);
+        return FALSE;
+    }
+    if (!MoveFileExW(units, new_units, MOVEFILE_REPLACE_EXISTING)) {
+        windows_set_error(GetLastError());
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* The number of bytes that a pipe holds. */
+#define WINDOWS_PIPE_SIZE 65536
+
+bool32 io_open_pipe(io_file* reader, io_file* writer) {
+    HANDLE read_handle = NULL;
+    HANDLE write_handle = NULL;
+    bool32 success = FALSE;
+
+    if ((reader == NULL) || (writer == NULL)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+    } else if (!CreatePipe(&read_handle, &write_handle, NULL, WINDOWS_PIPE_SIZE)) {
+        read_handle = NULL;
+        write_handle = NULL;
+        error_code_set(ERROR_CODE_SYSTEM_FAILED);
+    } else {
+        success = TRUE;
+    }
+    if (reader != NULL) {
+        *reader = windows_make_file(read_handle);
+    }
+    if (writer != NULL) {
+        *writer = windows_make_file(write_handle);
+    }
+    return success;
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Standard streams
  * ------------------------------------------------------------------------------------------ */
@@ -744,7 +808,7 @@ static bool32 windows_directory_open(windows_directory* state, WCHAR* units, usi
     }
 
     /*
-     * The pattern `*` after the path selects each entry. A drive with no separator is the work directory of that
+     * The pattern `*` after the path selects each entry. A drive with no separator is the working directory of that
      * drive, thus it gets no separator. Windows does not change `/` in a path with the prefix `\\?\`.
      */
     if ((units[count - 1] != L'/') && (units[count - 1] != L'\\') && (units[count - 1] != L':')) {
@@ -976,6 +1040,56 @@ string platform_get_process_path(span destination) {
 string platform_get_process_path_in_arena(arena* memory) {
     WCHAR units[WINDOWS_PATH_UNITS];
     usize count = windows_process_path_units(units);
+
+    return windows_write_text_in_arena(memory, units, count, windows_path_text_size(units, count));
+}
+
+/* Gets the path of the working directory in UTF-16. `units` has `WINDOWS_PATH_UNITS` units.
+ * Gives the number of units, or 0 on failure. */
+static usize windows_working_directory_units(WCHAR* units) {
+    DWORD count = GetCurrentDirectoryW(WINDOWS_PATH_UNITS, units);
+
+    if (count == 0) {
+        windows_set_error(GetLastError());
+        return 0;
+    }
+    /* A buffer that is too small makes the function give the size that it needs. */
+    if (count >= WINDOWS_PATH_UNITS) {
+        error_code_set(ERROR_CODE_PATH_TOO_LONG);
+        return 0;
+    }
+    for (DWORD index = 0; index < count; index += 1) {
+        if (units[index] == L'\\') {
+            units[index] = L'/';
+        }
+    }
+    return count;
+}
+
+usize platform_get_working_directory_size(void) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+
+    return windows_path_text_size(units, windows_working_directory_units(units));
+}
+
+string platform_get_working_directory(span destination) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    usize count;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_make(NULL, 0);
+    }
+    count = windows_working_directory_units(units);
+    if (windows_path_text_size(units, count) == PLATFORM_SIZE_INVALID) {
+        return string_make(NULL, 0);
+    }
+    return windows_write_text(destination, units, count);
+}
+
+string platform_get_working_directory_in_arena(arena* memory) {
+    WCHAR units[WINDOWS_PATH_UNITS];
+    usize count = windows_working_directory_units(units);
 
     return windows_write_text_in_arena(memory, units, count, windows_path_text_size(units, count));
 }
@@ -1299,11 +1413,217 @@ static usize windows_child_line_size(string path, string_list arguments) {
     return size;
 }
 
-usize platform_child_start_size(string path, string_list arguments) { return windows_child_line_size(path, arguments); }
+/* Gives the number of units of a text before its terminator. */
+static usize windows_units_count(const WCHAR* units) {
+    usize count = 0;
 
-/* Gives a copy of a standard handle that the child can inherit, or NULL. */
-static HANDLE windows_handle_inheritable(DWORD stream) {
-    HANDLE handle = GetStdHandle(stream);
+    while (units[count] != 0) {
+        count += 1;
+    }
+    return count;
+}
+
+/* Gives the number of units of the name in `NAME=value`. The system has names that start with a `=`. */
+static usize windows_variable_name_count(const WCHAR* variable) {
+    usize count = 0;
+
+    while ((variable[count] != 0) && ((variable[count] != L'=') || (count == 0))) {
+        count += 1;
+    }
+    return count;
+}
+
+/* Compares the names of two variables, as the system sorts them: the case of a letter has no effect. Gives a number
+ * below, equal to, or above zero. */
+static int windows_variable_compare(const WCHAR* left, const WCHAR* right) {
+    return CompareStringOrdinal(left, (int)windows_variable_name_count(left), right,
+                                (int)windows_variable_name_count(right), TRUE) -
+           CSTR_EQUAL;
+}
+
+/* Gives the number of units of the variables for a child, each with its terminator. Gives `PLATFORM_SIZE_INVALID`
+ * with the error code if a variable is not correct. */
+static usize windows_variables_count(string_list variables) {
+    usize total = 0;
+
+    if ((variables.data == NULL) && (variables.size > 0)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return PLATFORM_SIZE_INVALID;
+    }
+    for (usize index = 0; index < variables.size; index += 1) {
+        string variable = variables.data[index];
+        int count = 0;
+
+        if ((variable.data != NULL) && (variable.size > 0) && (variable.data[0] != '=') &&
+            (string_find(variable, STRING_LITERAL("=")) != STRING_INDEX_NONE) &&
+            (string_find(variable, string_make("", 1)) == STRING_INDEX_NONE) && (variable.size <= I32_MAX)) {
+            count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, variable.data, (int)variable.size, NULL, 0);
+        }
+        if (count <= 0) {
+            error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+            return PLATFORM_SIZE_INVALID;
+        }
+        if ((usize)count >= (I32_MAX - total)) {
+            error_code_set(ERROR_CODE_INPUT_TOO_LARGE);
+            return PLATFORM_SIZE_INVALID;
+        }
+        total += (usize)count + 1;
+    }
+    return total;
+}
+
+/* Gives the number of units of the environment of the process, with no terminator of the block. */
+static usize windows_environment_count(const WCHAR* environment) {
+    usize count = 0;
+
+    while (environment[count] != 0) {
+        count += windows_units_count(environment + count) + 1;
+    }
+    return count;
+}
+
+/*
+ * Gives the number of units for the environment of a child with more variables. The variables in UTF-16 come first, and
+ * the block for the child follows. Each variable can be in the block. The block has one more terminator at its end, and
+ * two if it has no variable. No variables need no unit: the child then gets the environment of the process.
+ */
+static usize windows_environment_units(string_list variables, const WCHAR* environment) {
+    usize count = windows_variables_count(variables);
+
+    if ((count == PLATFORM_SIZE_INVALID) || (variables.size == 0)) {
+        return (variables.size == 0) ? 0 : PLATFORM_SIZE_INVALID;
+    }
+    return (2 * count) + windows_environment_count(environment) + 1;
+}
+
+/* Finds the variable with the first name after `previous` in the sequence of the system, or with the first name of all
+ * if `previous` is NULL. The last one of equal names counts. Gives NULL if there is none. */
+static const WCHAR* windows_variable_next(const WCHAR* variables, const WCHAR* end, const WCHAR* previous) {
+    const WCHAR* found = NULL;
+
+    for (const WCHAR* next = variables; next < end; next += windows_units_count(next) + 1) {
+        if (((previous == NULL) || (windows_variable_compare(next, previous) > 0)) &&
+            ((found == NULL) || (windows_variable_compare(next, found) <= 0))) {
+            found = next;
+        }
+    }
+    return found;
+}
+
+/* Copies a variable and its terminator, and gives the position after them. */
+static WCHAR* windows_variable_copy(WCHAR* output, const WCHAR* variable) {
+    usize count = windows_units_count(variable) + 1;
+
+    memory_copy(output, variable, count * sizeof(WCHAR));
+    return output + count;
+}
+
+/*
+ * Writes the environment of a child into the units of `windows_environment_units`, and gives its block. The system
+ * wants the variables in the sequence of their names. The environment of the process has that sequence, and each new
+ * variable goes to its place. The time is the number of the variables of the process times the number of the new ones.
+ */
+static WCHAR* windows_environment_write(WCHAR* units, string_list variables, const WCHAR* environment) {
+    WCHAR* end = units;
+    WCHAR* block;
+    WCHAR* output;
+    const WCHAR* next;
+
+    for (usize index = 0; index < variables.size; index += 1) {
+        string variable = variables.data[index];
+
+        end += MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, variable.data, (int)variable.size, end,
+                                   (int)variable.size);
+        *end = 0;
+        end += 1;
+    }
+    block = end;
+    output = block;
+    next = windows_variable_next(units, end, NULL);
+    for (const WCHAR* old = environment; *old != 0; old += windows_units_count(old) + 1) {
+        bool32 replaced = FALSE;
+
+        for (const WCHAR* variable = units; variable < end; variable += windows_units_count(variable) + 1) {
+            replaced = replaced || (windows_variable_compare(variable, old) == 0);
+        }
+        while ((next != NULL) && (windows_variable_compare(next, old) <= 0)) {
+            output = windows_variable_copy(output, next);
+            next = windows_variable_next(units, end, next);
+        }
+        if (!replaced) {
+            output = windows_variable_copy(output, old);
+        }
+    }
+    while (next != NULL) {
+        output = windows_variable_copy(output, next);
+        next = windows_variable_next(units, end, next);
+    }
+    *output = 0;
+    return block;
+}
+
+/* The work of a child: its command line, its environment, and the size of the two in bytes. */
+typedef struct windows_child_work {
+    /* The environment of the process, or NULL if the options have no variables. */
+    WCHAR* environment;
+    usize line_size;
+    usize size;
+} windows_child_work;
+
+/* Examines the input of a child, and gives the sizes of its work. The size is `PLATFORM_SIZE_INVALID` on failure. The
+ * caller gives the environment back with `windows_child_work_end`, also on failure. */
+static windows_child_work windows_child_work_start(string path, string_list arguments, string_list variables) {
+    windows_child_work work;
+    usize units;
+
+    work.environment = NULL;
+    work.size = PLATFORM_SIZE_INVALID;
+    work.line_size = windows_child_line_size(path, arguments);
+    if (work.line_size == PLATFORM_SIZE_INVALID) {
+        return work;
+    }
+    if (variables.size > 0) {
+        work.environment = GetEnvironmentStringsW();
+        if (work.environment == NULL) {
+            windows_set_error(GetLastError());
+            return work;
+        }
+    }
+    units = windows_environment_units(variables, work.environment);
+    if (units != PLATFORM_SIZE_INVALID) {
+        work.size = work.line_size + (units * sizeof(WCHAR));
+    }
+    return work;
+}
+
+static void windows_child_work_end(windows_child_work work) {
+    if (work.environment != NULL) {
+        FreeEnvironmentStringsW(work.environment);
+    }
+}
+
+usize platform_child_start_size(string path, string_list arguments, platform_child_options options) {
+    windows_child_work work = windows_child_work_start(path, arguments, options.variables);
+
+    windows_child_work_end(work);
+    return work.size;
+}
+
+/* Tells if the bytes of a list or of its texts overlap a block. */
+static bool32 windows_list_overlaps(span block, string_list list) {
+    if (memory_overlap(list.data, list.size * sizeof(string), block.data, block.size)) {
+        return TRUE;
+    }
+    for (usize index = 0; index < list.size; index += 1) {
+        if (memory_overlap(list.data[index].data, list.data[index].size, block.data, block.size)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* Gives a copy of a handle that the child can inherit, or NULL. */
+static HANDLE windows_handle_inheritable(HANDLE handle) {
     HANDLE copy = NULL;
 
     if ((handle == NULL) || (handle == INVALID_HANDLE_VALUE)) {
@@ -1313,6 +1633,17 @@ static HANDLE windows_handle_inheritable(DWORD stream) {
         return NULL;
     }
     return copy;
+}
+
+/* Gives a stream of the child: a copy of the handle of the options, or of the stream of the process. A process can have
+ * no stream. Gives FALSE with the error code if the options have a handle that is not correct. */
+static bool32 windows_child_stream_make(HANDLE* copy, void* handle, DWORD stream) {
+    *copy = windows_handle_inheritable((handle != NULL) ? (HANDLE)handle : GetStdHandle(stream));
+    if ((handle != NULL) && (*copy == NULL)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 static void windows_handle_close(HANDLE handle) {
@@ -1328,18 +1659,14 @@ static platform_child windows_make_child(HANDLE handle) {
     return child;
 }
 
-/* Starts a program with a command line that starts with its path. The system can change the bytes of the line. */
-static platform_child windows_child_run(string path, const u16* line) {
+/* Starts a program with a command line that starts with its path. The system can change the bytes of the line. The
+ * environment is NULL for the one of the process. */
+static platform_child windows_child_run(string path, WCHAR* line, WCHAR* environment, platform_child_options options) {
     WCHAR application[WINDOWS_PATH_UNITS];
     STARTUPINFOW startup;
     PROCESS_INFORMATION information;
     usize count;
-    BOOL started;
-    DWORD error;
 
-    if (line == NULL) {
-        return windows_make_child(NULL);
-    }
     count = windows_path_convert(application, path);
     if (count == 0) {
         return windows_make_child(NULL);
@@ -1354,61 +1681,95 @@ static platform_child windows_child_run(string path, const u16* line) {
     memory_zero(&information, sizeof(information));
     startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = windows_handle_inheritable(STD_INPUT_HANDLE);
-    startup.hStdOutput = windows_handle_inheritable(STD_OUTPUT_HANDLE);
-    startup.hStdError = windows_handle_inheritable(STD_ERROR_HANDLE);
+    startup.hStdInput = windows_handle_inheritable(GetStdHandle(STD_INPUT_HANDLE));
 
     /* The child inherits the copies of the standard handles. The files of the library are not
      * inheritable, thus the child gets no other handle of them. */
-    started = CreateProcessW(application, (WCHAR*)line, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &information);
-    error = GetLastError();
+    if (windows_child_stream_make(&startup.hStdOutput, options.output, STD_OUTPUT_HANDLE) &&
+        windows_child_stream_make(&startup.hStdError, options.error, STD_ERROR_HANDLE) &&
+        !CreateProcessW(application, line, NULL, NULL, TRUE, (environment != NULL) ? CREATE_UNICODE_ENVIRONMENT : 0u,
+                        environment, NULL, &startup, &information)) {
+        windows_set_error(GetLastError());
+        information.hProcess = NULL;
+    }
     windows_handle_close(startup.hStdInput);
     windows_handle_close(startup.hStdOutput);
     windows_handle_close(startup.hStdError);
-    if (!started) {
-        windows_set_error(error);
-        return windows_make_child(NULL);
-    }
-    CloseHandle(information.hThread);
+    windows_handle_close(information.hThread);
     return windows_make_child(information.hProcess);
 }
 
-platform_child platform_child_start(span destination, string path, string_list arguments) {
-    usize size;
+/* Starts a program with a block for its work. The block has the size of the work, and it does not overlap a text. */
+static platform_child windows_child_start(void* block, windows_child_work work, string path, string_list arguments,
+                                          platform_child_options options) {
+    WCHAR* line = (WCHAR*)command_line_join(memory_make_span(block, work.line_size), path, arguments);
+    WCHAR* environment = NULL;
+
+    if (line == NULL) {
+        return windows_make_child(NULL);
+    }
+    if (options.variables.size > 0) {
+        environment =
+            windows_environment_write((WCHAR*)((u8*)block + work.line_size), options.variables, work.environment);
+    }
+    return windows_child_run(path, line, environment, options);
+}
+
+platform_child platform_child_start(span destination, string path, string_list arguments,
+                                    platform_child_options options) {
+    platform_child child = windows_make_child(NULL);
+    windows_child_work work;
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return windows_make_child(NULL);
+        return child;
     }
-    size = windows_child_line_size(path, arguments);
-    if (size == PLATFORM_SIZE_INVALID) {
-        return windows_make_child(NULL);
+    work = windows_child_work_start(path, arguments, options.variables);
+    if (work.size != PLATFORM_SIZE_INVALID) {
+        span block = memory_make_span(destination.data, work.size);
+
+        if (destination.size < work.size) {
+            error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
+        } else if (((uptr)destination.data % COMPILER_ALIGN_OF(void*)) != 0) {
+            error_code_set(ERROR_CODE_SPAN_MISALIGNED);
+        } else if (memory_overlap(path.data, path.size, block.data, block.size) ||
+                   windows_list_overlaps(block, arguments) || windows_list_overlaps(block, options.variables)) {
+            error_code_set(ERROR_CODE_SPAN_OVERLAP);
+        } else {
+            child = windows_child_start(destination.data, work, path, arguments, options);
+        }
     }
-    if (destination.size < size) {
-        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
-        return windows_make_child(NULL);
-    }
-    if (((uptr)destination.data % COMPILER_ALIGN_OF(void*)) != 0) {
-        error_code_set(ERROR_CODE_SPAN_MISALIGNED);
-        return windows_make_child(NULL);
-    }
-    return windows_child_run(path, command_line_join(destination, path, arguments));
+    windows_child_work_end(work);
+    return child;
 }
 
-platform_child platform_child_start_in_arena(arena* memory, string path, string_list arguments) {
-    platform_child child;
-    usize mark;
+platform_child platform_child_start_in_arena(arena* memory, string path, string_list arguments,
+                                             platform_child_options options) {
+    platform_child child = windows_make_child(NULL);
+    windows_child_work work;
 
     if (memory == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return windows_make_child(NULL);
+        return child;
     }
-    if (windows_child_line_size(path, arguments) == PLATFORM_SIZE_INVALID) {
-        return windows_make_child(NULL);
+    work = windows_child_work_start(path, arguments, options.variables);
+    if (work.size != PLATFORM_SIZE_INVALID) {
+        span rest = arena_get_free(memory);
+        usize mark = arena_get_mark(memory);
+
+        if (memory_overlap(path.data, path.size, rest.data, rest.size) || windows_list_overlaps(rest, arguments) ||
+            windows_list_overlaps(rest, options.variables)) {
+            error_code_set(ERROR_CODE_SPAN_OVERLAP);
+        } else {
+            void* block = arena_allocate_uninitialized(memory, work.size, COMPILER_ALIGN_OF(WCHAR));
+
+            if (block != NULL) {
+                child = windows_child_start(block, work, path, arguments, options);
+            }
+            arena_reset(memory, mark);
+        }
     }
-    mark = arena_get_mark(memory);
-    child = windows_child_run(path, command_line_join_in_arena(memory, path, arguments));
-    arena_reset(memory, mark);
+    windows_child_work_end(work);
     return child;
 }
 

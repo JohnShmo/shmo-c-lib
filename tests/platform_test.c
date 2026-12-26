@@ -3,7 +3,7 @@
  * Tests of the files, streams, memory, directories, and process functions of the platform layer,
  * and of the functions of file_io.h.
  *
- * The script platform_run.cmake starts this program in a new work directory. Each path of a
+ * The script platform_run.cmake starts this program in a new working directory. Each path of a
  * test is relative to that directory. Thus the same tests run on Windows and, through WSL, on
  * Linux. The first argument selects the tests.
  *
@@ -330,6 +330,78 @@ static bool32 test_files_rewrite(void) {
 }
 
 /* Reads files that CMake made, also with names that are not ASCII. */
+/* Tells if the file has the bytes. */
+static bool32 test_file_is(string path, string bytes) {
+    string found = test_file_read(path);
+
+    return (found.data != NULL) && string_match(found, bytes);
+}
+
+static bool32 test_files_rename(void) {
+    static const struct {
+        string path;
+        string new_path;
+        error_code code;
+    } FAILURES[] = {
+        {STRING_INITIALIZER("missing.txt"), STRING_INITIALIZER("other.txt"), ERROR_CODE_FILE_NOT_FOUND},
+        {STRING_INITIALIZER("second.txt"), STRING_INITIALIZER("missing/other.txt"), ERROR_CODE_FILE_NOT_FOUND},
+        {STRING_INITIALIZER("second.txt"), STRING_INITIALIZER("fixture"), ERROR_CODE_FILE_IS_DIRECTORY},
+        {STRING_INITIALIZER("fixture"), STRING_INITIALIZER("other"), ERROR_CODE_FILE_IS_DIRECTORY},
+        {STRING_INITIALIZER("second.txt/"), STRING_INITIALIZER("other.txt"), ERROR_CODE_FILE_NOT_FOUND},
+        {STRING_INITIALIZER(""), STRING_INITIALIZER("other.txt"), ERROR_CODE_PATH_INVALID},
+        {STRING_INITIALIZER("second.txt"), STRING_INITIALIZER(""), ERROR_CODE_PATH_INVALID},
+        {STRING_INITIALIZER("second.txt"), STRING_INITIALIZER("zero\0byte"), ERROR_CODE_PATH_INVALID},
+        {STRING_INITIALIZER("second.txt"), {NULL, 3}, ERROR_CODE_ARGUMENT_INVALID},
+    };
+    string first = STRING_LITERAL("first.txt");
+    string second = STRING_LITERAL("second.txt");
+    string named = STRING_LITERAL("fixture/" TEST_NAME_CHARACTERS ".txt");
+
+    CHECK(test_file_write(first, STRING_LITERAL("one")));
+    CHECK(io_rename(first, named));
+    CHECK(platform_get_path_kind(first) == PLATFORM_PATH_KIND_NONE);
+    CHECK(test_file_is(named, STRING_LITERAL("one")));
+
+    /* The new path has a file already. */
+    CHECK(test_file_write(second, STRING_LITERAL("a different text")));
+    CHECK(io_rename(named, second));
+    CHECK(platform_get_path_kind(named) == PLATFORM_PATH_KIND_NONE);
+    CHECK(test_file_is(second, STRING_LITERAL("one")));
+
+    CHECK(io_rename(second, second));
+    CHECK(test_file_is(second, STRING_LITERAL("one")));
+
+    /* A failure changes nothing. */
+    for (usize index = 0; index < ARRAY_COUNT(FAILURES); index += 1) {
+        CHECK(test_failure_is(!io_rename(FAILURES[index].path, FAILURES[index].new_path), FAILURES[index].code));
+        CHECK(test_file_is(second, STRING_LITERAL("one")));
+    }
+    CHECK(io_remove(second));
+    return TRUE;
+}
+
+static bool32 test_pipe_open(void) {
+    io_file reader;
+    io_file writer;
+
+    CHECK(io_open_pipe(&reader, &writer));
+    CHECK((reader.handle != NULL) && (writer.handle != NULL));
+    CHECK(test_failure_is(io_read_size(reader) == PLATFORM_SIZE_INVALID, ERROR_CODE_FILE_SIZE_UNKNOWN));
+    CHECK(io_write(writer, STRING_LITERAL("one ")));
+    CHECK(io_write(writer, STRING_LITERAL("two")));
+    /* The bytes stay in the pipe after the writer closes. */
+    CHECK(io_close(writer));
+    CHECK(string_match(io_read_full(test_destination(100), reader), STRING_LITERAL("one two")));
+    CHECK(io_read(test_destination(100), reader).size == 0);
+    CHECK(io_close(reader));
+
+    reader.handle = &reader;
+    CHECK(test_failure_is(!io_open_pipe(&reader, NULL), ERROR_CODE_ARGUMENT_INVALID) && (reader.handle == NULL));
+    writer.handle = &writer;
+    CHECK(test_failure_is(!io_open_pipe(NULL, &writer), ERROR_CODE_ARGUMENT_INVALID) && (writer.handle == NULL));
+    return TRUE;
+}
+
 static bool32 test_files_fixture(void) {
     CHECK(string_match(test_file_read(STRING_LITERAL("fixture/alpha.txt")), STRING_LITERAL("alpha")));
     CHECK(string_match(test_file_read(STRING_LITERAL("fixture/MixedCase.TXT")), STRING_LITERAL("")));
@@ -867,9 +939,9 @@ static bool32 test_directory_has(string path, string wanted) {
 }
 
 /*
- * Windows has two more forms of the path of a directory. A drive with no separator after it is the work directory
+ * Windows has two more forms of the path of a directory. A drive with no separator after it is the working directory
  * of that drive. A path with the prefix `\\?\` goes to the system with no change, thus it has only `\` as its
- * separator. The work directory of the tests is on the drive of the program.
+ * separator. The working directory of the tests is on the drive of the program.
  */
 static bool32 test_directory_forms(void) {
     static char program[PLATFORM_PATH_SIZE_MAX];
@@ -924,6 +996,43 @@ static bool32 test_process_path(void) {
     return TRUE;
 }
 
+/* The working directory of the tests has the directory `fixture`. */
+static bool32 test_working_directory(void) {
+    static char bytes[PLATFORM_PATH_SIZE_MAX + 16];
+    usize size = platform_get_working_directory_size();
+    string path;
+
+    CHECK((size != PLATFORM_SIZE_INVALID) && (size > 1) && (size <= PLATFORM_PATH_SIZE_MAX));
+    test_destination_guard();
+    CHECK(test_failure_is(platform_get_working_directory(test_destination(size - 1)).data == NULL,
+                          ERROR_CODE_SPAN_TOO_SMALL));
+    CHECK(test_destination_is_guard());
+    CHECK(test_failure_is(platform_get_working_directory(memory_make_span(NULL, size)).data == NULL,
+                          ERROR_CODE_ARGUMENT_INVALID));
+
+    path = platform_get_working_directory(test_destination(size));
+    CHECK((path.data == (const char*)test_destination_bytes) && (path.size == size));
+    CHECK(string_find(path, STRING_LITERAL("\\")) == STRING_INDEX_NONE);
+    CHECK(!string_ends_with(path, STRING_LITERAL("/")));
+#if PLATFORM_OS_WINDOWS
+    CHECK((path.data[1] == ':') && (path.data[2] == '/'));
+#else
+    CHECK(path.data[0] == '/');
+#endif
+    CHECK(platform_get_path_kind(string_concatenate(SPAN_FROM_ARRAY(bytes), path, STRING_LITERAL("/fixture"))) ==
+          PLATFORM_PATH_KIND_DIRECTORY);
+    return TRUE;
+}
+
+static bool32 test_working_directory_call(arena* memory, const void* input, span* result) {
+    string path = platform_get_working_directory_in_arena(memory);
+
+    UNUSED(input);
+    *result = memory_make_span((void*)path.data, path.size);
+    return (path.data == NULL) ||
+           string_match(path, platform_get_working_directory(test_destination(sizeof(test_destination_bytes))));
+}
+
 static bool32 test_process_path_call(arena* memory, const void* input, span* result) {
     string path = platform_get_process_path_in_arena(memory);
 
@@ -956,6 +1065,7 @@ static bool32 test_process_arena(void) {
     usize size = platform_get_environment_size(name);
 
     CHECK(test_arena_check(test_process_path_call, NULL, platform_get_process_path_size(), 1));
+    CHECK(test_arena_check(test_working_directory_call, NULL, platform_get_working_directory_size(), 1));
     if (size <= TEST_ARENA_RESULT_MAX) {
         CHECK(test_arena_check(test_environment_call, &name, size, 1));
     }
@@ -1031,6 +1141,8 @@ static test_function* const TESTS[] = {
     test_files_full_arena,
     test_files_parts,
     test_files_rewrite,
+    test_files_rename,
+    test_pipe_open,
     test_files_fixture,
     test_files_open_failures,
     test_files_handle_failures,
@@ -1052,6 +1164,7 @@ static test_function* const TESTS[] = {
     test_directory_forms,
 #endif
     test_process_path,
+    test_working_directory,
     test_environment,
     test_process_arena,
 };

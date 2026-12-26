@@ -45,6 +45,10 @@
 #define LINUX_CALL_EXECUTE 59
 #define LINUX_CALL_WAIT_ID 247
 #define LINUX_CALL_PIPE 293
+#define LINUX_CALL_DUPLICATE 292
+#define LINUX_CALL_RENAME_AT 264
+#define LINUX_CALL_WORKING_DIRECTORY 79
+#define LINUX_CALL_SIGNAL_ACTION 13
 #elif PLATFORM_ARCH_X86
 #define LINUX_CALL_READ 3
 #define LINUX_CALL_WRITE 4
@@ -64,6 +68,10 @@
 #define LINUX_CALL_EXECUTE 11
 #define LINUX_CALL_WAIT_ID 284
 #define LINUX_CALL_PIPE 331
+#define LINUX_CALL_DUPLICATE 330
+#define LINUX_CALL_RENAME_AT 302
+#define LINUX_CALL_WORKING_DIRECTORY 183
+#define LINUX_CALL_SIGNAL_ACTION 174
 #elif PLATFORM_ARCH_ARM32
 #define LINUX_CALL_READ 3
 #define LINUX_CALL_WRITE 4
@@ -83,6 +91,10 @@
 #define LINUX_CALL_EXECUTE 11
 #define LINUX_CALL_WAIT_ID 280
 #define LINUX_CALL_PIPE 359
+#define LINUX_CALL_DUPLICATE 358
+#define LINUX_CALL_RENAME_AT 329
+#define LINUX_CALL_WORKING_DIRECTORY 183
+#define LINUX_CALL_SIGNAL_ACTION 174
 #elif PLATFORM_ARCH_ARM64 || PLATFORM_ARCH_RISCV64 || PLATFORM_ARCH_RISCV32
 #define LINUX_CALL_MAKE_DIRECTORY_AT 34
 #define LINUX_CALL_UNLINK_AT 35
@@ -102,6 +114,15 @@
 #define LINUX_CALL_EXECUTE 221
 #define LINUX_CALL_WAIT_ID 95
 #define LINUX_CALL_PIPE 59
+#define LINUX_CALL_DUPLICATE 24
+/* RISC-V has only the call with flags. The first five arguments are the same, and the flags are zero. */
+#if PLATFORM_ARCH_ARM64
+#define LINUX_CALL_RENAME_AT 38
+#else
+#define LINUX_CALL_RENAME_AT 276
+#endif
+#define LINUX_CALL_WORKING_DIRECTORY 17
+#define LINUX_CALL_SIGNAL_ACTION 134
 #else
 #error "The Linux platform layer has no system call function for this processor."
 #endif
@@ -132,7 +153,7 @@
 /* The access rights of a new directory, before the mask of the process. */
 #define LINUX_DIRECTORY_RIGHTS 0777
 
-/* The value of a directory argument that selects the work directory. */
+/* The value of a directory argument that selects the working directory. */
 #define LINUX_DIRECTORY_WORK (-100)
 
 /* The base of a seek. */
@@ -164,6 +185,7 @@
 #define LINUX_ERROR_NO_SPACE 28
 #define LINUX_ERROR_SEEK_PIPE 29
 #define LINUX_ERROR_READ_ONLY 30
+#define LINUX_ERROR_RANGE 34
 #define LINUX_ERROR_NAME_TOO_LONG 36
 #define LINUX_ERROR_OVERFLOW 75
 #define LINUX_ERROR_QUOTA 122
@@ -436,6 +458,34 @@ void platform_process_run(platform_main_function function, const void* stack) {
 void platform_process_exit(i32 exit_code) {
     linux_system_call(LINUX_CALL_EXIT_GROUP, exit_code, 0, 0, 0, 0, 0);
     UNREACHABLE();
+}
+
+/* The signals that the terminal sends for Ctrl+C and for Ctrl+\. */
+#define LINUX_SIGNAL_INTERRUPT 2
+#define LINUX_SIGNAL_QUIT 3
+
+/* The value of the first member of an action: the process ignores the signal. */
+#define LINUX_SIGNAL_IGNORE 1
+
+/* The number of bytes in a set of signals. */
+#define LINUX_SIGNAL_SET_SIZE 8
+
+/* The number of words that hold the action of a signal on each processor. The function is the first word. The sequence
+ * of the other members is different, and each of them is zero here. */
+#define LINUX_SIGNAL_ACTION_WORDS 8
+
+bool32 platform_process_ignore_interrupts(void) {
+    static const iptr SIGNALS[] = {LINUX_SIGNAL_INTERRUPT, LINUX_SIGNAL_QUIT};
+    const iptr ACTION[LINUX_SIGNAL_ACTION_WORDS] = {LINUX_SIGNAL_IGNORE};
+
+    for (usize index = 0; index < ARRAY_COUNT(SIGNALS); index += 1) {
+        if (linux_result_is_error(linux_system_call(LINUX_CALL_SIGNAL_ACTION, SIGNALS[index], (iptr)ACTION, 0,
+                                                    LINUX_SIGNAL_SET_SIZE, 0, 0))) {
+            error_code_set(ERROR_CODE_SYSTEM_FAILED);
+            return FALSE;
+        }
+    }
+    return TRUE;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -762,6 +812,49 @@ bool32 io_remove(string path) {
         return FALSE;
     }
     return TRUE;
+}
+
+bool32 io_rename(string path, string new_path) {
+    char text[PLATFORM_PATH_SIZE_MAX + 1];
+    char new_text[PLATFORM_PATH_SIZE_MAX + 1];
+    iptr result;
+
+    if (!linux_path_convert(text, path) || !linux_path_convert(new_text, new_path)) {
+        return FALSE;
+    }
+    if ((linux_path_kind(text) == PLATFORM_PATH_KIND_DIRECTORY) ||
+        (linux_path_kind(new_text) == PLATFORM_PATH_KIND_DIRECTORY)) {
+        error_code_set(ERROR_CODE_FILE_IS_DIRECTORY);
+        return FALSE;
+    }
+    result = linux_system_call(LINUX_CALL_RENAME_AT, LINUX_DIRECTORY_WORK, (iptr)text, LINUX_DIRECTORY_WORK,
+                               (iptr)new_text, 0, 0);
+    if (linux_result_is_error(result)) {
+        linux_set_error(result);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+bool32 io_open_pipe(io_file* reader, io_file* writer) {
+    i32 pipe[2] = {-1, -1};
+    bool32 success = FALSE;
+
+    if ((reader == NULL) || (writer == NULL)) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+    } else if (linux_result_is_error(
+                   linux_system_call(LINUX_CALL_PIPE, (iptr)pipe, LINUX_OPEN_CLOSE_ON_EXEC, 0, 0, 0, 0))) {
+        error_code_set(ERROR_CODE_SYSTEM_FAILED);
+    } else {
+        success = TRUE;
+    }
+    if (reader != NULL) {
+        *reader = linux_make_file(pipe[0]);
+    }
+    if (writer != NULL) {
+        *writer = linux_make_file(pipe[1]);
+    }
+    return success;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1156,21 +1249,30 @@ static usize linux_read_process_path(char* text) {
     return (usize)result;
 }
 
-usize platform_get_process_path_size(void) {
-    char text[PLATFORM_PATH_SIZE_MAX + 1];
+/* Reads the path of the working directory into `text`, which has `PLATFORM_PATH_SIZE_MAX + 1` bytes.
+ * Gives the number of bytes, or `PLATFORM_SIZE_INVALID` on failure. */
+static usize linux_read_working_directory(char* text) {
+    iptr result = linux_system_call(LINUX_CALL_WORKING_DIRECTORY, (iptr)text, PLATFORM_PATH_SIZE_MAX + 1, 0, 0, 0, 0);
 
-    return linux_read_process_path(text);
+    if (linux_result_is_error(result)) {
+        if ((result == -LINUX_ERROR_RANGE) || (result == -LINUX_ERROR_NAME_TOO_LONG)) {
+            error_code_set(ERROR_CODE_PATH_TOO_LONG);
+        } else {
+            error_code_set((result == -LINUX_ERROR_NO_ENTRY) ? ERROR_CODE_FILE_NOT_FOUND : ERROR_CODE_SYSTEM_FAILED);
+        }
+        return PLATFORM_SIZE_INVALID;
+    }
+    /* The text starts with `(unreachable)` if the directory is not below the root directory of the process. */
+    if ((result < 2) || (text[0] != '/')) {
+        error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+        return PLATFORM_SIZE_INVALID;
+    }
+    return (usize)result - 1;
 }
 
-string platform_get_process_path(span destination) {
-    char text[PLATFORM_PATH_SIZE_MAX + 1];
-    usize size;
-
-    if (destination.data == NULL) {
-        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return string_make(NULL, 0);
-    }
-    size = linux_read_process_path(text);
+/* Copies a text into a destination. `size` is `PLATFORM_SIZE_INVALID` if the function that made the text failed. Gives
+ * the result, or `NULL` data on failure. */
+static string linux_write_text(span destination, const char* text, usize size) {
     if (size == PLATFORM_SIZE_INVALID) {
         return string_make(NULL, 0);
     }
@@ -1182,10 +1284,53 @@ string platform_get_process_path(span destination) {
     return string_make((const char*)destination.data, size);
 }
 
+usize platform_get_process_path_size(void) {
+    char text[PLATFORM_PATH_SIZE_MAX + 1];
+
+    return linux_read_process_path(text);
+}
+
+string platform_get_process_path(span destination) {
+    char text[PLATFORM_PATH_SIZE_MAX + 1];
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_make(NULL, 0);
+    }
+    return linux_write_text(destination, text, linux_read_process_path(text));
+}
+
 string platform_get_process_path_in_arena(arena* memory) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
 
     return linux_write_text_in_arena(memory, text, linux_read_process_path(text));
+}
+
+usize platform_get_working_directory_size(void) {
+    char text[PLATFORM_PATH_SIZE_MAX + 1];
+
+    return linux_read_working_directory(text);
+}
+
+string platform_get_working_directory(span destination) {
+    char text[PLATFORM_PATH_SIZE_MAX + 1];
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return string_make(NULL, 0);
+    }
+    return linux_write_text(destination, text, linux_read_working_directory(text));
+}
+
+string platform_get_working_directory_in_arena(arena* memory) {
+    char text[PLATFORM_PATH_SIZE_MAX + 1];
+
+    return linux_write_text_in_arena(memory, text, linux_read_working_directory(text));
+}
+
+/* Gives the environment of the process, or NULL if it has none. */
+static const char* const* linux_get_environment(void) {
+    return (&environ != NULL) ? (const char* const*)environ : linux_environment;
 }
 
 /* Finds the value of an environment variable. Gives a `string` that has `NULL` data on failure. */
@@ -1202,7 +1347,7 @@ static string linux_find_variable(string name) {
             return string_make(NULL, 0);
         }
     }
-    entries = (&environ != NULL) ? (const char* const*)environ : linux_environment;
+    entries = linux_get_environment();
     if (entries != NULL) {
         for (const char* const* entry = entries; *entry != NULL; entry += 1) {
             string text = string_from_terminated(*entry);
@@ -1334,7 +1479,7 @@ static usize linux_find_program(char* text, string name) {
         while ((end < directories.size) && (directories.data[end] != ':')) {
             end += 1;
         }
-        /* An empty directory of PATH is the work directory. */
+        /* An empty directory of PATH is the working directory. */
         directory = (end > start) ? string_make(directories.data + start, end - start) : STRING_LITERAL(".");
         if ((directory.size + 1 + name.size) <= PLATFORM_PATH_SIZE_MAX) {
             usize size = directory.size + 1 + name.size;
@@ -1361,22 +1506,12 @@ usize platform_find_program_size(string name) {
 
 string platform_find_program(span destination, string name) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
-    usize size;
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_make(NULL, 0);
     }
-    size = linux_find_program(text, name);
-    if (size == PLATFORM_SIZE_INVALID) {
-        return string_make(NULL, 0);
-    }
-    if (size > destination.size) {
-        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
-        return string_make(NULL, 0);
-    }
-    memory_copy(destination.data, text, size);
-    return string_make((const char*)destination.data, size);
+    return linux_write_text(destination, text, linux_find_program(text, name));
 }
 
 string platform_find_program_in_arena(arena* memory, string name) {
@@ -1406,29 +1541,71 @@ static bool32 linux_add_child_text(usize* size, string text) {
     return TRUE;
 }
 
-/* Gives the size of the work block of a child. The block has one pointer for the path, one for
- * each argument, and a null pointer. The texts with their terminators follow. */
-usize platform_child_start_size(string path, string_list arguments) {
+/* Gives the number of variables in an environment. */
+static usize linux_environment_count(const char* const* environment) {
+    usize count = 0;
+
+    while ((environment != NULL) && (environment[count] != NULL)) {
+        count += 1;
+    }
+    return count;
+}
+
+/* Gives the name of a variable `NAME=value`. */
+static string linux_variable_name(string variable) {
+    string name = variable;
+    string value;
+
+    (void)string_cut(variable, STRING_LITERAL("="), &name, &value);
+    return name;
+}
+
+/* Gives the number of pointers in the work block of a child: the path, the arguments, and a null pointer. With more
+ * variables, the pointers of the environment and a null pointer follow. Each variable of the process has a place. */
+static usize linux_child_pointer_count(string_list arguments, string_list variables) {
+    usize count = arguments.size + 2;
+
+    return (variables.size == 0) ? count
+                                 : (count + linux_environment_count(linux_get_environment()) + variables.size + 1);
+}
+
+/* Gives the size of the work block of a child. The block has the pointers, and then the texts with their
+ * terminators. */
+usize platform_child_start_size(string path, string_list arguments, platform_child_options options) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
+    string_list variables = options.variables;
     usize size;
 
     if (!linux_path_convert(text, path)) {
         return PLATFORM_SIZE_INVALID;
     }
-    if ((arguments.data == NULL) && (arguments.size > 0)) {
+    if (((arguments.data == NULL) && (arguments.size > 0)) || ((variables.data == NULL) && (variables.size > 0))) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return PLATFORM_SIZE_INVALID;
     }
-    if (arguments.size > ((USIZE_MAX / sizeof(char*)) - 2)) {
+    /* The pointers of the environment of the process are in memory already, thus their number is not large. */
+    if ((arguments.size > (USIZE_MAX / (4 * sizeof(char*)))) || (variables.size > (USIZE_MAX / (4 * sizeof(char*))))) {
         error_code_set(ERROR_CODE_INPUT_TOO_LARGE);
         return PLATFORM_SIZE_INVALID;
     }
-    size = (arguments.size + 2) * sizeof(char*);
+    size = linux_child_pointer_count(arguments, variables) * sizeof(char*);
     if (!linux_add_child_text(&size, path)) {
         return PLATFORM_SIZE_INVALID;
     }
     for (usize index = 0; index < arguments.size; index += 1) {
         if (!linux_add_child_text(&size, arguments.data[index])) {
+            return PLATFORM_SIZE_INVALID;
+        }
+    }
+    for (usize index = 0; index < variables.size; index += 1) {
+        usize name_size;
+
+        if (!linux_add_child_text(&size, variables.data[index])) {
+            return PLATFORM_SIZE_INVALID;
+        }
+        name_size = linux_variable_name(variables.data[index]).size;
+        if ((name_size == 0) || (name_size == variables.data[index].size)) {
+            error_code_set(ERROR_CODE_ARGUMENT_INVALID);
             return PLATFORM_SIZE_INVALID;
         }
     }
@@ -1461,37 +1638,111 @@ static bool32 linux_child_reap(iptr identity, u32* information) {
     return !linux_result_is_error(result);
 }
 
-/* The child continues here after the clone call. It starts the program. If the program does
+/* Makes `target` a copy of a descriptor. Gives the error of the kernel, or zero. A copy on itself is an error for the
+ * kernel, and it is not necessary. */
+static iptr linux_descriptor_copy(iptr descriptor, iptr target, iptr flags) {
+    iptr result = 0;
+
+    if (descriptor != target) {
+        do {
+            result = linux_system_call(LINUX_CALL_DUPLICATE, descriptor, target, flags, 0, 0, 0);
+        } while (result == -LINUX_ERROR_INTERRUPTED);
+    }
+    return linux_result_is_error(result) ? result : 0;
+}
+
+/* Sets the two output streams of the child. The error stream can be the first output stream: `spare` is a descriptor
+ * that the child does not use, and it keeps that stream. Gives the error of the kernel, or zero. */
+static iptr linux_child_streams_set(platform_child_options options, iptr spare) {
+    iptr output = (options.output != NULL) ? ((iptr)(uptr)options.output - 1) : 1;
+    iptr error = (options.error != NULL) ? ((iptr)(uptr)options.error - 1) : 2;
+    iptr result = 0;
+
+    if ((error == 1) && (output != 1)) {
+        result = linux_descriptor_copy(error, spare, LINUX_OPEN_CLOSE_ON_EXEC);
+        error = spare;
+    }
+    if (result == 0) {
+        result = linux_descriptor_copy(output, 1, 0);
+    }
+    return (result == 0) ? linux_descriptor_copy(error, 2, 0) : result;
+}
+
+/* The child continues here after the clone call. It sets its streams, and it starts the program. If the program does
  * not start, it writes the error of the kernel to the pipe, and it stops. The pipe closes when
  * the program starts. */
-static COMPILER_NO_RETURN void linux_child_run(const char* const* texts, const char* const* environment, i32 pipe) {
-    i32 error = (i32)linux_system_call(LINUX_CALL_EXECUTE, (iptr)texts[0], (iptr)texts, (iptr)environment, 0, 0, 0);
+static COMPILER_NO_RETURN void linux_child_run(const char* const* texts, const char* const* environment,
+                                               platform_child_options options, const i32* pipe) {
+    i32 error = (i32)linux_child_streams_set(options, pipe[0]);
 
-    linux_system_call(LINUX_CALL_WRITE, pipe, (iptr)&error, sizeof(error), 0, 0, 0);
+    if (error == 0) {
+        error = (i32)linux_system_call(LINUX_CALL_EXECUTE, (iptr)texts[0], (iptr)texts, (iptr)environment, 0, 0, 0);
+    }
+    linux_system_call(LINUX_CALL_WRITE, pipe[1], (iptr)&error, sizeof(error), 0, 0, 0);
     linux_system_call(LINUX_CALL_EXIT_GROUP, LINUX_CHILD_EXECUTE_FAILED, 0, 0, 0, 0, 0);
     UNREACHABLE();
 }
 
-/* Tells if the first bytes of a block overlap the path, the list, or an argument of a child. */
-static bool32 linux_child_overlaps(span block, usize size, string path, string_list arguments) {
-    if (memory_overlap(path.data, path.size, block.data, size) ||
-        memory_overlap(arguments.data, arguments.size * sizeof(string), block.data, size)) {
+/* Tells if the first bytes of a block overlap a list or its texts. */
+static bool32 linux_list_overlaps(span block, usize size, string_list list) {
+    if (memory_overlap(list.data, list.size * sizeof(string), block.data, size)) {
         return TRUE;
     }
-    for (usize index = 0; index < arguments.size; index += 1) {
-        if (memory_overlap(arguments.data[index].data, arguments.data[index].size, block.data, size)) {
+    for (usize index = 0; index < list.size; index += 1) {
+        if (memory_overlap(list.data[index].data, list.data[index].size, block.data, size)) {
             return TRUE;
         }
     }
     return FALSE;
 }
 
+/* Tells if the first bytes of a block overlap the path, a list, an argument, or a variable of a child. */
+static bool32 linux_child_overlaps(span block, usize size, string path, string_list arguments, string_list variables) {
+    return memory_overlap(path.data, path.size, block.data, size) || linux_list_overlaps(block, size, arguments) ||
+           linux_list_overlaps(block, size, variables);
+}
+
+/* Tells if a text of a list from the position `start` has a variable with the name. */
+static bool32 linux_variables_have(string_list variables, usize start, string name) {
+    for (usize index = start; index < variables.size; index += 1) {
+        if (string_match(linux_variable_name(variables.data[index]), name)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* Writes the environment of a child: the variables of the process with no new value, and then the new variables. The
+ * texts of the new variables go to the position. */
+static void linux_child_environment_write(const char** entries, char* position, string_list variables) {
+    const char* const* environment = linux_get_environment();
+    usize count = linux_environment_count(environment);
+
+    for (usize index = 0; index < count; index += 1) {
+        string name = linux_variable_name(string_from_terminated(environment[index]));
+
+        if (!linux_variables_have(variables, 0, name)) {
+            *entries = environment[index];
+            entries += 1;
+        }
+    }
+    for (usize index = 0; index < variables.size; index += 1) {
+        if (!linux_variables_have(variables, index + 1, linux_variable_name(variables.data[index]))) {
+            *entries = position;
+            entries += 1;
+            position = linux_write_child_text(position, variables.data[index]);
+        }
+    }
+    *entries = NULL;
+}
+
 /* Starts a program. The block has the size that `platform_child_start_size` gives, and it does not overlap a text. */
-static platform_child linux_child_start(void* block, string path, string_list arguments) {
+static platform_child linux_child_start(void* block, string path, string_list arguments,
+                                        platform_child_options options) {
     static const char* const LINUX_ENVIRONMENT_EMPTY[1] = {NULL};
     const char** texts = (const char**)block;
-    const char* const* environment;
-    char* position = (char*)block + ((arguments.size + 2) * sizeof(char*));
+    const char* const* environment = linux_get_environment();
+    char* position = (char*)block + (linux_child_pointer_count(arguments, options.variables) * sizeof(char*));
     i32 pipe[2];
     i32 error = 0;
     iptr identity;
@@ -1504,7 +1755,10 @@ static platform_child linux_child_start(void* block, string path, string_list ar
         position = linux_write_child_text(position, arguments.data[index]);
     }
     texts[arguments.size + 1] = NULL;
-    environment = (&environ != NULL) ? (const char* const*)environ : linux_environment;
+    if (options.variables.size > 0) {
+        linux_child_environment_write(texts + arguments.size + 2, position, options.variables);
+        environment = texts + arguments.size + 2;
+    }
     if (environment == NULL) {
         environment = LINUX_ENVIRONMENT_EMPTY;
     }
@@ -1516,7 +1770,7 @@ static platform_child linux_child_start(void* block, string path, string_list ar
     }
     identity = linux_system_call(LINUX_CALL_CLONE, LINUX_SIGNAL_CHILD, 0, 0, 0, 0, 0);
     if (identity == 0) {
-        linux_child_run(texts, environment, pipe[1]);
+        linux_child_run(texts, environment, options, pipe);
     }
     linux_close(pipe[1]);
     if (linux_result_is_error(identity)) {
@@ -1539,14 +1793,15 @@ static platform_child linux_child_start(void* block, string path, string_list ar
     return linux_make_child(identity);
 }
 
-platform_child platform_child_start(span destination, string path, string_list arguments) {
+platform_child platform_child_start(span destination, string path, string_list arguments,
+                                    platform_child_options options) {
     usize size;
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return linux_make_child(0);
     }
-    size = platform_child_start_size(path, arguments);
+    size = platform_child_start_size(path, arguments, options);
     if (size == PLATFORM_SIZE_INVALID) {
         return linux_make_child(0);
     }
@@ -1558,15 +1813,16 @@ platform_child platform_child_start(span destination, string path, string_list a
         error_code_set(ERROR_CODE_SPAN_MISALIGNED);
         return linux_make_child(0);
     }
-    if (linux_child_overlaps(destination, size, path, arguments)) {
+    if (linux_child_overlaps(destination, size, path, arguments, options.variables)) {
         error_code_set(ERROR_CODE_SPAN_OVERLAP);
         return linux_make_child(0);
     }
-    return linux_child_start(destination.data, path, arguments);
+    return linux_child_start(destination.data, path, arguments, options);
 }
 
-platform_child platform_child_start_in_arena(arena* memory, string path, string_list arguments) {
-    usize size = platform_child_start_size(path, arguments);
+platform_child platform_child_start_in_arena(arena* memory, string path, string_list arguments,
+                                             platform_child_options options) {
+    usize size = platform_child_start_size(path, arguments, options);
     span rest = arena_get_free(memory);
     platform_child child = linux_make_child(0);
     usize mark;
@@ -1579,14 +1835,14 @@ platform_child platform_child_start_in_arena(arena* memory, string path, string_
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return child;
     }
-    if (linux_child_overlaps(rest, rest.size, path, arguments)) {
+    if (linux_child_overlaps(rest, rest.size, path, arguments, options.variables)) {
         error_code_set(ERROR_CODE_SPAN_OVERLAP);
         return child;
     }
     mark = arena_get_mark(memory);
     block = arena_allocate_uninitialized(memory, size, COMPILER_ALIGN_OF(char*));
     if (block != NULL) {
-        child = linux_child_start(block, path, arguments);
+        child = linux_child_start(block, path, arguments, options);
     }
     arena_reset(memory, mark);
     return child;

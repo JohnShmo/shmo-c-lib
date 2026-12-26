@@ -175,6 +175,54 @@ SHMO_API bool32 io_write(io_file file, string bytes);
  */
 SHMO_API bool32 io_remove(string path);
 
+/**
+ * Gives a file a new path. If a file has the new path already, the function replaces that file.
+ *
+ * The two paths must be on one file system or drive. The function gives the path of a file to the same file with no
+ * change. On Windows, a program that runs can get a new path, but the function cannot replace it.
+ *
+ * The function can fail with these error codes, in addition to the codes of a path.
+ * The code `ERROR_CODE_FILE_NOT_FOUND` shows that nothing has the path, or that the directory of the new path does not
+ * exist.
+ * The code `ERROR_CODE_FILE_ACCESS_DENIED` shows that the system does not permit the change.
+ * The code `ERROR_CODE_FILE_IS_DIRECTORY` shows that one of the two paths names a directory.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system, for example a new path on a different drive.
+ *
+ * @param path The path of the file.
+ * @param new_path The new path of the file.
+ * @return `TRUE` on success. `FALSE` on failure: the file then has its old path.
+ */
+SHMO_API bool32 io_rename(string path, string new_path);
+
+/**
+ * Opens a pipe. A read from the reader gives the bytes that a program writes to the writer.
+ *
+ * The usual use is the output of a child: the writer is a stream of the child. Refer to `platform_child_options`. Do
+ * these steps in this sequence:
+ *
+ * 1. Start the child with the handle of the writer, and then close the writer.
+ * 2. Read from the reader until its end, and close the reader.
+ * 3. Wait for the child.
+ *
+ * The reader gives its end when no program has the writer. A writer that stays open in this process thus makes the read
+ * wait with no end. A program that the child starts can also have the writer.
+ *
+ * A pipe holds a limited number of bytes. A write to a full pipe waits for a read. Thus a child stops its work if this
+ * process waits for it before the read. The same occurs with two pipes for the two streams of a child, when this
+ * process reads one of them to its end first. Give the two streams one pipe, or give a pipe to only one of them.
+ *
+ * A child gets the reader or the writer only as one of its streams.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that a destination is `NULL`.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
+ *
+ * @param reader The object that receives the end for `io_read`. Close it with `io_close`.
+ * @param writer The object that receives the end for `io_write`. Close it with `io_close`.
+ * @return `TRUE` on success. `FALSE` on failure: each destination that is not `NULL` then gets a `NULL` handle.
+ */
+SHMO_API bool32 io_open_pipe(io_file* reader, io_file* writer);
+
 /* ---------------------------------------------------------------------------------------------
  * Standard streams
  * ------------------------------------------------------------------------------------------ */

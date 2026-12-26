@@ -1,14 +1,14 @@
-# Starts the test program of the platform layer in a new work directory, and examines the result.
+# Starts the test program of the platform layer in a new working directory, and examines the result.
 #
 # Give these values with the option -D before the option -P:
 #   PROGRAM  The file of the program shmo_platform_test.
 #   MODE     The tests to do: functions, streams, input, pipe, pipe-full, names, or environment.
-#   WORK     The directory that holds the work directory of each mode.
+#   WORK     The directory that holds the working directory of each mode.
 #
 # EMULATOR is optional. It is the command that starts a program for a different system.
 # The file of the program and the arguments come after it.
 #
-# Each mode removes its work directory and makes it again. Thus each run starts with the same
+# Each mode removes its working directory and makes it again. Thus each run starts with the same
 # files. The program gets only relative paths, because a program in WSL has a different path
 # for the same directory.
 
