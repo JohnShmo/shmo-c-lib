@@ -465,6 +465,35 @@ string io_read(span destination, io_file file) {
     return string_make((const char*)destination.data, count);
 }
 
+bool32 io_is_ready(io_file file) {
+    HANDLE handle = (HANDLE)file.handle;
+    DWORD count = 0;
+    DWORD mode;
+
+    if (handle == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    switch (GetFileType(handle)) {
+        case FILE_TYPE_PIPE:
+            /* The call fails for a pipe with no writer, thus at the end of its bytes. It also fails for a socket. */
+            return !PeekNamedPipe(handle, NULL, 0, NULL, &count, NULL) || (count > 0);
+        case FILE_TYPE_CHAR:
+            /* A device that is no console, such as `NUL`, does not wait. The system does not tell if the line of a
+             * console is complete. */
+            return !GetConsoleMode(handle, &mode) || (windows_console_start != windows_console_end) ||
+                   !GetNumberOfConsoleInputEvents(handle, &count) || (count > 0);
+        case FILE_TYPE_UNKNOWN:
+            if (GetLastError() == ERROR_INVALID_HANDLE) {
+                error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+                return FALSE;
+            }
+            return TRUE;
+        default:
+            return TRUE;
+    }
+}
+
 /* Writes text to a console in UTF-16. A byte that is not correct UTF-8 shows as U+FFFD. */
 static bool32 windows_console_write(HANDLE console, string bytes) {
     WCHAR units[WINDOWS_CONSOLE_CHUNK_SIZE];
@@ -928,6 +957,29 @@ static string windows_directory_give(windows_directory* state, string name) {
         windows_directory_skip(state);
     }
     return name;
+}
+
+platform_path_kind platform_directory_read_kind(platform_directory directory) {
+    windows_directory* state = (windows_directory*)directory.handle;
+    DWORD attributes;
+
+    if (state == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return PLATFORM_PATH_KIND_UNKNOWN;
+    }
+    if (state->failure != ERROR_CODE_NONE) {
+        error_code_set(state->failure);
+        return PLATFORM_PATH_KIND_UNKNOWN;
+    }
+    if (!state->has_entry) {
+        return PLATFORM_PATH_KIND_NONE;
+    }
+    attributes = state->entry.dwFileAttributes;
+    /* A file that a service keeps on a different computer has a reparse point also. Only the tag shows a link. */
+    if (((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) && IsReparseTagNameSurrogate(state->entry.dwReserved0)) {
+        return PLATFORM_PATH_KIND_LINK;
+    }
+    return ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) ? PLATFORM_PATH_KIND_DIRECTORY : PLATFORM_PATH_KIND_FILE;
 }
 
 string platform_directory_read(span destination, platform_directory directory) {
@@ -1681,11 +1733,11 @@ static platform_child windows_child_run(string path, WCHAR* line, WCHAR* environ
     memory_zero(&information, sizeof(information));
     startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = windows_handle_inheritable(GetStdHandle(STD_INPUT_HANDLE));
 
     /* The child inherits the copies of the standard handles. The files of the library are not
      * inheritable, thus the child gets no other handle of them. */
-    if (windows_child_stream_make(&startup.hStdOutput, options.output, STD_OUTPUT_HANDLE) &&
+    if (windows_child_stream_make(&startup.hStdInput, options.input, STD_INPUT_HANDLE) &&
+        windows_child_stream_make(&startup.hStdOutput, options.output, STD_OUTPUT_HANDLE) &&
         windows_child_stream_make(&startup.hStdError, options.error, STD_ERROR_HANDLE) &&
         !CreateProcessW(application, line, NULL, NULL, TRUE, (environment != NULL) ? CREATE_UNICODE_ENVIRONMENT : 0u,
                         environment, NULL, &startup, &information)) {

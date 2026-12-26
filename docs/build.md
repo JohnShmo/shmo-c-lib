@@ -270,7 +270,7 @@ The tests have these requirements:
 
 Windows cannot start a Linux executable. Thus each test starts its executable with the script `tests/wsl_run.py`. The script starts the executable in the default distribution of WSL. It gives each argument to the executable with no change, and it gives the exit status of the executable.
 
-A test that needs input gives the script the option `--input` before the executable. The script then reads its standard input stream to the end. The executable gets the same bytes from a pipe. Without the option, the script does not read the stream, and the executable gets no input. CTest can give each test a stream that stays open, thus only a test that needs input gives the option.
+A test that needs input gives the script the option `--input` before the executable. The script then reads its standard input stream to the end. The executable gets the same bytes from a pipe. With the option `--input-file` and the path of a file, the executable reads that file directly. Without the option, the script does not read the stream, and the executable gets no input. CTest can give each test a stream that stays open, thus only a test that needs input gives the option.
 
 When CMake makes the build files, it finds Python and sets `CMAKE_CROSSCOMPILING_EMULATOR` to the script. To use a different command, give a value for that variable.
 

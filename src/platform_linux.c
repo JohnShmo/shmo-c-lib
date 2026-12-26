@@ -49,6 +49,7 @@
 #define LINUX_CALL_RENAME_AT 264
 #define LINUX_CALL_WORKING_DIRECTORY 79
 #define LINUX_CALL_SIGNAL_ACTION 13
+#define LINUX_CALL_POLL 271
 #elif PLATFORM_ARCH_X86
 #define LINUX_CALL_READ 3
 #define LINUX_CALL_WRITE 4
@@ -72,6 +73,7 @@
 #define LINUX_CALL_RENAME_AT 302
 #define LINUX_CALL_WORKING_DIRECTORY 183
 #define LINUX_CALL_SIGNAL_ACTION 174
+#define LINUX_CALL_POLL 309
 #elif PLATFORM_ARCH_ARM32
 #define LINUX_CALL_READ 3
 #define LINUX_CALL_WRITE 4
@@ -95,6 +97,7 @@
 #define LINUX_CALL_RENAME_AT 329
 #define LINUX_CALL_WORKING_DIRECTORY 183
 #define LINUX_CALL_SIGNAL_ACTION 174
+#define LINUX_CALL_POLL 336
 #elif PLATFORM_ARCH_ARM64 || PLATFORM_ARCH_RISCV64 || PLATFORM_ARCH_RISCV32
 #define LINUX_CALL_MAKE_DIRECTORY_AT 34
 #define LINUX_CALL_UNLINK_AT 35
@@ -123,6 +126,12 @@
 #endif
 #define LINUX_CALL_WORKING_DIRECTORY 17
 #define LINUX_CALL_SIGNAL_ACTION 134
+/* The 32-bit RISC-V processor has only the call with a 64-bit time. */
+#if PLATFORM_ARCH_RISCV32
+#define LINUX_CALL_POLL 414
+#else
+#define LINUX_CALL_POLL 73
+#endif
 #else
 #error "The Linux platform layer has no system call function for this processor."
 #endif
@@ -568,19 +577,42 @@ static bool32 linux_path_convert(char* text, string path) {
     return TRUE;
 }
 
-/* Opens a path that `linux_path_convert` made. Starts the call again after an interruption.
- * Gives the file descriptor, or the error of the kernel. */
-static iptr linux_open(const char* text, iptr flags) {
+/* Opens a path in an open directory. Starts the call again after an interruption. Gives the file descriptor, or the
+ * error of the kernel. */
+static iptr linux_open_in(iptr directory, const char* text, iptr flags) {
     iptr result;
 
     do {
-        result = linux_system_call(LINUX_CALL_OPEN_AT, LINUX_DIRECTORY_WORK, (iptr)text,
+        result = linux_system_call(LINUX_CALL_OPEN_AT, directory, (iptr)text,
                                    flags | LINUX_OPEN_CLOSE_ON_EXEC | LINUX_OPEN_LARGE_FILE, LINUX_FILE_RIGHTS, 0, 0);
     } while (result == -LINUX_ERROR_INTERRUPTED);
     return result;
 }
 
+/* Opens a path that `linux_path_convert` made, from the working directory. */
+static iptr linux_open(const char* text, iptr flags) { return linux_open_in(LINUX_DIRECTORY_WORK, text, flags); }
+
 static void linux_close(iptr descriptor) { linux_system_call(LINUX_CALL_CLOSE, descriptor, 0, 0, 0, 0, 0); }
+
+/* Tells if a path in an open directory is a directory or a different thing. The path goes through a link. */
+static platform_path_kind linux_directory_test(iptr directory, const char* text) {
+    /* The kernel examines the flag for a directory before the access rights. Thus a directory
+     * that the process cannot read gives the access error, and not the directory error. */
+    iptr result = linux_open_in(directory, text, LINUX_OPEN_READ | LINUX_OPEN_DIRECTORY);
+
+    if ((result == -LINUX_ERROR_ACCESS) || (result == -LINUX_ERROR_PERMISSION)) {
+        return PLATFORM_PATH_KIND_DIRECTORY;
+    }
+    if (result == -LINUX_ERROR_NOT_DIRECTORY) {
+        return PLATFORM_PATH_KIND_FILE;
+    }
+    if (linux_result_is_error(result)) {
+        linux_set_error(result);
+        return PLATFORM_PATH_KIND_UNKNOWN;
+    }
+    linux_close(result);
+    return PLATFORM_PATH_KIND_DIRECTORY;
+}
 
 /* Gives the kind of a path that `linux_path_convert` made. The code needs no `stat` struct,
  * because its layout is different for each processor. */
@@ -594,22 +626,7 @@ static platform_path_kind linux_path_kind(const char* text) {
         linux_set_error(result);
         return PLATFORM_PATH_KIND_UNKNOWN;
     }
-
-    /* The kernel examines the flag for a directory before the access rights. Thus a directory
-     * that the process cannot read gives the access error, and not the directory error. */
-    result = linux_open(text, LINUX_OPEN_READ | LINUX_OPEN_DIRECTORY);
-    if ((result == -LINUX_ERROR_ACCESS) || (result == -LINUX_ERROR_PERMISSION)) {
-        return PLATFORM_PATH_KIND_DIRECTORY;
-    }
-    if (result == -LINUX_ERROR_NOT_DIRECTORY) {
-        return PLATFORM_PATH_KIND_FILE;
-    }
-    if (linux_result_is_error(result)) {
-        linux_set_error(result);
-        return PLATFORM_PATH_KIND_UNKNOWN;
-    }
-    linux_close(result);
-    return PLATFORM_PATH_KIND_DIRECTORY;
+    return linux_directory_test(LINUX_DIRECTORY_WORK, text);
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -755,6 +772,44 @@ string io_read(span destination, io_file file) {
         return string_make(NULL, 0);
     }
     return string_make((const char*)destination.data, (usize)result);
+}
+
+/* The `pollfd` struct of the kernel. */
+typedef struct linux_poll_file {
+    i32 descriptor;
+    i16 events;
+    i16 results;
+} linux_poll_file;
+
+#define LINUX_POLL_READ 0x001
+#define LINUX_POLL_DESCRIPTOR_INVALID 0x020
+
+bool32 io_is_ready(io_file file) {
+    linux_poll_file entry;
+    iptr result;
+
+    if (file.handle == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    entry.descriptor = (i32)linux_file_descriptor(file);
+    entry.events = LINUX_POLL_READ;
+    do {
+        /* A time of zero: the call does not wait. Two 64-bit values have the room for each layout of the time, and the
+         * kernel can write to it. */
+        u64 time[2] = {0, 0};
+
+        entry.results = 0;
+        result = linux_system_call(LINUX_CALL_POLL, (iptr)&entry, 1, (iptr)time, 0, 0, 0);
+    } while (result == -LINUX_ERROR_INTERRUPTED);
+    if (linux_result_is_error(result)) {
+        return TRUE;
+    }
+    if ((entry.results & LINUX_POLL_DESCRIPTOR_INVALID) != 0) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return FALSE;
+    }
+    return entry.results != 0;
 }
 
 bool32 io_write(io_file file, string bytes) {
@@ -949,7 +1004,13 @@ bool32 platform_memory_release(span block) {
 /* The bytes of one entry before its name: the inode number (8), the offset (8), the size of the
  * entry (2), and the type (1). The layout is the same for each processor. */
 #define LINUX_ENTRY_SIZE_OFFSET 16
+#define LINUX_ENTRY_TYPE_OFFSET 18
 #define LINUX_ENTRY_NAME_OFFSET 19
+
+/* The types of an entry. Each other type is a thing that is not a directory, such as a pipe. */
+#define LINUX_ENTRY_TYPE_UNKNOWN 0
+#define LINUX_ENTRY_TYPE_DIRECTORY 4
+#define LINUX_ENTRY_TYPE_LINK 10
 
 /* The state of an open directory. The buffer holds the entries of the last call. */
 typedef struct linux_directory {
@@ -1137,6 +1198,47 @@ usize platform_directory_read_size(platform_directory directory) {
         return PLATFORM_SIZE_INVALID;
     }
     return state->finished ? 0 : linux_entry_name(state).size;
+}
+
+/* Gives the kind of an entry whose file system does not know its type. The path does not go through a link. */
+static platform_path_kind linux_entry_find_kind(iptr directory, const char* name) {
+    char target[1];
+    iptr result = linux_system_call(LINUX_CALL_READ_LINK_AT, directory, (iptr)name, (iptr)target, sizeof(target), 0, 0);
+
+    if (!linux_result_is_error(result)) {
+        return PLATFORM_PATH_KIND_LINK;
+    }
+    /* The kernel gives the error of an argument for each thing that is not a link. */
+    if (result != -LINUX_ERROR_INVALID) {
+        linux_set_error(result);
+        return PLATFORM_PATH_KIND_UNKNOWN;
+    }
+    return linux_directory_test(directory, name);
+}
+
+platform_path_kind platform_directory_read_kind(platform_directory directory) {
+    linux_directory* state = (linux_directory*)directory.handle;
+
+    if (state == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return PLATFORM_PATH_KIND_UNKNOWN;
+    }
+    if (!linux_directory_next(state)) {
+        return PLATFORM_PATH_KIND_UNKNOWN;
+    }
+    if (state->finished) {
+        return PLATFORM_PATH_KIND_NONE;
+    }
+    switch (((const u8*)state->buffer)[state->position + LINUX_ENTRY_TYPE_OFFSET]) {
+        case LINUX_ENTRY_TYPE_UNKNOWN:
+            return linux_entry_find_kind(state->descriptor, linux_entry_name(state).data);
+        case LINUX_ENTRY_TYPE_DIRECTORY:
+            return PLATFORM_PATH_KIND_DIRECTORY;
+        case LINUX_ENTRY_TYPE_LINK:
+            return PLATFORM_PATH_KIND_LINK;
+        default:
+            return PLATFORM_PATH_KIND_FILE;
+    }
 }
 
 string platform_directory_read(span destination, platform_directory directory) {
@@ -1651,21 +1753,93 @@ static iptr linux_descriptor_copy(iptr descriptor, iptr target, iptr flags) {
     return linux_result_is_error(result) ? result : 0;
 }
 
-/* Sets the two output streams of the child. The error stream can be the first output stream: `spare` is a descriptor
- * that the child does not use, and it keeps that stream. Gives the error of the kernel, or zero. */
-static iptr linux_child_streams_set(platform_child_options options, iptr spare) {
-    iptr output = (options.output != NULL) ? ((iptr)(uptr)options.output - 1) : 1;
-    iptr error = (options.error != NULL) ? ((iptr)(uptr)options.error - 1) : 2;
-    iptr result = 0;
+/* The number of the standard streams. */
+#define LINUX_STREAM_COUNT 3
 
-    if ((error == 1) && (output != 1)) {
-        result = linux_descriptor_copy(error, spare, LINUX_OPEN_CLOSE_ON_EXEC);
-        error = spare;
+/* Sets the standard streams of the child. A stream can be the source of a different one, thus a stream gets its source
+ * only when no other stream needs the old one. If each stream waits for a different one, `spare` keeps the first of
+ * them. It is a descriptor that the child does not use. Gives the error of the kernel, or zero. */
+static iptr linux_child_streams_set(platform_child_options options, iptr spare) {
+    void* handles[LINUX_STREAM_COUNT];
+    iptr sources[LINUX_STREAM_COUNT];
+
+    handles[0] = options.input;
+    handles[1] = options.output;
+    handles[2] = options.error;
+    for (iptr stream = 0; stream < LINUX_STREAM_COUNT; stream += 1) {
+        sources[stream] = (handles[stream] != NULL) ? ((iptr)(uptr)handles[stream] - 1) : stream;
+        if ((handles[stream] != NULL) && (sources[stream] == stream)) {
+            /* A file of a process with a closed stream can have the number of that stream. The file closes at the start
+             * of a program, thus the stream must be a copy of it. */
+            iptr result = linux_descriptor_copy(stream, spare, LINUX_OPEN_CLOSE_ON_EXEC);
+
+            result = (result == 0) ? linux_descriptor_copy(spare, stream, 0) : result;
+            if (result != 0) {
+                return result;
+            }
+        }
     }
-    if (result == 0) {
-        result = linux_descriptor_copy(output, 1, 0);
+    for (;;) {
+        iptr first = LINUX_STREAM_COUNT;
+        iptr next = LINUX_STREAM_COUNT;
+        iptr result;
+
+        for (iptr stream = 0; stream < LINUX_STREAM_COUNT; stream += 1) {
+            bool32 needed = FALSE;
+
+            for (iptr other = 0; other < LINUX_STREAM_COUNT; other += 1) {
+                needed = needed || ((other != stream) && (sources[other] == stream));
+            }
+            if (sources[stream] != stream) {
+                first = MIN(first, stream);
+                next = needed ? next : stream;
+            }
+        }
+        if (first == LINUX_STREAM_COUNT) {
+            return 0;
+        }
+        if (next < LINUX_STREAM_COUNT) {
+            result = linux_descriptor_copy(sources[next], next, 0);
+            sources[next] = next;
+        } else {
+            result = linux_descriptor_copy(first, spare, LINUX_OPEN_CLOSE_ON_EXEC);
+            for (iptr other = 0; other < LINUX_STREAM_COUNT; other += 1) {
+                sources[other] = (sources[other] == first) ? spare : sources[other];
+            }
+        }
+        if (result != 0) {
+            return result;
+        }
     }
-    return (result == 0) ? linux_descriptor_copy(error, 2, 0) : result;
+}
+
+/* Opens the pipe through which the child gives the error of its start. In a process with a closed standard stream, a
+ * new descriptor can have the number of that stream. The child needs this number for the stream, and it would close the
+ * pipe. Thus the function opens pipes until the two ends have different numbers, and it closes the other pipes. Three
+ * pipes are sufficient. Gives the error of the kernel, or zero. */
+static iptr linux_child_pipe_open(i32* pipe) {
+    i32 pipes[LINUX_STREAM_COUNT][2];
+    u32 last = 0;
+    iptr result;
+
+    for (;;) {
+        result = linux_system_call(LINUX_CALL_PIPE, (iptr)pipes[last], LINUX_OPEN_CLOSE_ON_EXEC, 0, 0, 0, 0);
+        if (linux_result_is_error(result) || (last == (LINUX_STREAM_COUNT - 1)) ||
+            ((pipes[last][0] >= LINUX_STREAM_COUNT) && (pipes[last][1] >= LINUX_STREAM_COUNT))) {
+            break;
+        }
+        last += 1u;
+    }
+    for (u32 index = 0; index < last; index += 1) {
+        linux_close(pipes[index][0]);
+        linux_close(pipes[index][1]);
+    }
+    if (linux_result_is_error(result)) {
+        return result;
+    }
+    pipe[0] = pipes[last][0];
+    pipe[1] = pipes[last][1];
+    return 0;
 }
 
 /* The child continues here after the clone call. It sets its streams, and it starts the program. If the program does
@@ -1763,8 +1937,8 @@ static platform_child linux_child_start(void* block, string path, string_list ar
         environment = LINUX_ENVIRONMENT_EMPTY;
     }
 
-    result = linux_system_call(LINUX_CALL_PIPE, (iptr)pipe, LINUX_OPEN_CLOSE_ON_EXEC, 0, 0, 0, 0);
-    if (linux_result_is_error(result)) {
+    result = linux_child_pipe_open(pipe);
+    if (result != 0) {
         linux_set_error(result);
         return linux_make_child(0);
     }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Start a Linux program in the Windows Subsystem for Linux, and give its exit status.
 
-Usage: python wsl_run.py [--input] <program> [argument ...]
+Usage: python wsl_run.py [--input | --input-file <file>] <program> [argument ...]
 
 The program is a file with a Windows path. The script gives each argument to
 the program with no change. It sends the command to a shell in the default
@@ -11,9 +11,11 @@ argument that contains a space, a quotation mark or a backslash.
 The shell reads the command from its standard input stream. Thus the program
 does not get the standard input stream of the script. With the option --input,
 the script reads its standard input stream to the end, puts the bytes in the
-command, and the program reads them from a pipe. Without the option, the
-script does not read the stream: a test tool can give each test a stream that
-stays open, and the script must not wait for its end.
+command, and the program reads them from a pipe. With the option
+--input-file, the program reads the file: its standard input stream is no
+pipe. Without an option, the script does not read the stream: a test tool can
+give each test a stream that stays open, and the script must not wait for its
+end.
 
 Refer to docs/build.md.
 """
@@ -26,6 +28,7 @@ import sys
 
 EXIT_STOPPED = 125
 INPUT_OPTION = "--input"
+INPUT_FILE_OPTION = "--input-file"
 
 
 def shell_word(text: str) -> str:
@@ -43,7 +46,10 @@ def standard_input() -> bytes:
 def main() -> int:
     words = sys.argv[1:]
     with_input = bool(words) and words[0] == INPUT_OPTION
-    if with_input:
+    input_file = words[1] if len(words) > 1 and words[0] == INPUT_FILE_OPTION else None
+    if input_file is not None:
+        words = words[2:]
+    elif with_input:
         words = words[1:]
     if not words:
         print("wsl_run.py stopped: give the file of a Linux program.", file=sys.stderr)
@@ -58,6 +64,9 @@ def main() -> int:
     input_bytes = standard_input() if with_input else b""
     if input_bytes:
         command = f"printf '%s' {base64.b64encode(input_bytes).decode('ascii')} | base64 -d | {command}"
+    if input_file is not None:
+        path = shell_word(input_file.replace("\\", "/"))
+        command = f"input=$(wslpath -u {path}) || exit {EXIT_STOPPED}\n{command} < \"$input\""
     script = f"program=$(wslpath -u {program}) || exit {EXIT_STOPPED}\n{command}\n"
     try:
         data = script.encode("utf-8")

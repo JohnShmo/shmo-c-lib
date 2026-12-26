@@ -380,6 +380,43 @@ static bool32 test_files_rename(void) {
     return TRUE;
 }
 
+static bool32 test_pipe_ready(void) {
+    io_file reader;
+    io_file writer;
+    io_file file;
+    u8 bytes[4];
+
+    error_code_set(ERROR_CODE_NONE);
+    CHECK(io_open_pipe(&reader, &writer));
+    /* A pipe with no bytes: a read waits. This is not a failure. */
+    CHECK(!io_is_ready(reader) && !io_is_ready(reader) && (error_code_get() == ERROR_CODE_NONE));
+    /* The function reads nothing, and one byte is sufficient. */
+    CHECK(io_write(writer, STRING_LITERAL("ab")));
+    CHECK(io_is_ready(reader) && io_is_ready(reader));
+    CHECK(string_match(io_read(memory_make_span(bytes, 1), reader), STRING_LITERAL("a")) && io_is_ready(reader));
+    CHECK(string_match(io_read(SPAN_FROM_ARRAY(bytes), reader), STRING_LITERAL("b")) && !io_is_ready(reader));
+    /* A closed writer: first the bytes, and then the end. */
+    CHECK(io_write(writer, STRING_LITERAL("c")) && io_close(writer));
+    CHECK(io_is_ready(reader) && string_match(io_read(SPAN_FROM_ARRAY(bytes), reader), STRING_LITERAL("c")));
+    CHECK(io_is_ready(reader) && io_is_ready(reader) && (io_read(SPAN_FROM_ARRAY(bytes), reader).size == 0));
+    CHECK(io_close(reader) && (error_code_get() == ERROR_CODE_NONE));
+
+    /* A pipe that never had bytes, with a closed writer. */
+    CHECK(io_open_pipe(&reader, &writer) && !io_is_ready(reader) && io_close(writer) && io_is_ready(reader));
+    CHECK(io_close(reader));
+
+    /* A disk file, at its start and at its end. */
+    file = io_open(STRING_LITERAL("fixture/alpha.txt"), IO_FILE_MODE_READ);
+    CHECK((file.handle != NULL) && io_is_ready(file));
+    while (io_read(SPAN_FROM_ARRAY(bytes), file).size > 0) {
+    }
+    CHECK(io_is_ready(file) && io_close(file) && (error_code_get() == ERROR_CODE_NONE));
+
+    file.handle = NULL;
+    CHECK(test_failure_is(!io_is_ready(file), ERROR_CODE_ARGUMENT_INVALID));
+    return TRUE;
+}
+
 static bool32 test_pipe_open(void) {
     io_file reader;
     io_file writer;
@@ -764,6 +801,7 @@ static bool32 test_directory_names(void) {
 
     /* The end stays the end. */
     CHECK(platform_directory_read_size(directory) == 0);
+    CHECK(platform_directory_read_kind(directory) == PLATFORM_PATH_KIND_NONE);
     CHECK(platform_directory_read(test_destination(16), directory).size == 0);
     CHECK(platform_directory_close(directory));
     return TRUE;
@@ -913,8 +951,87 @@ static bool32 test_directory_failures(void) {
 
     CHECK(test_failure_is(platform_directory_read_size(none) == PLATFORM_SIZE_INVALID, ERROR_CODE_ARGUMENT_INVALID));
     CHECK(
+        test_failure_is(platform_directory_read_kind(none) == PLATFORM_PATH_KIND_UNKNOWN, ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(
         test_failure_is(platform_directory_read(test_destination(16), none).data == NULL, ERROR_CODE_ARGUMENT_INVALID));
     CHECK(test_failure_is(!platform_directory_close(none), ERROR_CODE_ARGUMENT_INVALID));
+    return TRUE;
+}
+
+/*
+ * Finds the kind of an entry of a directory. A directory with no such entry gives `PLATFORM_PATH_KIND_NONE`. The kind
+ * of each entry must agree with `platform_get_path_kind`, which goes through a link.
+ */
+static bool32 test_entry_find_kind(string path, string wanted, platform_path_kind* kind) {
+    platform_directory directory = platform_open_directory(SPAN_FROM_ARRAY(test_directory_memory.bytes), path);
+    platform_path_kind found;
+
+    *kind = PLATFORM_PATH_KIND_NONE;
+    CHECK(directory.handle != NULL);
+    while (TRUE) {
+        char joined[PLATFORM_NAME_SIZE_MAX + 32];
+        string name;
+
+        found = platform_directory_read_kind(directory);
+        /* The entry stays the next entry. */
+        CHECK(platform_directory_read_kind(directory) == found);
+        name = platform_directory_read(test_destination(PLATFORM_NAME_SIZE_MAX), directory);
+        CHECK((name.data != NULL) && ((found == PLATFORM_PATH_KIND_NONE) == (name.size == 0)));
+        if (name.size == 0) {
+            break;
+        }
+        CHECK((found == PLATFORM_PATH_KIND_FILE) || (found == PLATFORM_PATH_KIND_DIRECTORY) ||
+              (found == PLATFORM_PATH_KIND_LINK));
+        *kind = string_match(name, wanted) ? found : *kind;
+        if ((path.size + name.size + 1u) <= sizeof(joined)) {
+            string parts[3];
+            platform_path_kind through;
+
+            parts[0] = path;
+            parts[1] = STRING_LITERAL("/");
+            parts[2] = name;
+            through = platform_get_path_kind(string_join(SPAN_FROM_ARRAY(joined), parts, 3, string_make(NULL, 0)));
+            CHECK((found == PLATFORM_PATH_KIND_LINK) || (through == found));
+        }
+    }
+    return platform_directory_close(directory);
+}
+
+/* The kinds of files, directories, and links. A link that leads to a directory or to nothing is a link. */
+static bool32 test_directory_kinds(void) {
+    static const struct {
+        string path;
+        string name;
+        platform_path_kind kind;
+    } ROWS[] = {
+        {STRING_INITIALIZER("fixture"), STRING_INITIALIZER("alpha.txt"), PLATFORM_PATH_KIND_FILE},
+        {STRING_INITIALIZER("fixture"), STRING_INITIALIZER("\xf0\x9f\x98\x80.txt"), PLATFORM_PATH_KIND_FILE},
+        {STRING_INITIALIZER("fixture"), STRING_INITIALIZER("inner"), PLATFORM_PATH_KIND_DIRECTORY},
+        {STRING_INITIALIZER("fixture/inner"), STRING_INITIALIZER("deep.txt"), PLATFORM_PATH_KIND_FILE},
+        {STRING_INITIALIZER("fixture"), STRING_INITIALIZER("missing"), PLATFORM_PATH_KIND_NONE},
+        {STRING_INITIALIZER("."), STRING_INITIALIZER("fixture"), PLATFORM_PATH_KIND_DIRECTORY},
+#if PLATFORM_OS_LINUX
+        /* A program in WSL gets no links from the script. The system has these. */
+        {STRING_INITIALIZER("/proc/self"), STRING_INITIALIZER("exe"), PLATFORM_PATH_KIND_LINK},
+        {STRING_INITIALIZER("/proc/self"), STRING_INITIALIZER("cwd"), PLATFORM_PATH_KIND_LINK},
+        {STRING_INITIALIZER("/proc/self"), STRING_INITIALIZER("fd"), PLATFORM_PATH_KIND_DIRECTORY},
+        {STRING_INITIALIZER("/proc/self"), STRING_INITIALIZER("status"), PLATFORM_PATH_KIND_FILE},
+        {STRING_INITIALIZER("/dev"), STRING_INITIALIZER("null"), PLATFORM_PATH_KIND_FILE},
+#endif
+    };
+    /* The system or the file system can refuse to make these. */
+    static const string LINKS[] = {STRING_INITIALIZER("link"), STRING_INITIALIZER("lost"),
+                                   STRING_INITIALIZER("symbol.txt")};
+    platform_path_kind kind;
+
+    for (usize row = 0; row < ARRAY_COUNT(ROWS); row += 1) {
+        CHECK(test_entry_find_kind(ROWS[row].path, ROWS[row].name, &kind));
+        CHECK(kind == ROWS[row].kind);
+    }
+    for (usize index = 0; index < ARRAY_COUNT(LINKS); index += 1) {
+        CHECK(test_entry_find_kind(STRING_LITERAL("."), LINKS[index], &kind));
+        CHECK((kind == PLATFORM_PATH_KIND_LINK) || (kind == PLATFORM_PATH_KIND_NONE));
+    }
     return TRUE;
 }
 
@@ -1143,6 +1260,7 @@ static test_function* const TESTS[] = {
     test_files_rewrite,
     test_files_rename,
     test_pipe_open,
+    test_pipe_ready,
     test_files_fixture,
     test_files_open_failures,
     test_files_handle_failures,
@@ -1160,6 +1278,7 @@ static test_function* const TESTS[] = {
     test_directory_small,
     test_directory_arena,
     test_directory_failures,
+    test_directory_kinds,
 #if PLATFORM_OS_WINDOWS
     test_directory_forms,
 #endif

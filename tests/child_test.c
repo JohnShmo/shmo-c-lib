@@ -14,7 +14,11 @@
  * The argument `--variables` examines the environment: a name and its value follow, or a name and `--absent`. The
  * argument `--streams` writes one line to each of the two output streams. With `--streams-exchanged`, the program
  * starts a child with `--streams` whose output streams are the ones of the program in the other sequence. The argument
- * `--fill` writes more bytes than a pipe holds. The argument `--wait` reads the standard input stream to its end.
+ * `--fill` writes more bytes than a pipe holds. The argument `--wait` reads the standard input stream to its end, and
+ * `--copy` also writes the bytes of each read to the standard output stream.
+ *
+ * With `--closed`, the program closes its standard streams, and it starts children with pipes and with a path that no
+ * file has.
  *
  * The argument `--interrupt` sends the interruptions of a terminal to the program itself. With `--ignore` before it,
  * the program ignores them. With `--ignore-parent`, only the parent of the program that interrupts itself ignores them.
@@ -471,12 +475,13 @@ static bool32 test_child_options_fail_check(void) {
     }
 
     /* A stream that is not an open file */
-    for (usize index = 0; index < 2; index += 1) {
+    for (usize index = 0; index < 3; index += 1) {
         void* handle = (void*)(uptr)0x7FFF0;
 
         options = platform_child_options_make();
         options.output = (index == 0) ? handle : NULL;
         options.error = (index == 1) ? handle : NULL;
+        options.input = (index == 2) ? handle : NULL;
         error_code_set(ERROR_CODE_NONE);
         child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), test_path, none, options);
         CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
@@ -536,6 +541,43 @@ static bool32 test_child_streams_check(void) {
     return TRUE;
 }
 
+/* Writes to a child and reads its answer while the child runs, two times. The end of the input stops the child. */
+static bool32 test_child_input_check(void) {
+    static const string COPY[] = {STRING_INITIALIZER("--copy")};
+    static const string TEXTS[] = {STRING_INITIALIZER("first\n"), STRING_INITIALIZER("second")};
+    static char bytes[KILOBYTES(64)];
+    platform_child_options options = platform_child_options_make();
+    arena memory = arena_make(SPAN_FROM_ARRAY(bytes));
+    io_file input_reader;
+    io_file input_writer;
+    io_file output_reader;
+    io_file output_writer;
+    platform_child child;
+    i32 status = -1;
+
+    CHECK(io_open_pipe(&input_reader, &input_writer) && io_open_pipe(&output_reader, &output_writer));
+    options.input = input_reader.handle;
+    options.output = output_writer.handle;
+    child = platform_child_start_in_arena(&memory, test_path, string_list_make(COPY, 1), options);
+    CHECK(io_close(input_reader) && io_close(output_writer) && (child.handle != NULL));
+    for (usize index = 0; index < ARRAY_COUNT(TEXTS); index += 1) {
+        u8 answer[16];
+
+        CHECK(TEXTS[index].size <= sizeof(answer));
+        CHECK(!io_is_ready(output_reader) && io_write(input_writer, TEXTS[index]));
+        CHECK(string_match(io_read_full(memory_make_span(answer, TEXTS[index].size), output_reader), TEXTS[index]));
+    }
+    CHECK(io_close(input_writer) && platform_child_wait(child, &status) && (status == TEST_CHILD_PASSES));
+    CHECK(io_is_ready(output_reader) && (io_read(SPAN_FROM_ARRAY(bytes), output_reader).size == 0));
+    return io_close(output_reader);
+}
+
+static bool32 test_child_closed_check(void) {
+    static const string CLOSED[] = {STRING_INITIALIZER("--closed")};
+
+    return test_child_run(string_list_make(CLOSED, 1)) == TEST_CHILD_PASSES;
+}
+
 #if PLATFORM_OS_WINDOWS
 /* A program that runs gets a new path. A different program can then use the old path, and it cannot remove the first
  * one. */
@@ -548,7 +590,7 @@ static bool32 test_child_rename_check(void) {
     io_file reader = io_open(test_path, IO_FILE_MODE_READ);
     string program = io_read_full_in_arena(&memory, reader);
     platform_child child;
-    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    platform_child_options options = platform_child_options_make();
     io_file wait_reader;
     io_file wait_writer;
     io_file writer;
@@ -560,9 +602,8 @@ static bool32 test_child_rename_check(void) {
 
     /* The child runs until its input ends. */
     CHECK(io_open_pipe(&wait_reader, &wait_writer));
-    CHECK(SetStdHandle(STD_INPUT_HANDLE, (HANDLE)wait_reader.handle));
-    child = platform_child_start_in_arena(&memory, file, string_list_make(WAIT, 1), platform_child_options_make());
-    CHECK(SetStdHandle(STD_INPUT_HANDLE, input));
+    options.input = wait_reader.handle;
+    child = platform_child_start_in_arena(&memory, file, string_list_make(WAIT, 1), options);
     CHECK(io_close(wait_reader) && (child.handle != NULL));
 
     CHECK(io_open(file, IO_FILE_MODE_WRITE).handle == NULL);
@@ -689,7 +730,7 @@ static test_function* const TESTS[] = {
     test_find_path_check,      test_find_search_check,     test_child_arguments_check,    test_child_status_check,
     test_child_failures_check, test_arguments_make_check,  test_find_arena_check,         test_child_arena_check,
     test_child_overlap_check,  test_child_variables_check, test_child_options_fail_check, test_child_streams_check,
-    test_interrupts_check,
+    test_child_closed_check,   test_child_input_check,     test_interrupts_check,
 #if PLATFORM_OS_WINDOWS
     test_child_batch_check,    test_child_rename_check,
 #endif
@@ -754,6 +795,78 @@ static i32 test_child_input_wait(void) {
         part = io_scan(SPAN_FROM_ARRAY(bytes));
     } while (part.size > 0);
     return TEST_CHILD_PASSES;
+}
+
+/* Writes the bytes of each read, to the end of the input. */
+static i32 test_child_input_copy(void) {
+    char bytes[16];
+    string part;
+
+    do {
+        part = io_scan(SPAN_FROM_ARRAY(bytes));
+        if (!io_print(part)) {
+            return TEST_CHILD_FAILS;
+        }
+    } while (part.size > 0);
+    return TEST_CHILD_PASSES;
+}
+
+/* Starts a child that writes, and compares its output. The input can be a file with a `NULL` handle. */
+static bool32 test_child_output_is(string work, io_file input, string expected) {
+    static char bytes[KILOBYTES(64)];
+    platform_child_options options = platform_child_options_make();
+    arena memory = arena_make(SPAN_FROM_ARRAY(bytes));
+    io_file reader;
+    io_file writer;
+    platform_child child;
+    string text;
+    i32 status = -1;
+
+    CHECK(io_open_pipe(&reader, &writer));
+    options.input = input.handle;
+    options.output = writer.handle;
+    child = platform_child_start_in_arena(&memory, test_path, string_list_make(&work, 1), options);
+    CHECK(io_close(writer) && (child.handle != NULL));
+    text = io_read_full_in_arena(&memory, reader);
+    CHECK(io_close(reader) && platform_child_wait(child, &status));
+    return string_match(text, expected);
+}
+
+/* Tells if the start of a path that no file has gives its error code. The output can be a file with a `NULL` handle. */
+static bool32 test_child_is_absent(io_file output) {
+    static char bytes[KILOBYTES(64)];
+    platform_child_options options = platform_child_options_make();
+    arena memory = arena_make(SPAN_FROM_ARRAY(bytes));
+    platform_child child;
+
+    options.output = output.handle;
+    error_code_set(ERROR_CODE_NONE);
+    child = platform_child_start_in_arena(&memory, STRING_LITERAL("missing"), string_list_make(NULL, 0), options);
+    return (child.handle == NULL) && (error_code_get() == ERROR_CODE_FILE_NOT_FOUND);
+}
+
+/*
+ * Closes the standard streams one after the other, as a service can start with closed streams. On Linux, the next pipe
+ * then has the number of a stream. Each start must have the result that it has with open streams.
+ */
+static bool32 test_child_streams_close(void) {
+    const io_file none = {NULL};
+    io_file early_reader;
+    io_file early_writer;
+    io_file reader;
+    io_file writer;
+
+    /* A pipe whose numbers are not those of a stream. */
+    CHECK(io_open_pipe(&early_reader, &early_writer));
+    for (u32 stream = 0; stream < 3; stream += 1) {
+        CHECK(io_close(io_get_stream((io_stream)stream)));
+        CHECK(test_child_is_absent(none) && test_child_is_absent(early_writer));
+        CHECK(io_open_pipe(&reader, &writer) && test_child_is_absent(writer));
+        CHECK(io_write(writer, STRING_LITERAL("closed")) && io_close(writer));
+        CHECK(test_child_output_is(STRING_LITERAL("--copy"), reader, STRING_LITERAL("closed")) && io_close(reader));
+        CHECK(test_child_output_is(STRING_LITERAL("--print"), none, STRING_LITERAL("the child writes this line\n")));
+    }
+    return io_close(early_reader) && io_close(early_writer);
 }
 
 #if PLATFORM_OS_WINDOWS
@@ -826,6 +939,10 @@ static bool32 test_child_work(string_list args, i32* status) {
         *status = test_child_fill();
     } else if (string_match(work, STRING_LITERAL("--wait"))) {
         *status = test_child_input_wait();
+    } else if (string_match(work, STRING_LITERAL("--copy"))) {
+        *status = test_child_input_copy();
+    } else if (string_match(work, STRING_LITERAL("--closed"))) {
+        *status = test_child_streams_close() ? TEST_CHILD_PASSES : TEST_CHILD_FAILS;
     } else if (string_match(work, STRING_LITERAL("--interrupt"))) {
         *status = test_child_interrupt();
     } else if (string_match(work, STRING_LITERAL("--ignore"))) {
