@@ -598,6 +598,64 @@ static bool32 test_path_kinds(void) {
     return TRUE;
 }
 
+/* Makes directories, and examines each failure that a test can cause. */
+static bool32 test_make_directory(void) {
+    static const struct {
+        string path;
+        error_code code;
+    } FAILURES[] = {
+        {STRING_INITIALIZER("made"), ERROR_CODE_PATH_EXISTS},
+        {STRING_INITIALIZER("made/"), ERROR_CODE_PATH_EXISTS},
+        {STRING_INITIALIZER("fixture/alpha.txt"), ERROR_CODE_PATH_EXISTS},
+        {STRING_INITIALIZER("."), ERROR_CODE_PATH_EXISTS},
+        {STRING_INITIALIZER("/"), ERROR_CODE_PATH_EXISTS},
+        {STRING_INITIALIZER("missing/below"), ERROR_CODE_FILE_NOT_FOUND},
+        {STRING_INITIALIZER("fixture/alpha.txt/below"), ERROR_CODE_FILE_NOT_FOUND},
+        {STRING_INITIALIZER(""), ERROR_CODE_PATH_INVALID},
+        {STRING_INITIALIZER("zero\0byte"), ERROR_CODE_PATH_INVALID},
+    };
+    char text[PLATFORM_PATH_SIZE_MAX + 1];
+
+    CHECK(platform_make_directory(STRING_LITERAL("made")));
+    CHECK(platform_get_path_kind(STRING_LITERAL("made")) == PLATFORM_PATH_KIND_DIRECTORY);
+    CHECK(platform_make_directory(STRING_LITERAL("made/" TEST_NAME_CHARACTERS)));
+    CHECK(platform_get_path_kind(STRING_LITERAL("made/" TEST_NAME_CHARACTERS)) == PLATFORM_PATH_KIND_DIRECTORY);
+    CHECK(platform_make_directory(STRING_LITERAL("made/separator/")));
+    CHECK(platform_get_path_kind(STRING_LITERAL("made/separator")) == PLATFORM_PATH_KIND_DIRECTORY);
+
+    for (usize index = 0; index < ARRAY_COUNT(FAILURES); index += 1) {
+        CHECK(test_failure_is(!platform_make_directory(FAILURES[index].path), FAILURES[index].code));
+    }
+    memory_fill(text, 'a', sizeof(text));
+    CHECK(test_failure_is(!platform_make_directory(string_make(text, sizeof(text))), ERROR_CODE_PATH_TOO_LONG));
+    CHECK(test_failure_is(!platform_make_directory(string_make(NULL, 3)), ERROR_CODE_ARGUMENT_INVALID));
+    /* A failure makes nothing. */
+    CHECK(platform_get_path_kind(STRING_LITERAL("missing")) == PLATFORM_PATH_KIND_NONE);
+    return TRUE;
+}
+
+/*
+ * A separator after the name of a file, in a path that goes through a link to the directory `fixture`. The path names
+ * nothing. The script makes the link only if the file system has links.
+ */
+static bool32 test_path_links(void) {
+    platform_directory directory;
+
+    if (platform_get_path_kind(STRING_LITERAL("link")) == PLATFORM_PATH_KIND_NONE) {
+        return TRUE;
+    }
+    CHECK(platform_get_path_kind(STRING_LITERAL("link/")) == PLATFORM_PATH_KIND_DIRECTORY);
+    CHECK(platform_get_path_kind(STRING_LITERAL("link/alpha.txt")) == PLATFORM_PATH_KIND_FILE);
+    CHECK(platform_get_path_kind(STRING_LITERAL("link/alpha.txt/")) == PLATFORM_PATH_KIND_NONE);
+    CHECK(test_open_fails(STRING_LITERAL("link/alpha.txt/"), IO_FILE_MODE_READ, ERROR_CODE_FILE_NOT_FOUND));
+    CHECK(test_failure_is(!io_remove(STRING_LITERAL("link/alpha.txt/")), ERROR_CODE_FILE_NOT_FOUND));
+    directory = platform_open_directory(memory_make_span(&test_directory_memory, sizeof(test_directory_memory)),
+                                        STRING_LITERAL("link/alpha.txt/"));
+    CHECK(test_failure_is(directory.handle == NULL, ERROR_CODE_FILE_NOT_FOUND));
+    CHECK(platform_get_path_kind(STRING_LITERAL("fixture/alpha.txt")) == PLATFORM_PATH_KIND_FILE);
+    return TRUE;
+}
+
 /* Reads all names of the directory `fixture`, and compares them with the names that CMake made. */
 static bool32 test_directory_names(void) {
     string path = STRING_LITERAL("fixture");
@@ -984,6 +1042,8 @@ static test_function* const TESTS[] = {
     test_memory_arena,
     test_memory_reserved_failures,
     test_path_kinds,
+    test_path_links,
+    test_make_directory,
     test_directory_names,
     test_directory_small,
     test_directory_arena,

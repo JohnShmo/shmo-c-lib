@@ -161,6 +161,7 @@ if (copy.data == NULL) {
 | `ERROR_CODE_PATH_INVALID` | The path is empty, contains a zero byte, or is not text that the system permits. |
 | `ERROR_CODE_PATH_TOO_LONG` | The path has more bytes than the platform layer or the system permits. |
 | `ERROR_CODE_PATH_NOT_DIRECTORY` | The path of a directory names a thing that is not a directory. |
+| `ERROR_CODE_PATH_EXISTS` | The path of a new directory names a thing that exists. |
 | `ERROR_CODE_FILE_NOT_FOUND` | Nothing has the path. |
 | `ERROR_CODE_FILE_ACCESS_DENIED` | The system does not permit the access to the file. |
 | `ERROR_CODE_FILE_IS_DIRECTORY` | The path of a file names a directory. |

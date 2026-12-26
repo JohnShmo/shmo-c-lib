@@ -140,6 +140,22 @@ typedef struct platform_directory {
 SHMO_API platform_path_kind platform_get_path_kind(string path);
 
 /**
+ * Makes a directory. The directory that holds it must exist.
+ *
+ * The function can fail with the codes of a path, and with these error codes.
+ * The code `ERROR_CODE_PATH_EXISTS` shows that a file or a directory has the path.
+ * The code `ERROR_CODE_FILE_NOT_FOUND` shows that a part of the path before the last one is
+ * absent, or that it is not a directory.
+ * The code `ERROR_CODE_FILE_ACCESS_DENIED` shows that the system does not permit a new directory
+ * at that place.
+ * The codes `ERROR_CODE_STORAGE_FULL` and `ERROR_CODE_SYSTEM_FAILED` show a failure of the system.
+ *
+ * @param path The path of the new directory. A separator at its end has no effect.
+ * @return `TRUE` on success. `FALSE` on failure.
+ */
+SHMO_API bool32 platform_make_directory(string path);
+
+/**
  * Gives the size of the destination that `platform_open_directory` needs.
  *
  * @param path The path of the directory. The function examines only the text of the path.

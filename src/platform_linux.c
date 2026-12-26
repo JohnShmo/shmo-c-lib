@@ -37,6 +37,7 @@
 #define LINUX_CALL_DIRECTORY_ENTRIES 217
 #define LINUX_CALL_EXIT_GROUP 231
 #define LINUX_CALL_OPEN_AT 257
+#define LINUX_CALL_MAKE_DIRECTORY_AT 258
 #define LINUX_CALL_UNLINK_AT 263
 #define LINUX_CALL_READ_LINK_AT 267
 #define LINUX_CALL_ACCESS_AT 269
@@ -55,6 +56,7 @@
 #define LINUX_CALL_DIRECTORY_ENTRIES 220
 #define LINUX_CALL_EXIT_GROUP 252
 #define LINUX_CALL_OPEN_AT 295
+#define LINUX_CALL_MAKE_DIRECTORY_AT 296
 #define LINUX_CALL_UNLINK_AT 301
 #define LINUX_CALL_READ_LINK_AT 305
 #define LINUX_CALL_ACCESS_AT 307
@@ -73,6 +75,7 @@
 #define LINUX_CALL_DIRECTORY_ENTRIES 217
 #define LINUX_CALL_EXIT_GROUP 248
 #define LINUX_CALL_OPEN_AT 322
+#define LINUX_CALL_MAKE_DIRECTORY_AT 323
 #define LINUX_CALL_UNLINK_AT 328
 #define LINUX_CALL_READ_LINK_AT 332
 #define LINUX_CALL_ACCESS_AT 334
@@ -81,6 +84,7 @@
 #define LINUX_CALL_WAIT_ID 280
 #define LINUX_CALL_PIPE 359
 #elif PLATFORM_ARCH_ARM64 || PLATFORM_ARCH_RISCV64 || PLATFORM_ARCH_RISCV32
+#define LINUX_CALL_MAKE_DIRECTORY_AT 34
 #define LINUX_CALL_UNLINK_AT 35
 #define LINUX_CALL_ACCESS_AT 48
 #define LINUX_CALL_OPEN_AT 56
@@ -125,6 +129,9 @@
 /* The access rights of a file that the open call makes, before the mask of the process. */
 #define LINUX_FILE_RIGHTS 0666
 
+/* The access rights of a new directory, before the mask of the process. */
+#define LINUX_DIRECTORY_RIGHTS 0777
+
 /* The value of a directory argument that selects the work directory. */
 #define LINUX_DIRECTORY_WORK (-100)
 
@@ -149,6 +156,7 @@
 #define LINUX_ERROR_BAD_FILE 9
 #define LINUX_ERROR_NO_MEMORY 12
 #define LINUX_ERROR_ACCESS 13
+#define LINUX_ERROR_EXISTS 17
 #define LINUX_ERROR_NOT_DIRECTORY 20
 #define LINUX_ERROR_IS_DIRECTORY 21
 #define LINUX_ERROR_INVALID 22
@@ -456,6 +464,9 @@ static void linux_set_error(iptr result) {
             break;
         case LINUX_ERROR_NAME_TOO_LONG:
             code = ERROR_CODE_PATH_TOO_LONG;
+            break;
+        case LINUX_ERROR_EXISTS:
+            code = ERROR_CODE_PATH_EXISTS;
             break;
         case LINUX_ERROR_NO_SPACE:
         case LINUX_ERROR_QUOTA:
@@ -877,6 +888,22 @@ static string linux_write_text_in_arena(arena* memory, const char* text, usize s
         memory_copy(output, text, size);
     }
     return string_make(output, size);
+}
+
+bool32 platform_make_directory(string path) {
+    char text[PLATFORM_PATH_SIZE_MAX + 1];
+    iptr result;
+
+    if (!linux_path_convert(text, path)) {
+        return FALSE;
+    }
+    result = linux_system_call(LINUX_CALL_MAKE_DIRECTORY_AT, LINUX_DIRECTORY_WORK, (iptr)text, LINUX_DIRECTORY_RIGHTS,
+                               0, 0, 0);
+    if (linux_result_is_error(result)) {
+        linux_set_error(result);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 usize platform_open_directory_size(string path) {
