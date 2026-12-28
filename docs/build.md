@@ -332,6 +332,8 @@ A test that needs input gives the script the option `--input` before the executa
 
 A computer with little free memory can refuse the start of an executable in WSL. The shell then gives `Invalid argument` or `Cannot fork`. WSL can also lose its connection, and it gives a message with `Error code: Wsl/`. These results do not come from the executable. Thus the script starts it again, five times at most, and it shows the output of the last start only.
 
+WSL can also lose the end of a long output, although the executable ends with no failure. Thus the shell writes a mark after the last byte of each output stream. If a stream has no mark, the script starts the executable again. The script removes the marks from the output.
+
 When CMake makes the build files, it finds Python and sets `CMAKE_CROSSCOMPILING_EMULATOR` to the script. To use a different command, give a value for that variable.
 
 WSL has two versions:
