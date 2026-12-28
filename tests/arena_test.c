@@ -285,7 +285,14 @@ static bool32 test_arrays(void) {
     return TRUE;
 }
 
-/* A part with no initial bytes keeps the bytes of an earlier part. Its failures are those of a usual part. */
+/* The bytes of a part with no initial bytes, when an earlier part had the value 0x5A there. */
+#if BUILD_DEBUG
+#define TEST_EARLIER_BYTE ARENA_FREE_PATTERN
+#else
+#define TEST_EARLIER_BYTE 0x5A
+#endif
+
+/* The arena does not write a part with no initial bytes. Its failures are those of a usual part. */
 static bool32 test_uninitialized(void) {
     arena memory = test_arena_prepare(0, 64);
     usize mark = arena_get_mark(&memory);
@@ -296,7 +303,7 @@ static bool32 test_uninitialized(void) {
     memory_fill(first, 0x5A, 8);
     arena_reset(&memory, mark);
     again = (u8*)arena_allocate_uninitialized(&memory, 8, 1);
-    CHECK((again == first) && (again[0] == 0x5A) && (again[7] == 0x5A));
+    CHECK((again == first) && (again[0] == TEST_EARLIER_BYTE) && (again[7] == TEST_EARLIER_BYTE));
     numbers = ARENA_ALLOCATE_ARRAY_UNINITIALIZED(&memory, u32, 2);
     CHECK((numbers != NULL) && (((uptr)numbers % COMPILER_ALIGN_OF(u32)) == 0));
     CHECK(memory.used == (usize)((u8*)(numbers + 2) - test_start()));
@@ -338,6 +345,78 @@ static bool32 test_reset(void) {
     arena_reset(&memory, 0);
     CHECK(arena_get_mark(&memory) == 0);
     CHECK(arena_allocate(&memory, 64, 1) == first);
+    return TRUE;
+}
+
+/* A debug build writes its pattern into the bytes that go back, and into no other byte. */
+static bool32 test_reset_pattern(void) {
+    arena memory = test_arena_prepare(0, 64);
+    u8* bytes = (u8*)arena_allocate(&memory, 32, 1);
+
+    CHECK(bytes != NULL);
+    memory_fill(memory.data, 0x5A, 64);
+    arena_reset(&memory, 32);
+    CHECK((bytes[0] == 0x5A) && (bytes[31] == 0x5A));
+    arena_reset(&memory, 10);
+    CHECK((bytes[9] == 0x5A) && (bytes[10] == TEST_EARLIER_BYTE) && (bytes[31] == TEST_EARLIER_BYTE));
+    CHECK((bytes[32] == 0x5A) && (bytes[63] == 0x5A));
+    return TRUE;
+}
+
+/* Tells if a part has the values from 1 up. */
+static bool32 test_has_sequence(const u8* part, usize size) {
+    for (usize index = 0; index < size; index += 1) {
+        if (part[index] != (u8)(index + 1u)) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* The result of a work moves to the mark: for each mark, each size of the work before it, and each alignment. */
+static bool32 test_reset_keep(void) {
+    for (usize mark = 0; mark < 9; mark += 1) {
+        for (usize work = 0; work < 12; work += 1) {
+            for (usize alignment = 1; alignment <= 8; alignment *= 2) {
+                arena memory = test_arena_prepare(0, 96);
+                u8* before = (u8*)arena_allocate(&memory, mark, 1);
+                u8* part;
+                u8* kept;
+
+                CHECK(before != NULL);
+                memory_fill(before, 0x22, mark);
+                CHECK(arena_allocate(&memory, work, 1) != NULL);
+                part = (u8*)arena_allocate(&memory, 24, alignment);
+                CHECK((part != NULL) && (arena_allocate(&memory, 7, 1) != NULL));
+                for (usize index = 0; index < 24; index += 1) {
+                    part[index] = (u8)(index + 1u);
+                }
+
+                /* The place is the first one after the mark that has the alignment. The next part follows the result.
+                 */
+                kept = (u8*)arena_reset_keep(&memory, mark, part, 24, alignment);
+                CHECK(kept == (test_start() + ALIGN_UP(mark, alignment)));
+                CHECK(test_has_sequence(kept, 24));
+                CHECK((mark == 0) || (before[mark - 1u] == 0x22));
+                CHECK(arena_allocate(&memory, 1, 1) == (kept + 24));
+            }
+        }
+    }
+    return TRUE;
+}
+
+/* A result with no bytes has a place, and no result gives each part back. */
+static bool32 test_reset_keep_nothing(void) {
+    arena memory = test_arena_prepare(0, 64);
+    u8* first = (u8*)arena_allocate(&memory, 4, 1);
+    u8* second = (u8*)arena_allocate(&memory, 20, 4);
+
+    CHECK((first != NULL) && (second != NULL));
+    CHECK(arena_reset_keep(&memory, 4, second + 8, 0, 4) == second);
+    CHECK(memory.used == 4);
+    CHECK(arena_allocate(&memory, 20, 4) == second);
+    CHECK(arena_reset_keep(&memory, 2, NULL, 20, 4) == NULL);
+    CHECK(memory.used == 2);
     return TRUE;
 }
 
@@ -526,6 +605,9 @@ static test_function* const TESTS[] = {
     test_arrays,
     test_uninitialized,
     test_reset,
+    test_reset_pattern,
+    test_reset_keep,
+    test_reset_keep_nothing,
     test_free,
     test_reserved_make,
     test_reserved_growth,

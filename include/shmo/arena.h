@@ -170,13 +170,31 @@ SHMO_API span arena_get_free(const arena* self);
  */
 SHMO_API usize arena_get_mark(const arena* self);
 
+/** The value that a debug build writes into each byte of a part that goes back to its arena. */
+#define ARENA_FREE_PATTERN 0xA5
+
 /**
- * Makes free each part that an arena gave after a mark.
+ * Makes free each part that an arena gave after a mark. A debug build writes `ARENA_FREE_PATTERN` into the bytes of
+ * these parts. Thus a use of such a part after the call does not find its old values.
  *
  * @param arena The arena.
  * @param mark A mark that `arena_get_mark` gave for this arena. It must not be after the
  *        mark of the free bytes.
  */
 SHMO_API void arena_reset(arena* self, usize mark);
+
+/**
+ * Makes free each part that an arena gave after a mark, but keeps the bytes of one result. The bytes move to the start
+ * of the free bytes. Thus only the pointer that the function gives is correct after the call.
+ *
+ * @param self The arena.
+ * @param mark A mark that `arena_get_mark` gave for this arena. It must not be after the
+ *        mark of the free bytes.
+ * @param part The first byte of the result, in a part that the arena gave after the mark. `NULL` keeps nothing.
+ * @param size The number of the bytes of the result.
+ * @param alignment The alignment of the result in bytes. It must be a power of two, and `part` must have it.
+ * @return The new place of the result, or `NULL` if `part` is `NULL`.
+ */
+SHMO_API void* arena_reset_keep(arena* self, usize mark, const void* part, usize size, usize alignment);
 
 #endif

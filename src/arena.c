@@ -131,7 +131,35 @@ usize arena_get_mark(const arena* self) {
     return self->used;
 }
 
+/*
+ * Makes free the bytes from a new end to the old end. A debug build writes the pattern into them: a use after that
+ * finds the pattern, not the old values.
+ */
+static void arena_end_set(arena* self, usize end) {
+#if BUILD_DEBUG
+    memory_fill(self->data + end, ARENA_FREE_PATTERN, self->used - end);
+#endif
+    self->used = end;
+}
+
 void arena_reset(arena* self, usize mark) {
     ASSERT((self != NULL) && (mark <= self->used));
-    self->used = mark;
+    if (mark < self->used) {
+        arena_end_set(self, mark);
+    }
+}
+
+void* arena_reset_keep(arena* self, usize mark, const void* part, usize size, usize alignment) {
+    usize start;
+
+    ASSERT((self != NULL) && (mark <= self->used) && IS_POWER_OF_TWO(alignment));
+    if (part == NULL) {
+        arena_reset(self, mark);
+        return NULL;
+    }
+    start = (usize)(ALIGN_UP((uptr)(self->data + mark), alignment) - (uptr)self->data);
+    ASSERT(((const u8*)part >= (self->data + start)) && (size <= (usize)((self->data + self->used) - (const u8*)part)));
+    memory_move(self->data + start, part, size);
+    arena_end_set(self, start + size);
+    return self->data + start;
 }
