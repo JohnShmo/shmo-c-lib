@@ -312,11 +312,14 @@ An arena is a block of memory that gives its bytes in parts, from the start to t
 | `arena_get_free(arena)` | Gives the free bytes as a `span`, and does not take them |
 | `arena_get_mark(arena)` | Gives the mark of the free bytes |
 | `arena_reset(arena, mark)` | Makes free each part that the arena gave after the mark |
+| `arena_reset_keep(arena, mark, part, size, alignment)` | Makes free each part that the arena gave after the mark, but keeps the bytes of one result. It gives the new place of the result. |
 
 These rules apply:
 
 - Each byte of a part is zero. The arena sets the bytes when it gives the part. Thus a part after `arena_reset` is also zero.
-- A part from `arena_allocate_uninitialized` or `arena_allocate_array_uninitialized` does not get zero bytes. A byte can hold a value from an earlier part after `arena_reset`. Use these functions only for a part whose bytes the caller writes before it reads them. They do the same work as the other two functions, but they do not write the part.
+- A pointer into a part is not correct after `arena_reset` makes that part free. A debug build writes `ARENA_FREE_PATTERN` into the bytes of the part. Thus a test finds a use after the reset, because the old values are not there.
+- A function that needs memory for its work takes a mark, does the work, and calls `arena_reset_keep` with its result. The result moves to the mark, and the arena gets back the memory of the work.
+- A part from `arena_allocate_uninitialized` or `arena_allocate_array_uninitialized` does not get zero bytes. Such a byte can have each value. Use these functions only for a part whose bytes the caller writes before it reads them. They do the same work as the other two functions, but they do not write the part.
 - A part starts at the first free address that its alignment permits. The alignment must be a power of two. The padding comes from the address, so that the block itself can start at each address.
 - Two parts that have the alignment 1 and that follow each other are adjacent. Thus a function can write a text in parts, and the parts make one `string`. This rule also applies to a reserved arena, because its block is one range of addresses.
 - A part of zero bytes gives an address, and takes no bytes.
