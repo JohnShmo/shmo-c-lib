@@ -736,4 +736,13 @@ void __stosb(unsigned char* destination, unsigned char value, COMPILER_SIZE_TYPE
 
 #endif
 
+/* ---------------------------------------------------------------------------------------------
+ * Symbol names
+ * ------------------------------------------------------------------------------------------ */
+
+#if defined(SHMO_SYMBOL_NAMES)
+/* The build makes this file. It gives each function of the static libraries a symbol name with a prefix. */
+#include "shmo/symbol_names.h"
+#endif
+
 #endif
