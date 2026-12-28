@@ -54,14 +54,28 @@ The static libraries put the functions of shmo into the program. The program is 
 These rules apply:
 
 - Each static library defines the macro `SHMO_STATIC` for itself and for each program that links it. A function then has no mark for import or export. Refer to [Base layer](base-layer.md#exported-functions).
-- A program that links the static libraries exports no function. The helper functions and the stack probe function also have no export.
+- An image that links the static libraries exports no function of them. The helper functions and the stack probe function also have no export.
 - Only `shmo_start_static` has the objects that each Windows image needs. A program with the C runtime library gets them from the C runtime library.
 - On Windows, `shmo_static` gives `kernel32` to the program.
-- The code has fixed addresses on Linux. Thus a program with the C runtime library that links `shmo_static` is not position-independent.
-- On Linux, a program without the C runtime library has no interpreter: the linker gets `--no-dynamic-linker`. The kernel starts the program, and `platform_process_run` makes its thread-local block. Refer to [Platform layer](platform-layer.md#thread-local-objects-on-linux).
+- MSVC writes the name of a C runtime library into each object. The option `/Zl` keeps it out of the static libraries. Thus the program selects the form of the C runtime library, or uses none.
+- The code can go to each address. Thus an executable and a shared library can link the static libraries.
+- For Linux on 32-bit x86, the usual static libraries have fixed addresses. A second set is for shared libraries: `shmo_static_pic`, `shmo_runtime_static_pic`, and `shmo_start_static_pic`. `shmo_target_link` selects the set. On that processor, a program with the C runtime library that links `shmo_static` is not position-independent.
+- On Linux, a program without the C runtime library has no interpreter, unless it links a shared library: the linker gets `--no-dynamic-linker`. The kernel starts the program, and `platform_process_run` makes its thread-local block. Refer to [Platform layer](platform-layer.md#thread-local-objects-on-linux).
 - A GNU linker reads each static library one time. The start library has objects that the other two need on Windows. Thus `shmo_target_link` gives the three libraries to such a linker as one group.
 
 On Windows, the files are `shmo_static.lib`, `shmo_runtime_static.lib`, and `shmo_start_static.lib`. GCC writes `libshmo_static.a` and the two others in the same form. On Linux, the files are `libshmo_static.a`, `libshmo_runtime_static.a`, and `libshmo_start_static.a`.
+
+### A shared library with its own copy
+
+A shared library can link the static libraries. It then has a copy of shmo of its own. It needs no library of shmo when it runs, and it has no entry point. A program with the C runtime library and a program without it can use such a library.
+
+These rules apply:
+
+- Each copy of shmo in a process has its own error code for each thread.
+- On Windows, each copy keeps the rest of a line that the console gave. Read the console with one copy only.
+- The program can link the library, or it can load the library while it runs.
+- On Linux, the copy finds the environment of the process with no start code. Refer to [Platform layer](platform-layer.md#environment-on-linux).
+- On Windows, the library with thread-local objects gets their directory from `shmo_start_static`. The linker gets `/NOENTRY`.
 
 ### The prefix of the symbols
 
@@ -76,7 +90,9 @@ The symbol of the function `io_write` is then `tool_io_write`. These rules apply
 
 - The default value is empty: each symbol has the name of its function.
 - The prefix must be the start of a C name. It has letters, digits, and `_`, and it does not start with a digit.
-- The shared libraries keep their names.
+- The shared libraries `shmo` and `shmo_runtime` keep their names.
+- The option `SHMO_SHARED_SYMBOL_PREFIX` adds a second set of shared libraries whose symbols have a prefix: `shmo_prefixed`, `shmo_runtime_prefixed`, and `shmo_start_prefixed`. With the empty default value, the build has no such set.
+- On Linux, the dynamic loader can give a call in a shared library to a function of the program that has the same name. The second set has no such names.
 - The source code of the library and of its programs does not change. A program that includes the headers of shmo calls `io_write`.
 - The entry point also gets the prefix: `tool_platform_process_start`. `shmo_target_link` gives its name to the linker.
 - The functions that the C compiler calls keep their names. Examples are `memcpy`, the helper functions for 64-bit integers, and the stack probe function.
@@ -88,7 +104,7 @@ The configure step reads the headers of shmo. For each function that a header de
 #define io_write tool_io_write
 ```
 
-The static libraries define the macro `SHMO_SYMBOL_NAMES` for themselves and for each program that links them. `compiler.h` then includes the file. The assembler files include `compiler.h` also.
+Each set with a prefix defines the macro `SHMO_SYMBOL_NAMES` for itself and for each program that links it. `compiler.h` then includes the file. The assembler files include `compiler.h` also.
 
 To add a function to a header, write its name on the first line of the declaration. The configure step stops if a line has no name. `SHMO_INTERNAL_FUNCTIONS` in `CMakeLists.txt` has the functions with external linkage that no header declares. The test `symbol_names_have_prefix` finds a function that is absent from the two lists.
 
@@ -111,8 +127,10 @@ shmo_target_link(tool)
 | `shmo_target_link(target)` | Links `shmo`, `shmo_runtime`, and `shmo_start` to the target, and gives the target the build rules of an image without the C runtime library |
 | `shmo_target_link(target C_RUNTIME)` | Links only `shmo` to the target. The target uses the C runtime library. |
 | `shmo_target_link(target STATIC)` | Links the three static libraries to the target, and gives it the build rules of an image without the C runtime library |
-| `shmo_target_link(target STATIC C_RUNTIME)` | Links only `shmo_static` to the target. The target uses the C runtime library. On Linux, the target is not position-independent. |
-| `shmo_target_link(target STATIC VARIANT _names)` | Links the static libraries whose names end with `_names`. The tests of shmo use it. `C_RUNTIME` is correct also. |
+| `shmo_target_link(target STATIC C_RUNTIME)` | Links only `shmo_static` to the target. The target uses the C runtime library. |
+| `shmo_target_link(target STATIC LOADER)` | The same as `STATIC`, for an executable that also links a shared library. On Linux, the dynamic loader starts it. |
+| `shmo_target_link(target VARIANT _prefixed)` | Links the set of libraries whose names end with `_prefixed`. `C_RUNTIME` is correct also. |
+| `shmo_target_link(target STATIC VARIANT _names)` | The same for static libraries. The tests of shmo have a set `_names` of each kind. |
 | `shmo_target_rules(target)` | Gives the target the build rules of an image without the C runtime library, and links no library |
 | `shmo_target_rules(target prefix)` | The same rules for a target that links static libraries whose symbols have the prefix |
 
@@ -207,8 +225,13 @@ The check script does these three steps for each available preset with one comma
 | `thread_storage_passes`, `thread_storage_static_passes`, `thread_storage_odd_static_passes` | Run `shmo_thread_storage_test` and its two static programs. The thread-local objects of these programs need an alignment of 4 bytes only. One static program has a thread-local block whose size is not a multiple of 8 bytes. |
 | `c_runtime_static_program_passes` | Runs `shmo_c_runtime_test` with `shmo_static` |
 | `symbol_names_pass` | Runs `shmo_symbol_names_test`. The program has a function of its own for each function of the library, and it links static libraries with a prefix. |
+| `symbol_names_shared_pass` | Runs the same program with shared libraries that have the prefix |
 | `symbol_names_have_prefix` | Lists the symbols of these static libraries, and examines the start of each one. A build with no program for this list does not have the test. |
 | `c_runtime_names_program_passes` | Runs `shmo_c_runtime_test` with `shmo_static` and a prefix |
+| `image_library_passes` | Runs `shmo_image_test` without the C runtime library. It links `shmo_image_library`, a shared library that has its own copy of shmo. |
+| `image_library_c_runtime_passes`, `image_library_load_passes` | Run the same checks in two programs with the C runtime library. One links the library, and one loads it while it runs. A second thread has its own error code. |
+| `static_libraries_name_no_library` | Reads each static library, and makes sure that no object names a default library. Only a build for Windows has it. |
+| `mixed_compilers_pass`, `mixed_compilers_static_pass`, `mixed_compilers_names_pass` | Compile `base_test.c` with MSVC, link it with the libraries that Clang made, and run it. Only a build with Clang for 32-bit x86 on Windows has them. Make its build files in the prompt of Visual Studio, because the tests need `cl` and the variable `LIB`. |
 | `child_functions_pass`, `child_streams_inherited` | Run `shmo_child_test`. Refer to [Platform layer](platform-layer.md#tests-of-other-programs). |
 | `arguments_<name>_pass` | Starts `shmo_argument_test` with arguments, and tells it which arguments to expect |
 | `arguments_<name>_fail` | Makes sure that `shmo_argument_test` finds an argument that is not correct |

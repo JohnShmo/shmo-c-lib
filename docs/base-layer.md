@@ -26,6 +26,7 @@ In this document, "the compiler" is the C compiler.
 | `src/runtime_float.c` | The remainder of a floating-point division |
 | `src/runtime_arm32.S` | The helper functions for 32-bit ARM that C cannot express |
 | `src/runtime_msvc_x86.asm` | The helper functions and the stack probe function for MSVC on 32-bit x86 |
+| `src/runtime_msvc_x86.S` | The same helper functions for Clang |
 | `src/runtime_windows_x64.S`, `src/runtime_windows_msvc_x64.asm`, `src/runtime_windows_x86.S`, `src/runtime_windows_arm64.S` | The stack probe function for the other compilers and processors on Windows |
 | `src/image_windows_float.c` | The object `_fltused` of a Windows image |
 | `tests/test.h` | The parts that the test programs use |
@@ -63,13 +64,13 @@ A shared library exports only the functions of its interface and the functions t
 | `SHMO_RUNTIME_API` | `runtime.h` | `shmo_runtime` | `COMPILER_EXPORT` | `COMPILER_IMPORT` |
 | `COMPILER_RUNTIME_EXPORT` | `compiler.h` | `shmo_runtime` | `COMPILER_EXPORT` | Empty |
 
-The macro `SHMO_STATIC` makes each mark of the table empty. Each static library defines it for itself and for each program that links it. Refer to [Build](build.md#static-libraries).
+The macro `SHMO_STATIC` makes the mark of the runtime functions empty, and the two others `COMPILER_HIDDEN`. Each static library defines it for itself and for each program that links it. Refer to [Build](build.md#static-libraries).
 
-The macro `SHMO_SYMBOL_NAMES` tells `compiler.h` to include `shmo/symbol_names.h`. That file gives each function of the static libraries a symbol name with a prefix. Refer to [The prefix of the symbols](build.md#the-prefix-of-the-symbols).
+The macro `SHMO_SYMBOL_NAMES` tells `compiler.h` to include `shmo/symbol_names.h`. That file gives each function of a set of libraries a symbol name with a prefix. Refer to [The prefix of the symbols](build.md#the-prefix-of-the-symbols).
 
 The build of `shmo` defines the macro `SHMO_BUILD`. The build of `shmo_runtime` defines the macro `SHMO_RUNTIME_BUILD`. `SHMO_API` marks the functions of `shmo`. `SHMO_RUNTIME_API` marks the functions of `runtime.h`. `COMPILER_RUNTIME_EXPORT` marks the four runtime functions. Refer to [Runtime functions](#runtime-functions).
 
-`runtime.c` marks each helper function with `COMPILER_HELPER_EXPORT`. That macro is `COMPILER_EXPORT` in the build of `shmo_runtime`, and empty with `SHMO_STATIC`. The helper functions of the Microsoft runtime for Clang are the exception: `COMPILER_HELPER_MSVC_ALIAS` exports them. With `SHMO_STATIC`, it gives only the other name. The assembly files of the stack probe function export it only without `SHMO_STATIC`. The build of the runtime library is the only build that contains `runtime.c`.
+`runtime.c` marks each helper function with `COMPILER_HELPER_EXPORT`. That macro is `COMPILER_EXPORT` in the build of `shmo_runtime`, and empty with `SHMO_STATIC`. The assembly files export their functions only without `SHMO_STATIC`. The build of the runtime library is the only build that contains `runtime.c`.
 
 ## Platform facts
 
@@ -239,11 +240,11 @@ The name of a `STATIC_ASSERT` is an identifier that tells what the assertion exa
 | `COMPILER_RUNTIME_EXPORT` | Marks the declarations of the four runtime functions for export in the build of the runtime library |
 | `COMPILER_EXPORT` | Puts a function in the symbol table of the shared library that defines it |
 | `COMPILER_IMPORT` | Declares a function that a different shared library defines |
+| `COMPILER_HIDDEN` | Marks a function of a static library. The function stays in the image that links the library. |
 | `COMPILER_HAS_MAIN_START` | A fact macro. The value is 1 if the compiler adds a call at the start of the function `main`. |
 | `COMPILER_MAIN_START` | The name of the function that such a compiler calls at the start of `main`. The start library defines the function. |
-| `COMPILER_HELPER_GNU(name)`, `COMPILER_HELPER_ARM(name)`, `COMPILER_HELPER_MSVC(name)` | Give the name of a helper function of one family |
-| `COMPILER_HELPER_ARM_CALL`, `COMPILER_HELPER_MSVC_CALL` | Mark a helper function that has a special rule for its arguments |
-| `COMPILER_HELPER_MSVC_ALIAS(name, size)` | Gives a helper function the name that the compiler calls, and exports the function with that name |
+| `COMPILER_HELPER_GNU(name)`, `COMPILER_HELPER_ARM(name)` | Give the name of a helper function of one family |
+| `COMPILER_HELPER_ARM_CALL` | Marks a helper function that has a special rule for its arguments |
 | `COMPILER_THREAD_LOCAL` | Marks an object that has one copy for each thread. Use `THREAD_LOCAL` in source code. |
 | `COMPILER_HAS_THREAD_LOCAL` | A fact macro. The value is 1 if the compiler can make thread-local objects. |
 | `COMPILER_SECTION(name)` | Puts an object in the section of the object file that has this name |
@@ -525,7 +526,7 @@ Each family of compilers has its own names and its own rules for the helper func
 | --- | --- | --- | --- |
 | `COMPILER_HELPERS_GNU` | The GCC runtime. `__udivdi3` is an example. | Clang and GCC for a 32-bit processor that is not ARM | `runtime.c` |
 | `COMPILER_HELPERS_ARM` | The ARM run-time ABI. `__aeabi_uldivmod` is an example. | Clang and GCC for 32-bit ARM | `runtime.c` and `runtime_arm32.S` |
-| `COMPILER_HELPERS_MSVC` | The Microsoft runtime. `_alldiv` is an example. | MSVC and Clang for 32-bit x86 on Windows | `runtime_msvc_x86.asm` for MSVC, and `runtime.c` for Clang |
+| `COMPILER_HELPERS_MSVC` | The Microsoft runtime. `_alldiv` is an example. | MSVC and Clang for 32-bit x86 on Windows | `runtime_msvc_x86.asm` for MSVC, and `runtime_msvc_x86.S` for Clang |
 
 On a 64-bit processor, each of these fact macros has the value 0, and the runtime library defines no helper functions.
 
@@ -561,10 +562,11 @@ These rules apply:
 
 A C source file contains no assembly instructions. Assembly instructions are in assembly files, and the build puts these files into the libraries.
 
-Some helper functions get or give values in registers that a C function cannot use for that purpose. These functions are in two assembly files:
+Some helper functions get or give values in registers that a C function cannot use for that purpose. These functions are in three assembly files:
 
 - `runtime_arm32.S` defines the two division functions of the ARM run-time ABI that give two 64-bit results. Each function calls a function of `runtime.c`.
 - `runtime_msvc_x86.asm` defines the helper functions for MSVC. MSVC expects that a helper function changes only a small set of registers. Thus these functions call no C function.
+- `runtime_msvc_x86.S` has the same instructions for the assembler of Clang. Clang calls four of the functions, and MSVC calls each of them. Thus a program that MSVC compiles can link the libraries that Clang makes. Change the two files together.
 
 The stack probe functions and the symbol `__tls_array` are also in assembly files.
 

@@ -257,7 +257,7 @@ typedef double f64;
 
 #if defined(SHMO_STATIC)
 /** Marks a function of the interface. A static library and its program define `SHMO_STATIC`, and export nothing. */
-#define SHMO_API
+#define SHMO_API COMPILER_HIDDEN
 #elif defined(SHMO_BUILD)
 /** Marks a function of the interface. The build of the library defines `SHMO_BUILD`. */
 #define SHMO_API COMPILER_EXPORT

@@ -637,14 +637,17 @@ On RISC-V, the start code of the C runtime library sets the global pointer regis
 
 ### Environment on Linux
 
-`platform_get_environment` looks for the name in a list of C strings of the form `NAME=value`. A null pointer follows the last string. The list comes from one of two sources:
+`platform_get_environment` looks for the name in a list of C strings of the form `NAME=value`. A null pointer follows the last string. The list comes from one of three sources:
 
-| Process | Source of the list |
+| Code | Source of the list |
 | --- | --- |
-| Without the C runtime library | The pointers after the arguments on the first stack. `platform_process_run` keeps their address. |
-| With the C runtime library | The object `environ` of the C runtime library |
+| In a process with the C runtime library | The object `environ` of the C runtime library |
+| After `platform_process_run` of the same copy of shmo | The pointers after the arguments on the first stack. The function keeps their address. |
+| Each other code | The file `/proc/self/environ` of the kernel |
 
 `platform_linux.c` declares `environ` with `COMPILER_WEAK`. If no image of the process defines `environ`, its address is `NULL`. The function then uses the list from the first stack.
+
+The last row is for a shared library that has its own copy of shmo, in a program without the C runtime library. The program starts its own copy, and the copy of the library has no start. The function then reads the file at each call, and gives the memory back. Thus the threads of the process share no state. If the process has no such file, the environment is empty.
 
 The C runtime library changes `environ` when the program sets a variable. `platform_get_environment` reads `environ` at each call. Thus it gives the value that the program set.
 
@@ -671,6 +674,8 @@ A program that links the static libraries without the C runtime library has no i
 The thread pointer has the alignment of the segment, and the alignment of a pointer at least. On x64 and 32-bit x86, the block starts below the thread pointer. The distance is the size of the segment as a multiple of the alignment of the segment. The linker calculates the offsets of the objects with the same number. The function reads no thread-local object, thus it does not set the error code. If it cannot make the block, the process stops with the exit status 127.
 
 The library uses the initial-exec model of thread-local storage. The build gives the option `-ftls-model=initial-exec` to the C compiler. The code reads a thread-local object at an offset from the thread pointer. The dynamic loader writes that offset into the library when it loads the library. Thus the code makes no call to the dynamic loader.
+
+The static libraries use the same model. In a program with no dynamic loader, the linker writes the offsets.
 
 For some 32-bit ARM processors, the C compiler calls the function `__aeabi_read_tp` to read the thread pointer. The C runtime library usually supplies that function. `platform_linux_arm32.S` defines it as a hidden symbol for the code of the library. `start_linux_arm32.S` defines a second hidden copy for the code of the executable, because a hidden symbol of the shared library is not visible to it. That copy is a weak symbol: in a program that links the static libraries, the copy of the library replaces it. The function continues in a function that the kernel supplies at a constant address.
 
@@ -739,7 +744,7 @@ A process can have a closed standard stream, for example when it is a service. T
 - `platform_child_wait` cannot stop after a time. It waits until the child stops.
 - On Linux, the dynamic loader or `platform_process_run` makes the thread-local block of the first thread only. A function that starts a thread without the C runtime library must make the block for that thread.
 - On a Windows computer, only x64 runs the code that makes the thread-local block of a static program. The other processors compile it.
-- On Linux, the initial-exec model is for a library that the dynamic loader loads when the process starts. A program that loads the library later, for example with `dlopen`, can fail.
+- On Linux, a program can load a library later, for example with `dlopen`. The dynamic loader has only a small block for the thread-local objects of such libraries. shmo needs 4 bytes of it. If other libraries use the complete block, the load fails.
 - On Windows, the system can refuse a path of more than 259 characters.
 - On a Windows computer, the presets build and test the Linux code for x64 only. The builds for the other processors compile, but no test examines their system call numbers at run time. Refer to [Build](build.md).
 - WSL 1 is not a Linux kernel. A function that passes the tests in WSL 1 can fail on a Linux kernel.

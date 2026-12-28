@@ -49,6 +49,9 @@ set(SHMO_STATIC_SYMBOL_PREFIX "" CACHE STRING "The prefix of the symbols of the 
 # The option /GS- removes the buffer security check of MSVC. That check calls the C runtime
 # library. On Windows, a stack frame of one page or more calls the stack probe function, which
 # the image imports from shmo_runtime.
+#
+# The option /Zl keeps the name of a C runtime library out of the objects of a static library. The
+# program that links the library selects the form of the C runtime library, or uses none.
 function(shmo_target_rules target)
     set(start platform_process_start)
     if(ARGC GREATER 1)
@@ -64,11 +67,19 @@ function(shmo_target_rules target)
 
     if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:/GS->")
+        if(type STREQUAL "STATIC_LIBRARY")
+            target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:/Zl>")
+        endif()
     else()
         target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-ffreestanding;-fno-stack-protector>")
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT type STREQUAL "SHARED_LIBRARY")
-            # The code of an executable has fixed addresses. A static library goes into an executable.
+        get_target_property(fixed ${target} SHMO_FIXED_ADDRESSES)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (type STREQUAL "EXECUTABLE" OR fixed))
+            # The code of an executable has fixed addresses.
             target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-fno-pie>")
+        elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND type STREQUAL "STATIC_LIBRARY")
+            # The code can go into a shared library, and it reads its thread-local objects without a call
+            # to the dynamic loader. Thus it can also go into a program that has no dynamic loader.
+            target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-fPIC;-ftls-model=initial-exec>")
         endif()
     endif()
 
@@ -132,18 +143,32 @@ endfunction()
 # library shmo.
 #
 # With STATIC, the target gets the static libraries in place of the shared libraries, and needs no
-# library of shmo when it runs. With C_RUNTIME, it gets only shmo_static. On Linux, it is then not
-# position-independent, because the code of the static libraries has fixed addresses.
+# library of shmo when it runs. With C_RUNTIME, it gets only shmo_static.
 #
-# With STATIC, the option VARIANT gives the end of the names of the static libraries. The tests of
-# shmo use it for static libraries with a prefix of their own.
+# The target can be a shared library. It then has a copy of shmo of its own, and it exports no
+# function of shmo.
+#
+# With STATIC, the option LOADER is for an executable that also links a shared library. On Linux, the
+# dynamic loader then starts it.
+#
+# The option VARIANT gives the end of the names of the libraries: a set whose symbols have a prefix.
 function(shmo_target_link target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "C_RUNTIME;STATIC" "VARIANT" "")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "C_RUNTIME;STATIC;LOADER" "VARIANT" "")
+    get_target_property(type ${target} TYPE)
+    # The end of the names of the static libraries whose code can go to each address, if the usual ones cannot.
+    if(arg_STATIC AND TARGET shmo_static${arg_VARIANT}_pic)
+        set(fixed TRUE)
+        if(type STREQUAL "SHARED_LIBRARY")
+            string(APPEND arg_VARIANT _pic)
+        endif()
+    else()
+        set(fixed FALSE)
+    endif()
     set_target_properties(${target} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     if(arg_STATIC)
         if(arg_C_RUNTIME)
             target_link_libraries(${target} PRIVATE shmo_static${arg_VARIANT})
-            if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            if(fixed AND type STREQUAL "EXECUTABLE")
                 set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE OFF)
                 target_link_options(${target} PRIVATE -no-pie)
             endif()
@@ -160,14 +185,14 @@ function(shmo_target_link target)
             list(JOIN libraries "," libraries)
             target_link_libraries(${target} PRIVATE "$<LINK_GROUP:RESCAN,${libraries}>")
         endif()
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND type STREQUAL "EXECUTABLE" AND NOT arg_LOADER)
             # The program has no interpreter. The kernel starts it, and the start code of shmo makes its
             # thread-local block.
             target_link_options(${target} PRIVATE LINKER:--no-dynamic-linker)
         endif()
         return()
     endif()
-    target_link_libraries(${target} PRIVATE shmo)
+    target_link_libraries(${target} PRIVATE shmo${arg_VARIANT})
     if(arg_C_RUNTIME)
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             set_target_properties(${target} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")
@@ -176,6 +201,7 @@ function(shmo_target_link target)
         endif()
         return()
     endif()
-    shmo_target_rules(${target})
-    target_link_libraries(${target} PRIVATE shmo_start shmo_runtime)
+    get_property(prefix TARGET shmo_start${arg_VARIANT} PROPERTY SHMO_SYMBOL_PREFIX)
+    shmo_target_rules(${target} "${prefix}")
+    target_link_libraries(${target} PRIVATE shmo_start${arg_VARIANT} shmo_runtime${arg_VARIANT})
 endfunction()
