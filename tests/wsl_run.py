@@ -18,8 +18,11 @@ give each test a stream that stays open, and the script must not wait for its
 end.
 
 A computer with little free memory can refuse the start of a program, and WSL
-can lose its connection. Such a result is not a result of the program, thus the
-script starts the program again. It shows the output of the last start only.
+can lose its connection. WSL can also lose the end of a long output, although
+the program ends with no failure. Such a result is not a result of the program,
+thus the script starts the program again. It shows the output of the last start
+only. The shell writes a mark after the last byte of each output stream, and a
+stream with no mark is not complete. The script removes the marks.
 
 Refer to docs/build.md.
 """
@@ -40,6 +43,15 @@ START_COUNT = 5
 
 # The exit status and the end of the message of the shell when the system refuses the start of a program.
 START_REFUSALS = ((126, b": Invalid argument"), (2, b": Cannot fork"))
+
+# The shell writes this mark after the last byte of each output stream, and it keeps the exit status of the program.
+END_TEXT = "wsl_run.py: end"
+END_MARK = b"\0" + END_TEXT.encode("ascii") + b"\0"
+END_COMMANDS = f"""status=$?
+printf '\\000{END_TEXT}\\000'
+printf '\\000{END_TEXT}\\000' >&2
+exit $status
+"""
 
 # The exit status of wsl.exe for an error of its own, and a part of its message, which is UTF-16 text.
 WSL_EXIT_FAILED = 0xFFFFFFFF
@@ -67,6 +79,11 @@ def start_failed(status: int, output: bytes, error: bytes) -> bool:
         status == refused and lines[0].endswith(end) for refused, end in START_REFUSALS)
 
 
+def output_lost(status: int, output: bytes, error: bytes) -> bool:
+    """Tell if WSL lost the end of an output stream. A script that stops before the program writes no mark."""
+    return status != EXIT_STOPPED and not (output.endswith(END_MARK) and error.endswith(END_MARK))
+
+
 def stream_write(stream, data: bytes) -> None:
     """Write bytes to a standard stream of the script, if it has the stream."""
     if stream is not None:
@@ -75,14 +92,21 @@ def stream_write(stream, data: bytes) -> None:
 
 
 def shell_run(wsl: str, script: bytes) -> int:
-    """Run a script in the shell, and return its exit status. A start that failed occurs again."""
+    """Run a script in the shell, and return its exit status. A start that failed occurs again, and so does a start
+    whose output is not complete."""
     for count in range(1, START_COUNT + 1):
         result = subprocess.run([wsl, "--exec", "/bin/sh", "-s"], input=script, capture_output=True)
-        if count == START_COUNT or not start_failed(result.returncode, result.stdout, result.stderr):
+        output = result.stdout.removesuffix(END_MARK)
+        error = result.stderr.removesuffix(END_MARK)
+        lost = output_lost(result.returncode, result.stdout, result.stderr)
+        if count == START_COUNT or not (lost or start_failed(result.returncode, output, error)):
             break
         time.sleep(count)
-    stream_write(sys.stdout, result.stdout)
-    stream_write(sys.stderr, result.stderr)
+    stream_write(sys.stdout, output)
+    stream_write(sys.stderr, error)
+    if lost and result.returncode == 0:
+        print("wsl_run.py stopped: WSL lost the end of the output at each start.", file=sys.stderr)
+        return EXIT_STOPPED
     return result.returncode
 
 
@@ -110,7 +134,7 @@ def main() -> int:
     if input_file is not None:
         path = shell_word(input_file.replace("\\", "/"))
         command = f"input=$(wslpath -u {path}) || exit {EXIT_STOPPED}\n{command} < \"$input\""
-    script = f"program=$(wslpath -u {program}) || exit {EXIT_STOPPED}\n{command}\n"
+    script = f"program=$(wslpath -u {program}) || exit {EXIT_STOPPED}\n{command}\n{END_COMMANDS}"
     try:
         data = script.encode("utf-8")
     except UnicodeEncodeError:
