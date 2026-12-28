@@ -19,6 +19,9 @@
         .text
 
         .globl  __aeabi_uldivmod
+#if defined(SHMO_STATIC)
+        .hidden __aeabi_uldivmod
+#endif
         .type   __aeabi_uldivmod, %function
 __aeabi_uldivmod:
         push    {r4, lr}
@@ -33,6 +36,9 @@ __aeabi_uldivmod:
         .size   __aeabi_uldivmod, . - __aeabi_uldivmod
 
         .globl  __aeabi_ldivmod
+#if defined(SHMO_STATIC)
+        .hidden __aeabi_ldivmod
+#endif
         .type   __aeabi_ldivmod, %function
 __aeabi_ldivmod:
         push    {r4, lr}

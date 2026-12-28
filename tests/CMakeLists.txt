@@ -175,6 +175,14 @@ shmo_target_link(shmo_symbol_names_test STATIC VARIANT _names)
 target_include_directories(shmo_symbol_names_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/symbol_names")
 target_compile_options(shmo_symbol_names_test PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
 add_test(NAME symbol_names_pass COMMAND shmo_symbol_names_test)
+# The same program with shared libraries whose symbols have the prefix.
+shmo_add_shared_libraries(_names names_)
+add_executable(shmo_symbol_names_shared_test symbol_names_test.c
+    "${CMAKE_CURRENT_BINARY_DIR}/symbol_names/symbol_names_own.c")
+shmo_target_link(shmo_symbol_names_shared_test VARIANT _names)
+target_include_directories(shmo_symbol_names_shared_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/symbol_names")
+target_compile_options(shmo_symbol_names_shared_test PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+add_test(NAME symbol_names_shared_pass COMMAND shmo_symbol_names_shared_test)
 if(CMAKE_NM)
     add_test(NAME symbol_names_have_prefix COMMAND ${CMAKE_COMMAND}
         "-DNM=${CMAKE_NM}"
@@ -187,4 +195,81 @@ if(NOT CMAKE_CROSSCOMPILING)
     shmo_target_link(shmo_c_runtime_names_test STATIC C_RUNTIME VARIANT _names)
     target_compile_options(shmo_c_runtime_names_test PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
     add_test(NAME c_runtime_names_program_passes COMMAND shmo_c_runtime_names_test "a b" "é")
+endif()
+
+# A shared library that has a copy of shmo of its own, and the programs that use it. One program does not use the C
+# runtime library. One uses it, and one loads the library while it runs.
+add_library(shmo_image_library SHARED image_library.c)
+shmo_target_link(shmo_image_library STATIC)
+set_target_properties(shmo_image_library PROPERTIES DEFINE_SYMBOL IMAGE_LIBRARY_BUILD C_VISIBILITY_PRESET hidden)
+target_compile_options(shmo_image_library PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+
+add_executable(shmo_image_test image_test.c)
+shmo_target_link(shmo_image_test STATIC LOADER)
+target_link_libraries(shmo_image_test PRIVATE shmo_image_library)
+target_compile_options(shmo_image_test PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+add_test(NAME image_library_passes COMMAND shmo_image_test)
+
+if(NOT CMAKE_CROSSCOMPILING)
+    set(THREADS_PREFER_PTHREAD_FLAG ON)
+    find_package(Threads REQUIRED)
+    foreach(form link load)
+        add_executable(shmo_image_c_runtime_${form}_test image_test.c)
+        shmo_target_link(shmo_image_c_runtime_${form}_test STATIC C_RUNTIME)
+        target_link_libraries(shmo_image_c_runtime_${form}_test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+        target_compile_definitions(shmo_image_c_runtime_${form}_test PRIVATE TEST_C_RUNTIME)
+        target_compile_options(shmo_image_c_runtime_${form}_test PRIVATE "$<$<COMPILE_LANGUAGE:C>:${SHMO_WARNING_OPTIONS}>")
+        if(WIN32)
+            target_link_libraries(shmo_image_c_runtime_${form}_test PRIVATE kernel32)
+        endif()
+    endforeach()
+    target_link_libraries(shmo_image_c_runtime_link_test PRIVATE shmo_image_library)
+    target_compile_definitions(shmo_image_c_runtime_load_test PRIVATE TEST_LOAD)
+    add_dependencies(shmo_image_c_runtime_load_test shmo_image_library)
+    add_test(NAME image_library_c_runtime_passes COMMAND shmo_image_c_runtime_link_test)
+    add_test(NAME image_library_load_passes COMMAND shmo_image_c_runtime_load_test $<TARGET_FILE:shmo_image_library>)
+endif()
+
+# A static library names no C runtime library: the program selects it.
+if(WIN32)
+    set(static_libraries shmo_start shmo_start_static shmo_static shmo_runtime_static
+        shmo_start_names shmo_start_static_names shmo_static_names shmo_runtime_static_names)
+    list(TRANSFORM static_libraries REPLACE "(.+)" "$<TARGET_FILE:\\1>")
+    string(JOIN "|" static_libraries ${static_libraries})
+    add_test(NAME static_libraries_name_no_library COMMAND ${CMAKE_COMMAND}
+        "-DFILES=${static_libraries}"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/default_libraries.cmake)
+endif()
+
+# On 32-bit x86, the C compiler of Microsoft calls more helper functions than Clang does. A program that it compiles
+# must link the libraries that Clang makes. The test needs the two compilers: the prompt of Visual Studio has them.
+if(WIN32 AND NOT MINGW AND CMAKE_C_COMPILER_ID MATCHES "Clang" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+    find_program(SHMO_MICROSOFT_COMPILER cl DOC "The C compiler of Microsoft for 32-bit x86, for a test.")
+    # The linker of Microsoft finds the libraries of the system with this variable. A test can run without the prompt.
+    set(SHMO_MICROSOFT_LIBRARIES "$ENV{LIB}" CACHE STRING "The variable LIB of the prompt of Visual Studio, for a test.")
+    # Adds the test for the set of libraries that starts with this start library.
+    function(shmo_add_mixed_test test start)
+        list(TRANSFORM ARGN REPLACE "(.+)" "$<TARGET_LINKER_FILE:\\1>" OUTPUT_VARIABLE libraries)
+        string(JOIN "|" libraries $<TARGET_LINKER_FILE:${start}> ${libraries})
+        get_property(prefix TARGET ${start} PROPERTY SHMO_SYMBOL_PREFIX)
+        string(REPLACE ";" "|" system "${SHMO_MICROSOFT_LIBRARIES}")
+        add_test(NAME ${test} COMMAND ${CMAKE_COMMAND}
+            "-DCL=${SHMO_MICROSOFT_COMPILER}"
+            "-DSYSTEM=${system}"
+            -DNAME=${test}
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/base_test.c
+            "-DINCLUDES=$<JOIN:$<TARGET_PROPERTY:${start},INTERFACE_INCLUDE_DIRECTORIES>,|>"
+            "-DDEFINITIONS=$<JOIN:$<TARGET_PROPERTY:${start},INTERFACE_COMPILE_DEFINITIONS>,|>"
+            "-DLIBRARIES=${libraries}"
+            "-DPREFIX=${prefix}"
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${test}
+            -DIMAGES=$<TARGET_FILE_DIR:shmo>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/mixed_compilers.cmake)
+    endfunction()
+    if(SHMO_MICROSOFT_COMPILER AND SHMO_MICROSOFT_LIBRARIES)
+        shmo_add_mixed_test(mixed_compilers_pass shmo_start shmo shmo_runtime)
+        shmo_add_mixed_test(mixed_compilers_static_pass shmo_start_static shmo_static shmo_runtime_static)
+        shmo_add_mixed_test(mixed_compilers_names_pass shmo_start_static_names shmo_static_names
+            shmo_runtime_static_names)
+    endif()
 endif()

@@ -497,6 +497,17 @@ __declspec(noreturn) void __fastfail(unsigned int code);
 #define COMPILER_IMPORT
 #endif
 
+#if !PLATFORM_OS_WINDOWS && (COMPILER_CLANG || COMPILER_GCC)
+/**
+ * Marks a function of a static library. The function stays in the image that links the library, thus a call to it
+ * needs no table of addresses.
+ */
+#define COMPILER_HIDDEN __attribute__((visibility("hidden")))
+#else
+/** Marks a function of a static library. A Windows image exports only a function with a mark. */
+#define COMPILER_HIDDEN
+#endif
+
 /* ---------------------------------------------------------------------------------------------
  * Runtime functions
  *
@@ -690,9 +701,6 @@ void __stosb(unsigned char* destination, unsigned char value, COMPILER_SIZE_TYPE
 /** Gives the name of a helper function of the ARM run-time ABI. */
 #define COMPILER_HELPER_ARM(Name) __aeabi_##Name
 
-/** Gives the name of a helper function of the Microsoft runtime for 32-bit x86. */
-#define COMPILER_HELPER_MSVC(Name) _##Name
-
 #if COMPILER_HELPERS_ARM
 /** Marks a helper function that gets and gives floating-point numbers in the integer registers. */
 #define COMPILER_HELPER_ARM_CALL __attribute__((pcs("aapcs")))
@@ -701,47 +709,12 @@ void __stosb(unsigned char* destination, unsigned char value, COMPILER_SIZE_TYPE
 #define COMPILER_HELPER_ARM_CALL
 #endif
 
-#if COMPILER_HELPERS_MSVC && COMPILER_CLANG
-
-/** Marks a helper function that removes its arguments from the stack before it returns. */
-#define COMPILER_HELPER_MSVC_CALL __attribute__((stdcall))
-
-/** Makes a pragma from the arguments of a macro. */
-#define COMPILER_HELPER_MSVC_PRAGMA(Text) _Pragma(#Text)
-
-/**
- * Gives a helper function the name that the compiler calls, and exports it with that name. The
- * name of a `stdcall` function in an object file ends with `@` and the size of its arguments.
- * The compiler calls the name without that end.
- *
- * @param name The name of the helper function without its first underscore.
- * @param size The number of bytes that the arguments use on the stack.
- */
-#if defined(SHMO_STATIC)
-#define COMPILER_HELPER_MSVC_ALIAS(Name, Size) \
-    COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/alternatename:__" #Name "=__" #Name "@" #Size))
-#else
-#define COMPILER_HELPER_MSVC_ALIAS(Name, Size)                                                    \
-    COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/alternatename:__" #Name "=__" #Name "@" #Size)) \
-    COMPILER_HELPER_MSVC_PRAGMA(comment(linker, "/export:__" #Name))
-#endif
-
-#else
-
-/** Only Clang defines helper functions of the Microsoft runtime in C. */
-#define COMPILER_HELPER_MSVC_CALL
-
-/** Only Clang defines helper functions of the Microsoft runtime in C. */
-#define COMPILER_HELPER_MSVC_ALIAS(Name, Size)
-
-#endif
-
 /* ---------------------------------------------------------------------------------------------
  * Symbol names
  * ------------------------------------------------------------------------------------------ */
 
 #if defined(SHMO_SYMBOL_NAMES)
-/* The build makes this file. It gives each function of the static libraries a symbol name with a prefix. */
+/* The build makes this file. It gives each function of a set of libraries a symbol name with a prefix. */
 #include "shmo/symbol_names.h"
 #endif
 

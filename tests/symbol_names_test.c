@@ -2,11 +2,14 @@
  * @file
  * A program with functions of its own that have the names of the functions of the library.
  *
- * The program links static libraries whose symbols have a prefix. The build reads the headers of the library, and it
+ * The program links a set of libraries whose symbols have a prefix: the static libraries, or in a second program the
+ * shared libraries. The build reads the headers of the library, and it
  * makes two files for this test. The file `symbol_names_own.c` defines one function for each function of the library.
  * That function has the same name and no prefix. The file `symbol_names_table.h` has a `SYMBOL_NAME` for each name.
  *
- * If a function of the library has no prefix, the program has two functions with one name. The linker reports it.
+ * If a function of a static library has no prefix, the program has two functions with one name. The linker reports it.
+ * If a function of a shared library has none, no tool reports it. The dynamic loader of Linux can then give the calls
+ * of the library to the function of the program, and the results are wrong.
  */
 
 #include "shmo/arena.h"
@@ -32,18 +35,17 @@ typedef void any_function(void);
 
 #define SYMBOL_NAME(Name) (any_function*)Name,
 
-/* The address of each function puts each part of the static libraries into the program. */
-static any_function* const FUNCTIONS[] = {
-#include "symbol_names_table.h"
-};
-
 static bool32 test_functions(void) {
-    any_function* const volatile* functions = FUNCTIONS;
+    /* The address of each function puts each part of the static libraries into the program. The address of a function
+     * of a shared library is no constant, thus the table is not static. */
+    any_function* const volatile functions[] = {
+#include "symbol_names_table.h"
+    };
 
-    for (usize index = 0; index < ARRAY_COUNT(FUNCTIONS); index += 1) {
+    for (usize index = 0; index < ARRAY_COUNT(functions); index += 1) {
         CHECK(functions[index] != NULL);
     }
-    CHECK((usize)own_functions_call() == ARRAY_COUNT(FUNCTIONS));
+    CHECK((usize)own_functions_call() == ARRAY_COUNT(functions));
     return TRUE;
 }
 

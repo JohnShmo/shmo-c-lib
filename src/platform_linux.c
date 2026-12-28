@@ -226,7 +226,8 @@ static bool32 linux_result_is_error(iptr result);
 static string linux_argument_storage[PLATFORM_ARGUMENT_COUNT_MAX];
 
 /* The environment of the process: C strings of the form `NAME=value` on the first stack, with a
- * null pointer after the last. `platform_process_run` sets it. */
+ * null pointer after the last. `platform_process_run` sets it. A shared library that has a copy of
+ * this code has no such start: refer to `linux_environment_open`. */
 static const char* const* linux_environment = NULL;
 
 /* The environment of the C library. It exists only in a process that uses the C library. Then
@@ -1270,8 +1271,11 @@ string platform_directory_read_in_arena(arena* memory, platform_directory direct
     usize size = platform_directory_read_size(directory);
     string name;
 
-    if ((state == NULL) || (size == PLATFORM_SIZE_INVALID) || state->finished) {
-        return linux_write_text_in_arena(memory, NULL, size);
+    if ((state == NULL) || (size == PLATFORM_SIZE_INVALID)) {
+        return string_make(NULL, 0);
+    }
+    if (state->finished) {
+        return linux_write_text_in_arena(memory, "", 0);
     }
     name = linux_write_text_in_arena(memory, linux_entry_name(state).data, size);
     if (name.data != NULL) {
@@ -1430,15 +1434,133 @@ string platform_get_working_directory_in_arena(arena* memory) {
     return linux_write_text_in_arena(memory, text, linux_read_working_directory(text));
 }
 
-/* Gives the environment of the process, or NULL if it has none. */
-static const char* const* linux_get_environment(void) {
-    return (&environ != NULL) ? (const char* const*)environ : linux_environment;
+/* The file in which the kernel gives the environment that the process got at its start. Each variable has a null byte
+ * after it. */
+static const char LINUX_ENVIRONMENT_PATH[] = "/proc/self/environ";
+
+/* The first size of the memory for the text of that file. */
+#define LINUX_ENVIRONMENT_SIZE 65536u
+
+/* The environment of the process: `count` entries. `block` is the memory of a text that the code read for it. */
+typedef struct linux_variables {
+    const char* const* entries;
+    usize count;
+    span block;
+} linux_variables;
+
+/* Gives the number of variables in an environment. */
+static usize linux_environment_count(const char* const* entries) {
+    usize count = 0;
+
+    while ((entries != NULL) && (entries[count] != NULL)) {
+        count += 1;
+    }
+    return count;
 }
 
-/* Finds the value of an environment variable. Gives a `string` that has `NULL` data on failure. */
-static string linux_find_variable(string name) {
-    const char* const* entries;
+/* Maps memory for the environment, and sets no error code. Gives a span that has `NULL` data on failure. */
+static span linux_environment_map(usize size) {
+    iptr result =
+        linux_system_call(LINUX_CALL_MEMORY_MAP, 0, (iptr)size, LINUX_MAP_READ_WRITE, LINUX_MAP_PRIVATE_NO_FILE, -1, 0);
 
+    return linux_result_is_error(result) ? memory_make_span(NULL, 0) : memory_make_span((void*)result, size);
+}
+
+static void linux_environment_unmap(span block) {
+    if (block.data != NULL) {
+        linux_system_call(LINUX_CALL_MEMORY_UNMAP, (iptr)block.data, (iptr)block.size, 0, 0, 0, 0);
+    }
+}
+
+/* Reads the file of the environment into new memory, with a null byte after its text. Gives the size of the text, or 0
+ * for no text and on failure. The block then has `NULL` data. */
+static usize linux_environment_read(span* block) {
+    iptr descriptor = linux_open(LINUX_ENVIRONMENT_PATH, LINUX_OPEN_READ);
+    usize size = 0;
+
+    *block = memory_make_span(NULL, 0);
+    if (linux_result_is_error(descriptor)) {
+        return 0;
+    }
+    *block = linux_environment_map(LINUX_ENVIRONMENT_SIZE);
+    while (block->data != NULL) {
+        /* The last byte stays zero: a text without a null byte at its end then has one. */
+        iptr result = linux_system_call(LINUX_CALL_READ, descriptor, (iptr)block->data + (iptr)size,
+                                        (iptr)(block->size - size - 1u), 0, 0, 0);
+
+        if (result > 0) {
+            size += (usize)result;
+        } else if (result != -LINUX_ERROR_INTERRUPTED) {
+            size = (result == 0) ? size : 0u;
+            break;
+        }
+        if (size == (block->size - 1u)) {
+            span larger = linux_environment_map(block->size * 2u);
+
+            if (larger.data != NULL) {
+                memory_copy(larger.data, block->data, size);
+            }
+            linux_environment_unmap(*block);
+            *block = larger;
+        }
+    }
+    linux_close(descriptor);
+    if ((size == 0) || (block->data == NULL)) {
+        linux_environment_unmap(*block);
+        *block = memory_make_span(NULL, 0);
+        return 0;
+    }
+    return size;
+}
+
+/*
+ * Gives the environment of the process. The code after `platform_process_run` has it, and so does the C library. An
+ * image with a copy of this code can have neither: a shared library in a program with no C library is an example. The
+ * function then reads the file of the kernel at each call. Thus the threads of the process share no state.
+ * `linux_environment_close` gives its memory back. With no file, the environment is empty. No error code changes.
+ */
+static linux_variables linux_environment_open(void) {
+    linux_variables variables;
+    span text;
+    usize size;
+    char** entries;
+
+    variables.entries = (&environ != NULL) ? (const char* const*)environ : linux_environment;
+    variables.block = memory_make_span(NULL, 0);
+    if ((variables.entries != NULL) || (&environ != NULL)) {
+        variables.count = linux_environment_count(variables.entries);
+        return variables;
+    }
+    variables.count = 0;
+    size = linux_environment_read(&text);
+    for (usize index = 0; index < size; index += 1) {
+        variables.count += (((const char*)text.data)[index] == '\0') ? 1u : 0u;
+    }
+    /* One entry more for a last variable with no null byte, and one for the null pointer. */
+    variables.block =
+        (size > 0) ? linux_environment_map(((variables.count + 2u) * sizeof(char*)) + size + 1u) : variables.block;
+    entries = (char**)variables.block.data;
+    if (entries != NULL) {
+        char* copy = (char*)(entries + variables.count + 2u);
+
+        memory_copy(copy, text.data, size);
+        variables.count = 0;
+        for (usize start = 0; start < size; start += string_from_terminated(copy + start).size + 1u) {
+            entries[variables.count] = copy + start;
+            variables.count += 1;
+        }
+    } else {
+        variables.count = 0;
+    }
+    variables.entries = (const char* const*)entries;
+    linux_environment_unmap(text);
+    return variables;
+}
+
+static void linux_environment_close(linux_variables variables) { linux_environment_unmap(variables.block); }
+
+/* Finds the value of an environment variable. Gives a `string` that has `NULL` data on failure. */
+static string linux_find_variable(const linux_variables* variables, string name) {
     if ((name.data == NULL) || (name.size == 0) || (name.size > PLATFORM_PATH_SIZE_MAX)) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_make(NULL, 0);
@@ -1449,16 +1571,13 @@ static string linux_find_variable(string name) {
             return string_make(NULL, 0);
         }
     }
-    entries = linux_get_environment();
-    if (entries != NULL) {
-        for (const char* const* entry = entries; *entry != NULL; entry += 1) {
-            string text = string_from_terminated(*entry);
-            string key;
-            string value;
+    for (usize index = 0; index < variables->count; index += 1) {
+        string text = string_from_terminated(variables->entries[index]);
+        string key;
+        string value;
 
-            if (string_cut(text, STRING_LITERAL("="), &key, &value) && string_match(key, name)) {
-                return value;
-            }
+        if (string_cut(text, STRING_LITERAL("="), &key, &value) && string_match(key, name)) {
+            return value;
         }
     }
     error_code_set(ERROR_CODE_VARIABLE_NOT_FOUND);
@@ -1466,34 +1585,43 @@ static string linux_find_variable(string name) {
 }
 
 usize platform_get_environment_size(string name) {
-    string value = linux_find_variable(name);
+    linux_variables variables = linux_environment_open();
+    string value = linux_find_variable(&variables, name);
+    usize size = (value.data == NULL) ? PLATFORM_SIZE_INVALID : value.size;
 
-    return (value.data == NULL) ? PLATFORM_SIZE_INVALID : value.size;
+    linux_environment_close(variables);
+    return size;
 }
 
 string platform_get_environment(span destination, string name) {
+    linux_variables variables;
     string value;
 
     if (destination.data == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return string_make(NULL, 0);
     }
-    value = linux_find_variable(name);
-    if (value.data == NULL) {
-        return value;
-    }
+    variables = linux_environment_open();
+    value = linux_find_variable(&variables, name);
     if (value.size > destination.size) {
         error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
-        return string_make(NULL, 0);
+        value = string_make(NULL, 0);
     }
-    memory_copy(destination.data, value.data, value.size);
-    return string_make((const char*)destination.data, value.size);
+    if (value.data != NULL) {
+        memory_copy(destination.data, value.data, value.size);
+        value.data = (const char*)destination.data;
+    }
+    linux_environment_close(variables);
+    return value;
 }
 
 string platform_get_environment_in_arena(arena* memory, string name) {
-    string value = linux_find_variable(name);
+    linux_variables variables = linux_environment_open();
+    string value = linux_find_variable(&variables, name);
 
-    return linux_write_text_in_arena(memory, value.data, (value.data != NULL) ? value.size : PLATFORM_SIZE_INVALID);
+    value = linux_write_text_in_arena(memory, value.data, (value.data != NULL) ? value.size : PLATFORM_SIZE_INVALID);
+    linux_environment_close(variables);
+    return value;
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1553,27 +1681,11 @@ static bool32 linux_path_is_program(const char* text) {
     return !linux_result_is_error(result) && (linux_path_kind(text) == PLATFORM_PATH_KIND_FILE);
 }
 
-/* Finds the executable file of a program. `text` has `PLATFORM_PATH_SIZE_MAX + 1` bytes and gets
- * the path with a terminator. Gives the size of the path, or `PLATFORM_SIZE_INVALID` on failure. */
-static usize linux_find_program(char* text, string name) {
-    string directories;
+/* Finds the executable file of a program in a list of directories, which have `:` between them. `text` gets the path.
+ * Gives the size of the path, or `PLATFORM_SIZE_INVALID` on failure. */
+static usize linux_find_program_in(char* text, string name, string directories) {
     usize start = 0;
 
-    if (!linux_path_convert(text, name)) {
-        return PLATFORM_SIZE_INVALID;
-    }
-    if (string_find(name, STRING_LITERAL("/")) != STRING_INDEX_NONE) {
-        if (linux_path_kind(text) != PLATFORM_PATH_KIND_FILE) {
-            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
-            return PLATFORM_SIZE_INVALID;
-        }
-        return name.size;
-    }
-    directories = linux_find_variable(STRING_LITERAL("PATH"));
-    if (directories.data == NULL) {
-        error_code_set(ERROR_CODE_FILE_NOT_FOUND);
-        return PLATFORM_SIZE_INVALID;
-    }
     while (start <= directories.size) {
         usize end = start;
         string directory;
@@ -1598,6 +1710,35 @@ static usize linux_find_program(char* text, string name) {
     }
     error_code_set(ERROR_CODE_FILE_NOT_FOUND);
     return PLATFORM_SIZE_INVALID;
+}
+
+/* Finds the executable file of a program. `text` has `PLATFORM_PATH_SIZE_MAX + 1` bytes and gets
+ * the path with a terminator. Gives the size of the path, or `PLATFORM_SIZE_INVALID` on failure. */
+static usize linux_find_program(char* text, string name) {
+    linux_variables variables;
+    string directories;
+    usize size;
+
+    if (!linux_path_convert(text, name)) {
+        return PLATFORM_SIZE_INVALID;
+    }
+    if (string_find(name, STRING_LITERAL("/")) != STRING_INDEX_NONE) {
+        if (linux_path_kind(text) != PLATFORM_PATH_KIND_FILE) {
+            error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+            return PLATFORM_SIZE_INVALID;
+        }
+        return name.size;
+    }
+    variables = linux_environment_open();
+    directories = linux_find_variable(&variables, STRING_LITERAL("PATH"));
+    if (directories.data != NULL) {
+        size = linux_find_program_in(text, name, directories);
+    } else {
+        error_code_set(ERROR_CODE_FILE_NOT_FOUND);
+        size = PLATFORM_SIZE_INVALID;
+    }
+    linux_environment_close(variables);
+    return size;
 }
 
 usize platform_find_program_size(string name) {
@@ -1643,16 +1784,6 @@ static bool32 linux_add_child_text(usize* size, string text) {
     return TRUE;
 }
 
-/* Gives the number of variables in an environment. */
-static usize linux_environment_count(const char* const* environment) {
-    usize count = 0;
-
-    while ((environment != NULL) && (environment[count] != NULL)) {
-        count += 1;
-    }
-    return count;
-}
-
 /* Gives the name of a variable `NAME=value`. */
 static string linux_variable_name(string variable) {
     string name = variable;
@@ -1664,16 +1795,17 @@ static string linux_variable_name(string variable) {
 
 /* Gives the number of pointers in the work block of a child: the path, the arguments, and a null pointer. With more
  * variables, the pointers of the environment and a null pointer follow. Each variable of the process has a place. */
-static usize linux_child_pointer_count(string_list arguments, string_list variables) {
+static usize linux_child_pointer_count(const linux_variables* environment, string_list arguments,
+                                       string_list variables) {
     usize count = arguments.size + 2;
 
-    return (variables.size == 0) ? count
-                                 : (count + linux_environment_count(linux_get_environment()) + variables.size + 1);
+    return (variables.size == 0) ? count : (count + environment->count + variables.size + 1);
 }
 
-/* Gives the size of the work block of a child. The block has the pointers, and then the texts with their
- * terminators. */
-usize platform_child_start_size(string path, string_list arguments, platform_child_options options) {
+/* Gives the size of the work block of a child with this environment. The block has the pointers, and then the texts
+ * with their terminators. */
+static usize linux_child_size(const linux_variables* environment, string path, string_list arguments,
+                              platform_child_options options) {
     char text[PLATFORM_PATH_SIZE_MAX + 1];
     string_list variables = options.variables;
     usize size;
@@ -1690,7 +1822,7 @@ usize platform_child_start_size(string path, string_list arguments, platform_chi
         error_code_set(ERROR_CODE_INPUT_TOO_LARGE);
         return PLATFORM_SIZE_INVALID;
     }
-    size = linux_child_pointer_count(arguments, variables) * sizeof(char*);
+    size = linux_child_pointer_count(environment, arguments, variables) * sizeof(char*);
     if (!linux_add_child_text(&size, path)) {
         return PLATFORM_SIZE_INVALID;
     }
@@ -1888,15 +2020,13 @@ static bool32 linux_variables_have(string_list variables, usize start, string na
 
 /* Writes the environment of a child: the variables of the process with no new value, and then the new variables. The
  * texts of the new variables go to the position. */
-static void linux_child_environment_write(const char** entries, char* position, string_list variables) {
-    const char* const* environment = linux_get_environment();
-    usize count = linux_environment_count(environment);
-
-    for (usize index = 0; index < count; index += 1) {
-        string name = linux_variable_name(string_from_terminated(environment[index]));
+static void linux_child_environment_write(const linux_variables* environment, const char** entries, char* position,
+                                          string_list variables) {
+    for (usize index = 0; index < environment->count; index += 1) {
+        string name = linux_variable_name(string_from_terminated(environment->entries[index]));
 
         if (!linux_variables_have(variables, 0, name)) {
-            *entries = environment[index];
+            *entries = environment->entries[index];
             entries += 1;
         }
     }
@@ -1910,13 +2040,14 @@ static void linux_child_environment_write(const char** entries, char* position, 
     *entries = NULL;
 }
 
-/* Starts a program. The block has the size that `platform_child_start_size` gives, and it does not overlap a text. */
-static platform_child linux_child_start(void* block, string path, string_list arguments,
-                                        platform_child_options options) {
+/* Starts a program. The block has the size that `linux_child_size` gives, and it does not overlap a text. */
+static platform_child linux_child_start(const linux_variables* variables, void* block, string path,
+                                        string_list arguments, platform_child_options options) {
     static const char* const LINUX_ENVIRONMENT_EMPTY[1] = {NULL};
     const char** texts = (const char**)block;
-    const char* const* environment = linux_get_environment();
-    char* position = (char*)block + (linux_child_pointer_count(arguments, options.variables) * sizeof(char*));
+    const char* const* environment = variables->entries;
+    char* position =
+        (char*)block + (linux_child_pointer_count(variables, arguments, options.variables) * sizeof(char*));
     i32 pipe[2];
     i32 error = 0;
     iptr identity;
@@ -1930,7 +2061,7 @@ static platform_child linux_child_start(void* block, string path, string_list ar
     }
     texts[arguments.size + 1] = NULL;
     if (options.variables.size > 0) {
-        linux_child_environment_write(texts + arguments.size + 2, position, options.variables);
+        linux_child_environment_write(variables, texts + arguments.size + 2, position, options.variables);
         environment = texts + arguments.size + 2;
     }
     if (environment == NULL) {
@@ -1967,15 +2098,19 @@ static platform_child linux_child_start(void* block, string path, string_list ar
     return linux_make_child(identity);
 }
 
-platform_child platform_child_start(span destination, string path, string_list arguments,
-                                    platform_child_options options) {
-    usize size;
+usize platform_child_start_size(string path, string_list arguments, platform_child_options options) {
+    linux_variables variables = linux_environment_open();
+    usize size = linux_child_size(&variables, path, arguments, options);
 
-    if (destination.data == NULL) {
-        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return linux_make_child(0);
-    }
-    size = platform_child_start_size(path, arguments, options);
+    linux_environment_close(variables);
+    return size;
+}
+
+/* Examines the destination, and starts a program with an open environment. */
+static platform_child linux_child_start_in(const linux_variables* variables, span destination, string path,
+                                           string_list arguments, platform_child_options options) {
+    usize size = linux_child_size(variables, path, arguments, options);
+
     if (size == PLATFORM_SIZE_INVALID) {
         return linux_make_child(0);
     }
@@ -1991,34 +2126,47 @@ platform_child platform_child_start(span destination, string path, string_list a
         error_code_set(ERROR_CODE_SPAN_OVERLAP);
         return linux_make_child(0);
     }
-    return linux_child_start(destination.data, path, arguments, options);
+    return linux_child_start(variables, destination.data, path, arguments, options);
+}
+
+platform_child platform_child_start(span destination, string path, string_list arguments,
+                                    platform_child_options options) {
+    linux_variables variables;
+    platform_child child;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return linux_make_child(0);
+    }
+    variables = linux_environment_open();
+    child = linux_child_start_in(&variables, destination, path, arguments, options);
+    linux_environment_close(variables);
+    return child;
 }
 
 platform_child platform_child_start_in_arena(arena* memory, string path, string_list arguments,
                                              platform_child_options options) {
-    usize size = platform_child_start_size(path, arguments, options);
+    linux_variables variables = linux_environment_open();
+    usize size = linux_child_size(&variables, path, arguments, options);
     span rest = arena_get_free(memory);
     platform_child child = linux_make_child(0);
-    usize mark;
-    void* block;
 
     if (size == PLATFORM_SIZE_INVALID) {
-        return child;
-    }
-    if (memory == NULL) {
+        /* `linux_child_size` gives the error code. */
+    } else if (memory == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return child;
-    }
-    if (linux_child_overlaps(rest, rest.size, path, arguments, options.variables)) {
+    } else if (linux_child_overlaps(rest, rest.size, path, arguments, options.variables)) {
         error_code_set(ERROR_CODE_SPAN_OVERLAP);
-        return child;
+    } else {
+        usize mark = arena_get_mark(memory);
+        void* block = arena_allocate_uninitialized(memory, size, COMPILER_ALIGN_OF(char*));
+
+        if (block != NULL) {
+            child = linux_child_start(&variables, block, path, arguments, options);
+        }
+        arena_reset(memory, mark);
     }
-    mark = arena_get_mark(memory);
-    block = arena_allocate_uninitialized(memory, size, COMPILER_ALIGN_OF(char*));
-    if (block != NULL) {
-        child = linux_child_start(block, path, arguments, options);
-    }
-    arena_reset(memory, mark);
+    linux_environment_close(variables);
     return child;
 }
 

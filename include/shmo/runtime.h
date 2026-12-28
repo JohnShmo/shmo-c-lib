@@ -10,19 +10,20 @@
  * integers. runtime.c defines the helper functions with these functions. All other source code
  * uses the C operators.
  *
- * C has no operator for the remainder of a floating-point division. Source code calls the
- * remainder functions of this file for it.
- *
  * The runtime library shmo_runtime contains these functions and the helper functions. An image
  * that does not use the C runtime library links it. An image that uses the C runtime library
  * gets the helper functions from that library.
+ *
+ * C has no operator for the remainder of a floating-point division. Source code calls the
+ * remainder functions of this file for it. They are in the library shmo, thus an image that uses
+ * the C runtime library can call them also.
  */
 
 #include "shmo/base.h"
 
 #if defined(SHMO_STATIC)
 /** Marks a function of the runtime library. A static library and its program define `SHMO_STATIC`. */
-#define SHMO_RUNTIME_API
+#define SHMO_RUNTIME_API COMPILER_HIDDEN
 #elif defined(SHMO_RUNTIME_BUILD)
 /** Marks a function of the runtime library. Its build defines `SHMO_RUNTIME_BUILD`. */
 #define SHMO_RUNTIME_API COMPILER_EXPORT
@@ -166,7 +167,7 @@ SHMO_RUNTIME_API i64 runtime_f64_to_i64(f64 value);
  *         result has the sign of the dividend. A divisor of zero, a dividend that is infinite,
  *         and a NaN operand give NaN. An infinite divisor gives the dividend.
  */
-SHMO_RUNTIME_API f64 runtime_f64_remainder(f64 dividend, f64 divisor);
+SHMO_API f64 runtime_f64_remainder(f64 dividend, f64 divisor);
 
 /**
  * Gives the remainder of the division of two `f32` numbers. This is the result of the C
@@ -178,6 +179,6 @@ SHMO_RUNTIME_API f64 runtime_f64_remainder(f64 dividend, f64 divisor);
  *         result has the sign of the dividend. A divisor of zero, a dividend that is infinite,
  *         and a NaN operand give NaN. An infinite divisor gives the dividend.
  */
-SHMO_RUNTIME_API f32 runtime_f32_remainder(f32 dividend, f32 divisor);
+SHMO_API f32 runtime_f32_remainder(f32 dividend, f32 divisor);
 
 #endif
