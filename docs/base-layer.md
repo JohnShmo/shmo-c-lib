@@ -46,11 +46,13 @@ The build makes three libraries. The document [Build](build.md) gives the files 
 
 | Library | Kind | Contents |
 | --- | --- | --- |
-| `shmo` | Shared | The base layer, the arena, the maps, the sort, the strings, the command line, JSON, the files, and the platform layer |
-| `shmo_runtime` | Shared | The runtime functions, the helper functions, the functions of `runtime.h`, and on Windows the stack probe function |
+| `shmo` | Shared | The base layer, the arena, the maps, the sort, the strings, the command line, JSON, the files, the platform layer, and the remainder of a floating-point division |
+| `shmo_runtime` | Shared | The runtime functions, the helper functions, the integer functions of `runtime.h`, and on Windows the stack probe function |
 | `shmo_start` | Static | The entry point of an executable, the function `COMPILER_MAIN_START`, and the objects that each Windows image needs |
 
 `shmo` uses `shmo_runtime`.
+
+`shmo_runtime` has only the functions that the C compiler calls, and the functions that these use. Only the tests of these functions call one of them by name. Thus an image that gets these functions from the C runtime library needs only `shmo`.
 
 An image is an executable or a shared library. An image that uses the C runtime library links only `shmo`. The C runtime library then supplies the runtime functions and the helper functions to the code of that image. An image that does not use the C runtime library links `shmo`, `shmo_runtime`, and `shmo_start`.
 
@@ -556,7 +558,7 @@ These rules apply:
 - The result is exact. Each processor gives the same bits, because the functions calculate with the bits of the numbers.
 - A divisor of zero, a dividend that is infinite, and a NaN operand give NaN. An infinite divisor gives the dividend.
 - On a 32-bit processor, these functions can use the helper functions for 64-bit integers. They are not helper functions themselves.
-- An image that uses the C runtime library does not link `shmo_runtime`. It uses `fmod` and `fmodf`.
+- The functions are in `shmo`, and not in `shmo_runtime`. Thus an image that uses the C runtime library has them also. An example is a program that links an object from a build without that library.
 
 ### Assembly files
 
@@ -576,7 +578,7 @@ On Windows, an assembly file exports its functions itself. A `.S` file puts the 
 
 ### Limits
 
-- The runtime library has no functions for floating-point arithmetic, other than the remainder. A 32-bit processor must have instructions for `f32` and `f64`.
+- The runtime library has no functions for floating-point arithmetic. A 32-bit processor must have instructions for `f32` and `f64`.
 - With MSVC for 32-bit x86, the helper functions use the SSE2 instructions. The option `/arch:IA32` makes the compiler call functions that the runtime library does not define.
 
 ## Tests

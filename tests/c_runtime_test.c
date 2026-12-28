@@ -15,6 +15,7 @@
 #include "shmo/file_io.h"
 #include "shmo/memory_utilities.h"
 #include "shmo/platform.h"
+#include "shmo/runtime.h"
 #include "shmo/string_utilities.h"
 
 int main(int argc, char** argv) {
@@ -47,6 +48,10 @@ int main(int argc, char** argv) {
     if ((args.size != 3) || ((int)args.size != argc) || !string_match(args.data[1], STRING_LITERAL("a b")) ||
         !string_match(args.data[2], STRING_LITERAL("\xC3\xA9"))) {
         return 6;
+    }
+    /* An object that does not know the C runtime library calls these functions, and the program links only shmo. */
+    if ((runtime_f64_remainder(-725.5, 360.0) != -5.5) || (runtime_f32_remainder(725.5f, 360.0f) != 5.5f)) {
+        return 7;
     }
     return io_print(string_make(text, strlen(text))) ? 0 : 5;
 }
