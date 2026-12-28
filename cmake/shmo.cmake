@@ -38,13 +38,22 @@ endif()
 # of the stack and increases the stack when it is necessary.
 set(SHMO_STACK_SIZE 0x100000 CACHE STRING "The size of the stack of an executable on Windows, in bytes.")
 
+# The prefix for the name of each function in the static libraries, such as `tool_`. With an empty
+# prefix, each symbol has the name that the source code uses.
+set(SHMO_STATIC_SYMBOL_PREFIX "" CACHE STRING "The prefix of the symbols of the static libraries.")
+
 # Gives the C compiler and the linker of a target the options of an image that does not use the
 # C runtime library. The function does not link a library. shmo_target_link calls it.
+# The optional second argument is the prefix of the symbols of the libraries that the target links.
 #
 # The option /GS- removes the buffer security check of MSVC. That check calls the C runtime
 # library. On Windows, a stack frame of one page or more calls the stack probe function, which
 # the image imports from shmo_runtime.
 function(shmo_target_rules target)
+    set(start platform_process_start)
+    if(ARGC GREATER 1)
+        set(start ${ARGV1}platform_process_start)
+    endif()
     get_target_property(type ${target} TYPE)
     set_target_properties(${target} PROPERTIES
         C_STANDARD 99
@@ -65,16 +74,16 @@ function(shmo_target_rules target)
 
     # On 32-bit x86, the name of a C function has an underscore before it in an object file.
     # The option /ENTRY adds the underscore, and the other options do not.
-    set(entry platform_process_start)
+    set(entry ${start})
     if(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
-        set(entry _platform_process_start)
+        set(entry _${start})
     endif()
 
     if(CMAKE_C_COMPILER_LINKER_FRONTEND_VARIANT STREQUAL "MSVC")
         if(type STREQUAL "EXECUTABLE")
             target_link_options(${target} PRIVATE
                 LINKER:/NODEFAULTLIB
-                LINKER:/ENTRY:platform_process_start
+                LINKER:/ENTRY:${start}
                 LINKER:/INCLUDE:${entry}
                 LINKER:/STACK:${SHMO_STACK_SIZE})
         elseif(type STREQUAL "SHARED_LIBRARY")
@@ -95,8 +104,8 @@ function(shmo_target_rules target)
             target_link_options(${target} PRIVATE
                 -nostdlib
                 -no-pie
-                LINKER:--entry=platform_process_start
-                LINKER:--undefined=platform_process_start)
+                LINKER:--entry=${start}
+                LINKER:--undefined=${start})
             if(CMAKE_SYSTEM_PROCESSOR MATCHES "^riscv")
                 # The start code of the C library sets the global pointer register. The executable
                 # does not contain that code, thus the linker must not use the register.
@@ -125,26 +134,31 @@ endfunction()
 # With STATIC, the target gets the static libraries in place of the shared libraries, and needs no
 # library of shmo when it runs. With C_RUNTIME, it gets only shmo_static. On Linux, it is then not
 # position-independent, because the code of the static libraries has fixed addresses.
+#
+# With STATIC, the option VARIANT gives the end of the names of the static libraries. The tests of
+# shmo use it for static libraries with a prefix of their own.
 function(shmo_target_link target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "C_RUNTIME;STATIC" "" "")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "C_RUNTIME;STATIC" "VARIANT" "")
     set_target_properties(${target} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     if(arg_STATIC)
         if(arg_C_RUNTIME)
-            target_link_libraries(${target} PRIVATE shmo_static)
+            target_link_libraries(${target} PRIVATE shmo_static${arg_VARIANT})
             if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE OFF)
                 target_link_options(${target} PRIVATE -no-pie)
             endif()
             return()
         endif()
-        shmo_target_rules(${target})
+        set(libraries shmo_start_static${arg_VARIANT} shmo_static${arg_VARIANT} shmo_runtime_static${arg_VARIANT})
+        get_property(prefix TARGET shmo_start_static${arg_VARIANT} PROPERTY SHMO_SYMBOL_PREFIX)
+        shmo_target_rules(${target} "${prefix}")
         if(CMAKE_C_COMPILER_LINKER_FRONTEND_VARIANT STREQUAL "MSVC")
-            target_link_libraries(${target} PRIVATE shmo_start_static shmo_static shmo_runtime_static)
+            target_link_libraries(${target} PRIVATE ${libraries})
         else()
             # A GNU linker reads each static library one time. The start library has the objects that
             # the other two need on Windows, thus the linker reads the three as a group.
-            target_link_libraries(${target} PRIVATE
-                "$<LINK_GROUP:RESCAN,shmo_start_static,shmo_static,shmo_runtime_static>")
+            list(JOIN libraries "," libraries)
+            target_link_libraries(${target} PRIVATE "$<LINK_GROUP:RESCAN,${libraries}>")
         endif()
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             # The program has no interpreter. The kernel starts it, and the start code of shmo makes its

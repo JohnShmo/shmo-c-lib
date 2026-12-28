@@ -65,6 +65,8 @@ A shared library exports only the functions of its interface and the functions t
 
 The macro `SHMO_STATIC` makes each mark of the table empty. Each static library defines it for itself and for each program that links it. Refer to [Build](build.md#static-libraries).
 
+The macro `SHMO_SYMBOL_NAMES` tells `compiler.h` to include `shmo/symbol_names.h`. That file gives each function of the static libraries a symbol name with a prefix. Refer to [The prefix of the symbols](build.md#the-prefix-of-the-symbols).
+
 The build of `shmo` defines the macro `SHMO_BUILD`. The build of `shmo_runtime` defines the macro `SHMO_RUNTIME_BUILD`. `SHMO_API` marks the functions of `shmo`. `SHMO_RUNTIME_API` marks the functions of `runtime.h`. `COMPILER_RUNTIME_EXPORT` marks the four runtime functions. Refer to [Runtime functions](#runtime-functions).
 
 `runtime.c` marks each helper function with `COMPILER_HELPER_EXPORT`. That macro is `COMPILER_EXPORT` in the build of `shmo_runtime`, and empty with `SHMO_STATIC`. The helper functions of the Microsoft runtime for Clang are the exception: `COMPILER_HELPER_MSVC_ALIAS` exports them. With `SHMO_STATIC`, it gives only the other name. The assembly files of the stack probe function export it only without `SHMO_STATIC`. The build of the runtime library is the only build that contains `runtime.c`.

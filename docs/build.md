@@ -63,6 +63,35 @@ These rules apply:
 
 On Windows, the files are `shmo_static.lib`, `shmo_runtime_static.lib`, and `shmo_start_static.lib`. GCC writes `libshmo_static.a` and the two others in the same form. On Linux, the files are `libshmo_static.a`, `libshmo_runtime_static.a`, and `libshmo_start_static.a`.
 
+### The prefix of the symbols
+
+The linker sees each function of the static libraries in the program. A function of the program with external linkage cannot have the same name. The option `SHMO_STATIC_SYMBOL_PREFIX` gives each function of the static libraries a symbol name with a prefix. Then the program can have its own function `io_write`.
+
+```
+set(SHMO_STATIC_SYMBOL_PREFIX tool_ CACHE STRING "The prefix of the symbols of the static libraries.")
+add_subdirectory(shmo-c-lib)
+```
+
+The symbol of the function `io_write` is then `tool_io_write`. These rules apply:
+
+- The default value is empty: each symbol has the name of its function.
+- The prefix must be the start of a C name. It has letters, digits, and `_`, and it does not start with a digit.
+- The shared libraries keep their names.
+- The source code of the library and of its programs does not change. A program that includes the headers of shmo calls `io_write`.
+- The entry point also gets the prefix: `tool_platform_process_start`. `shmo_target_link` gives its name to the linker.
+- The functions that the C compiler calls keep their names. Examples are `memcpy`, the helper functions for 64-bit integers, and the stack probe function.
+- Code that does not include the headers declares the function with the prefix. An example is the output of a code generator.
+
+The configure step reads the headers of shmo. For each function that a header declares, it writes one macro to the file `shmo/symbol_names.h` in the build directory:
+
+```
+#define io_write tool_io_write
+```
+
+The static libraries define the macro `SHMO_SYMBOL_NAMES` for themselves and for each program that links them. `compiler.h` then includes the file. The assembler files include `compiler.h` also.
+
+To add a function to a header, write its name on the first line of the declaration. The configure step stops if a line has no name. `SHMO_INTERNAL_FUNCTIONS` in `CMakeLists.txt` has the functions with external linkage that no header declares. The test `symbol_names_have_prefix` finds a function that is absent from the two lists.
+
 ## Use in a project
 
 A project that uses shmo includes the file `cmake/shmo.cmake` in its top directory, and then adds the directory of the library.
@@ -83,7 +112,9 @@ shmo_target_link(tool)
 | `shmo_target_link(target C_RUNTIME)` | Links only `shmo` to the target. The target uses the C runtime library. |
 | `shmo_target_link(target STATIC)` | Links the three static libraries to the target, and gives it the build rules of an image without the C runtime library |
 | `shmo_target_link(target STATIC C_RUNTIME)` | Links only `shmo_static` to the target. The target uses the C runtime library. On Linux, the target is not position-independent. |
+| `shmo_target_link(target STATIC VARIANT _names)` | Links the static libraries whose names end with `_names`. The tests of shmo use it. `C_RUNTIME` is correct also. |
 | `shmo_target_rules(target)` | Gives the target the build rules of an image without the C runtime library, and links no library |
+| `shmo_target_rules(target prefix)` | The same rules for a target that links static libraries whose symbols have the prefix |
 
 The option `SHMO_TESTS` adds the tests of shmo. Its default value is `ON` if shmo is the top project, and `OFF` if not.
 
@@ -123,6 +154,7 @@ Each preset puts its build files in `build/<preset>/`. The libraries and the exe
 | `shmo_child_test` | The tests of the functions that find and start other programs |
 | `shmo_c_runtime_test` | A program that uses the C runtime library and shmo |
 | `shmo_debugger_test` | The tests of `platform_process_has_debugger` |
+| `shmo_symbol_names_test` | A program that has a function of its own for each function of the library |
 | `shmo_thread_storage_test` | The tests of the thread-local objects of a program whose own objects need an alignment of 4 bytes only |
 
 On Windows, each file name of an executable has the suffix `.exe`.
@@ -174,6 +206,9 @@ The check script does these three steps for each available preset with one comma
 | `base_layer_static_passes`, `string_functions_static_pass`, `child_functions_static_pass` | Run the same tests in programs that link the static libraries |
 | `thread_storage_passes`, `thread_storage_static_passes`, `thread_storage_odd_static_passes` | Run `shmo_thread_storage_test` and its two static programs. The thread-local objects of these programs need an alignment of 4 bytes only. One static program has a thread-local block whose size is not a multiple of 8 bytes. |
 | `c_runtime_static_program_passes` | Runs `shmo_c_runtime_test` with `shmo_static` |
+| `symbol_names_pass` | Runs `shmo_symbol_names_test`. The program has a function of its own for each function of the library, and it links static libraries with a prefix. |
+| `symbol_names_have_prefix` | Lists the symbols of these static libraries, and examines the start of each one. A build with no program for this list does not have the test. |
+| `c_runtime_names_program_passes` | Runs `shmo_c_runtime_test` with `shmo_static` and a prefix |
 | `child_functions_pass`, `child_streams_inherited` | Run `shmo_child_test`. Refer to [Platform layer](platform-layer.md#tests-of-other-programs). |
 | `arguments_<name>_pass` | Starts `shmo_argument_test` with arguments, and tells it which arguments to expect |
 | `arguments_<name>_fail` | Makes sure that `shmo_argument_test` finds an argument that is not correct |
