@@ -2,7 +2,7 @@
 #
 # Give these values with the option -D before the option -P:
 #   PROGRAM  The file of the program shmo_platform_test.
-#   MODE     The tests to do: functions, streams, input, pipe, pipe-full, names, or environment.
+#   MODE     The tests to do: functions, streams, input, pipe, pipe-full, names, environment, or wait.
 #   WORK     The directory that holds the working directory of each mode.
 #
 # EMULATOR is optional. It is the command that starts a program for a different system.
@@ -81,9 +81,13 @@ elseif(MODE STREQUAL "environment")
     else()
         set(ENV{WSLENV} "SHMO_PLATFORM_VALUE")
     endif()
+elseif(MODE STREQUAL "wait")
+    set(arguments --wait)
 else()
-    message(FATAL_ERROR "MODE must be functions, streams, input, pipe, pipe-full, names, or environment.")
+    message(FATAL_ERROR "MODE must be functions, streams, input, pipe, pipe-full, names, environment, or wait.")
 endif()
+
+string(TIMESTAMP start "%s" UTC)
 
 execute_process(${input_command}
     COMMAND ${EMULATOR} "${PROGRAM}" ${arguments}
@@ -92,6 +96,7 @@ execute_process(${input_command}
     OUTPUT_FILE "${output_file}"
     ERROR_FILE "${error_file}"
     RESULT_VARIABLE status)
+string(TIMESTAMP end "%s" UTC)
 
 if(NOT status STREQUAL "0")
     file(READ "${error_file}" error_text)
@@ -129,4 +134,9 @@ elseif(MODE STREQUAL "names")
     endif()
     # "from program\n"
     platform_bytes_compare("${written}" "66726f6d2070726f6772616d0a")
+elseif(MODE STREQUAL "wait")
+    # The program waits longer than one second, thus the number of the second is not the same.
+    if(end EQUAL start)
+        message(FATAL_ERROR "The program did not wait.")
+    endif()
 endif()

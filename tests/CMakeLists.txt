@@ -70,6 +70,7 @@ shmo_add_platform_test(platform_pipe_matches pipe)
 shmo_add_platform_test(platform_pipe_full_stops pipe-full)
 shmo_add_platform_test(platform_names_match names)
 shmo_add_platform_test(platform_environment_matches environment)
+shmo_add_platform_test(platform_wait_ends wait)
 
 # The tests of the arguments start a test program and tell it which arguments to expect.
 # Before the argument "--", each argument is the letter "x" and then the bytes of one expected

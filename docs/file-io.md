@@ -28,6 +28,7 @@ The functions are in the shared library `shmo`. Refer to [Build](build.md).
 | `io_read_size` | Gives the number of bytes from the position of a file to its end |
 | `io_read` | Reads bytes from a file into a destination with one read of the system |
 | `io_is_ready` | Tells if a read of a file ends with no wait |
+| `io_wait_ready` | Waits until a read of a file ends with no wait, for a limited time |
 | `io_read_full` | Reads bytes from a file until the destination is full or the file ends |
 | `io_read_full_in_arena` | Reads the bytes from the position of a file to its end into memory from an arena |
 | `io_write` | Writes all bytes of a `string` to a file |
@@ -129,6 +130,18 @@ bytes = io_read(destination, input);
 | Socket on Windows | Always |
 
 A file whose next read fails is also ready: the read then gives the error code. Only a `NULL` handle and a file that is not open any more are failures of `io_is_ready`. They give `ERROR_CODE_ARGUMENT_INVALID`. A file that is not ready does not change the error code.
+
+`io_wait_ready` waits until the file is ready, for a limited time in milliseconds. It gives the result of `io_is_ready` at the end of the wait. With a time of 0, it is the same as `io_is_ready`. A program that gets bytes from two files looks at them in turns, and it uses almost no processor time:
+
+```c
+while (!io_wait_ready(input, 10)) {
+    if (io_is_ready(output_of_child)) {
+        child_read_part(output_of_child);
+    }
+}
+```
+
+The system can make the wait some milliseconds longer than the time.
 
 ### Read into an arena
 
@@ -279,6 +292,8 @@ A file that `io_open` opens for a read permits other processes to read, write, a
 
 `io_is_ready` gets the number of the bytes of a pipe from `PeekNamedPipe`. This call fails at the end of the pipe. For a console, the function looks at its buffer first, and then it gets the number of the events. No function of the system tells if a line is complete.
 
+`io_wait_ready` does the same work again and again, because the system has no wait for a pipe with no name. Between two times, it calls `Sleep` for 1 to 10 milliseconds. `GetTickCount64` gives the time.
+
 `io_get_stream` gets the handle of the stream from `GetStdHandle`. A `NULL` handle or `INVALID_HANDLE_VALUE` gives `ERROR_CODE_STREAM_UNAVAILABLE`. For example, a process with no console can have no standard streams.
 
 ## Linux
@@ -301,7 +316,7 @@ The kernel makes the text of some files in `/proc` during the read. For such a f
 
 `io_read` does one `read` call. A read that the kernel stops with `EINTR` starts again. The kernel transfers a maximum of `0x7FFFF000` bytes for each call. `io_write` calls `write` again until it has written all bytes.
 
-`io_is_ready` does one `ppoll` call with a time of zero. Each result other than `POLLNVAL` shows that the file is ready. `POLLHUP` alone shows the end of a pipe.
+`io_wait_ready` does one `ppoll` call, and `io_is_ready` does it with a time of zero. Each result other than `POLLNVAL` shows that the file is ready. `POLLHUP` alone shows the end of a pipe. The time has 32-bit numbers on a 32-bit processor. RISC-V is the exception: its kernel has only the call with 64-bit numbers. A call that a signal stops starts again with the rest of the time, which the kernel writes.
 
 `io_get_stream` gives the descriptors 0, 1, and 2. It does not call the kernel.
 
@@ -332,7 +347,7 @@ The test `platform_functions_pass` does these tests of the io module:
 | Files | A second write that removes the old bytes. Writes of 0, 1, and 2 bytes to one file. A remove, and an open and a remove after the remove. |
 | Files | A new path for a file, also with a name that is not ASCII, for a path that has a file already, and for the same path. Each failure, which changes nothing. |
 | Pipes | Two writes, the end after the writer closes, and a `NULL` destination |
-| Ready files | A pipe with no bytes, with bytes, after a read of a part, and with a closed writer. A disk file at its start and at its end. A `NULL` handle. |
+| Ready files | A pipe with no bytes, with bytes, after a read of a part, and with a closed writer. A disk file at its start and at its end. A `NULL` handle. The same files with `io_wait_ready` and with the longest time: each file that is ready ends the wait. |
 | Files | A read of each file in `fixture`. The names include characters that are not ASCII. |
 | Failures of files | Each error code of a path and of an open. A directory as a file, for each mode and for a remove. A mode that is not an `io_file_mode`. A path that is not UTF-8. |
 | Failures of files | A read or a write in the incorrect mode. A `NULL` handle. A destination or bytes with `NULL` data. A function that fails does not change the destination. |
@@ -345,6 +360,8 @@ In the test `platform_input_matches`, the script writes the file `input.txt` wit
 On Windows, the program reads the file. In WSL, the script `tests/wsl_run.py` gets the option `--input`. It then puts the bytes in the shell command, and the program reads them from a pipe. Refer to [Build](build.md).
 
 In the test `platform_pipe_matches`, the script gives a text of 200 KB to the program through a pipe. The program makes sure that the pipe has no size, and reads it with `io_read_full_in_arena`. Then it writes the bytes to the standard output stream, and the script compares them. In the test `platform_pipe_full_stops`, the arena has 100 bytes. The program makes sure that the read fails with `ERROR_CODE_ARENA_FULL` and that the arena gets its bytes back.
+
+In the test `platform_wait_ends`, the program waits 1200 milliseconds for a pipe that gets no bytes. The script makes sure that the clock shows a different second after it. The test `child_functions_pass` waits for the answer of a child with `io_wait_ready`.
 
 No automatic test examines a console. To examine the output to a console, run the program in a console. The code page of the console must not be UTF-8.
 

@@ -796,6 +796,7 @@ The script `tests/platform_run.cmake` starts the test program `shmo_platform_tes
 | `platform_pipe_full_stops` | `--pipe-full` | The failure of a read of a pipe into an arena that is too small |
 | `platform_names_match` | `--names` | Paths with characters of 2, 3, and 4 bytes in UTF-8 |
 | `platform_environment_matches` | `--environment` | The bytes of an environment variable that is not ASCII |
+| `platform_wait_ends` | `--wait` | The time of `io_wait_ready` for a pipe that gets no bytes |
 
 In the test `platform_functions_pass`, the exit status of the program is the position of the first test function that fails. The first function has the position 1.
 
@@ -818,7 +819,7 @@ Before the test `platform_functions_pass`, the script makes the directory `fixtu
 | The process | The variable `PATH` has a value. A variable that does not exist is a failure. Each failure of a name. |
 | The process | The two paths and the variable `PATH` in an arena, with `test_arena_check` of `arena_check.h` |
 
-The program also examines the files and the streams. The tests `platform_streams_match`, `platform_input_matches`, `platform_pipe_matches`, and `platform_pipe_full_stops` examine only the io module. Refer to [File input and output](file-io.md#tests).
+The program also examines the files and the streams. The tests `platform_streams_match`, `platform_input_matches`, `platform_pipe_matches`, `platform_pipe_full_stops`, and `platform_wait_ends` examine only the io module. Refer to [File input and output](file-io.md#tests).
 
 In the test `platform_names_match`, CMake writes a file with a name that is not ASCII. The program reads the file, and it finds its name in the working directory. Then the program writes a second file, and CMake reads it. Thus a different program examines each conversion of a path.
 

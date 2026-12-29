@@ -785,8 +785,20 @@ typedef struct linux_poll_file {
 #define LINUX_POLL_READ 0x001
 #define LINUX_POLL_DESCRIPTOR_INVALID 0x020
 
-bool32 io_is_ready(io_file file) {
+/* A number of the time of `ppoll`: the seconds, and then the nanoseconds. A 32-bit processor with the older call has
+ * 32-bit numbers. */
+#if (PLATFORM_POINTER_BITS == 32) && !PLATFORM_ARCH_RISCV32
+typedef i32 linux_poll_number;
+#else
+typedef i64 linux_poll_number;
+#endif
+
+bool32 io_is_ready(io_file file) { return io_wait_ready(file, 0); }
+
+bool32 io_wait_ready(io_file file, u32 milliseconds) {
     linux_poll_file entry;
+    /* The kernel writes the rest of the time here. Thus a call that a signal stopped goes on with it. */
+    linux_poll_number time[2];
     iptr result;
 
     if (file.handle == NULL) {
@@ -795,11 +807,9 @@ bool32 io_is_ready(io_file file) {
     }
     entry.descriptor = (i32)linux_file_descriptor(file);
     entry.events = LINUX_POLL_READ;
+    time[0] = (linux_poll_number)(milliseconds / 1000);
+    time[1] = (linux_poll_number)(milliseconds % 1000) * 1000000;
     do {
-        /* A time of zero: the call does not wait. Two 64-bit values have the room for each layout of the time, and the
-         * kernel can write to it. */
-        u64 time[2] = {0, 0};
-
         entry.results = 0;
         result = linux_system_call(LINUX_CALL_POLL, (iptr)&entry, 1, (iptr)time, 0, 0, 0);
     } while (result == -LINUX_ERROR_INTERRUPTED);

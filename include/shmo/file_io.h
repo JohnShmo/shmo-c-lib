@@ -129,6 +129,21 @@ SHMO_API string io_read(span destination, io_file file);
 SHMO_API bool32 io_is_ready(io_file file);
 
 /**
+ * Waits until a read of a file ends with no wait, for a limited time. Refer to `io_is_ready`. A program that gets bytes
+ * from two files can wait for the first one for a short time, and then look at the second one.
+ *
+ * The wait ends when the file is ready. The system can make it some milliseconds longer than the time.
+ *
+ * The function fails with the error codes of `io_is_ready`, and it then does not wait. The end of the time is not a
+ * failure: the error code does not change.
+ *
+ * @param file The open file.
+ * @param milliseconds The maximum time. With 0, the function does not wait.
+ * @return `TRUE` if a read ends with no wait. `FALSE` if the time is over, and on failure.
+ */
+SHMO_API bool32 io_wait_ready(io_file file, u32 milliseconds);
+
+/**
  * Reads bytes from the position of a file until the destination is full or the file ends, and
  * moves the position after them. The function calls `io_read` until one of the two occurs.
  *

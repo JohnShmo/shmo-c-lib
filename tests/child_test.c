@@ -40,6 +40,9 @@
 #define TEST_CHILD_PASSES 7
 #define TEST_CHILD_FAILS 9
 
+/* The maximum time for the answer of a child. */
+#define TEST_ANSWER_MILLISECONDS 30000
+
 /* The exit status of a program that an interruption stops. */
 #if PLATFORM_OS_WINDOWS
 #define TEST_INTERRUPTED_STATUS ((i32)0xC000013A)
@@ -564,7 +567,8 @@ static bool32 test_child_input_check(void) {
         u8 answer[16];
 
         CHECK(TEXTS[index].size <= sizeof(answer));
-        CHECK(!io_is_ready(output_reader) && io_write(input_writer, TEXTS[index]));
+        CHECK(!io_is_ready(output_reader) && !io_wait_ready(output_reader, 20));
+        CHECK(io_write(input_writer, TEXTS[index]) && io_wait_ready(output_reader, TEST_ANSWER_MILLISECONDS));
         CHECK(string_match(io_read_full(memory_make_span(answer, TEXTS[index].size), output_reader), TEXTS[index]));
     }
     CHECK(io_close(input_writer) && platform_child_wait(child, &status) && (status == TEST_CHILD_PASSES));
