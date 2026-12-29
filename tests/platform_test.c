@@ -53,6 +53,9 @@
 /* The exit status of a mode that is not the test of the functions and that fails. */
 #define TEST_MODE_FAILED 100
 
+/* The time of the mode `--wait`. It is longer than one second, because the script counts seconds. */
+#define TEST_WAIT_MILLISECONDS 1200
+
 /* The bytes of the file that the tests write and read. */
 static u8 test_source[TEST_LARGE_SIZE + 1];
 
@@ -390,9 +393,12 @@ static bool32 test_pipe_ready(void) {
     CHECK(io_open_pipe(&reader, &writer));
     /* A pipe with no bytes: a read waits. This is not a failure. */
     CHECK(!io_is_ready(reader) && !io_is_ready(reader) && (error_code_get() == ERROR_CODE_NONE));
+    CHECK(!io_wait_ready(reader, 0) && !io_wait_ready(reader, 20) && (error_code_get() == ERROR_CODE_NONE));
     /* The function reads nothing, and one byte is sufficient. */
     CHECK(io_write(writer, STRING_LITERAL("ab")));
     CHECK(io_is_ready(reader) && io_is_ready(reader));
+    /* A file that is ready ends the wait at once: the test does not wait for 49 days. */
+    CHECK(io_wait_ready(reader, 0) && io_wait_ready(reader, U32_MAX));
     CHECK(string_match(io_read(memory_make_span(bytes, 1), reader), STRING_LITERAL("a")) && io_is_ready(reader));
     CHECK(string_match(io_read(SPAN_FROM_ARRAY(bytes), reader), STRING_LITERAL("b")) && !io_is_ready(reader));
     /* A closed writer: first the bytes, and then the end. */
@@ -403,6 +409,7 @@ static bool32 test_pipe_ready(void) {
 
     /* A pipe that never had bytes, with a closed writer. */
     CHECK(io_open_pipe(&reader, &writer) && !io_is_ready(reader) && io_close(writer) && io_is_ready(reader));
+    CHECK(io_wait_ready(reader, U32_MAX));
     CHECK(io_close(reader));
 
     /* A disk file, at its start and at its end. */
@@ -410,10 +417,12 @@ static bool32 test_pipe_ready(void) {
     CHECK((file.handle != NULL) && io_is_ready(file));
     while (io_read(SPAN_FROM_ARRAY(bytes), file).size > 0) {
     }
+    CHECK(io_wait_ready(file, U32_MAX));
     CHECK(io_is_ready(file) && io_close(file) && (error_code_get() == ERROR_CODE_NONE));
 
     file.handle = NULL;
     CHECK(test_failure_is(!io_is_ready(file), ERROR_CODE_ARGUMENT_INVALID));
+    CHECK(test_failure_is(!io_wait_ready(file, U32_MAX), ERROR_CODE_ARGUMENT_INVALID));
     return TRUE;
 }
 
@@ -1421,6 +1430,20 @@ static i32 test_mode_environment(void) {
     return 0;
 }
 
+/* Waits for a pipe that gets no bytes. The script measures the time. */
+static i32 test_mode_wait(void) {
+    io_file reader;
+    io_file writer;
+
+    if (!io_open_pipe(&reader, &writer)) {
+        return TEST_MODE_FAILED;
+    }
+    if (io_wait_ready(reader, TEST_WAIT_MILLISECONDS)) {
+        return TEST_MODE_FAILED + 1;
+    }
+    return (io_close(reader) && io_close(writer)) ? 0 : (TEST_MODE_FAILED + 2);
+}
+
 i32 main(string_list args) {
     if (args.size >= 2) {
         string mode = args.data[1];
@@ -1442,6 +1465,9 @@ i32 main(string_list args) {
         }
         if (string_match(mode, STRING_LITERAL("--environment"))) {
             return test_mode_environment();
+        }
+        if (string_match(mode, STRING_LITERAL("--wait"))) {
+            return test_mode_wait();
         }
         return TEST_MODE_FAILED + 10;
     }

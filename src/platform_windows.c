@@ -465,32 +465,65 @@ string io_read(span destination, io_file file) {
     return string_make((const char*)destination.data, count);
 }
 
-bool32 io_is_ready(io_file file) {
-    HANDLE handle = (HANDLE)file.handle;
+/* What the next read of a file does. */
+typedef enum windows_file_state {
+    WINDOWS_FILE_STATE_WAITS,
+    WINDOWS_FILE_STATE_READY,
+    /* The handle is not correct, and the function set the error code. */
+    WINDOWS_FILE_STATE_FAILED
+} windows_file_state;
+
+static windows_file_state windows_file_get_state(HANDLE handle) {
     DWORD count = 0;
     DWORD mode;
+    bool32 ready = TRUE;
 
     if (handle == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return FALSE;
+        return WINDOWS_FILE_STATE_FAILED;
     }
     switch (GetFileType(handle)) {
         case FILE_TYPE_PIPE:
             /* The call fails for a pipe with no writer, thus at the end of its bytes. It also fails for a socket. */
-            return !PeekNamedPipe(handle, NULL, 0, NULL, &count, NULL) || (count > 0);
+            ready = !PeekNamedPipe(handle, NULL, 0, NULL, &count, NULL) || (count > 0);
+            break;
         case FILE_TYPE_CHAR:
             /* A device that is no console, such as `NUL`, does not wait. The system does not tell if the line of a
              * console is complete. */
-            return !GetConsoleMode(handle, &mode) || (windows_console_start != windows_console_end) ||
-                   !GetNumberOfConsoleInputEvents(handle, &count) || (count > 0);
+            ready = !GetConsoleMode(handle, &mode) || (windows_console_start != windows_console_end) ||
+                    !GetNumberOfConsoleInputEvents(handle, &count) || (count > 0);
+            break;
         case FILE_TYPE_UNKNOWN:
             if (GetLastError() == ERROR_INVALID_HANDLE) {
                 error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-                return FALSE;
+                return WINDOWS_FILE_STATE_FAILED;
             }
-            return TRUE;
+            break;
         default:
-            return TRUE;
+            break;
+    }
+    return ready ? WINDOWS_FILE_STATE_READY : WINDOWS_FILE_STATE_WAITS;
+}
+
+bool32 io_is_ready(io_file file) { return windows_file_get_state((HANDLE)file.handle) == WINDOWS_FILE_STATE_READY; }
+
+/* The longest time between two looks at a file, in milliseconds. */
+#define WINDOWS_FILE_PAUSE_MAX 10
+
+bool32 io_wait_ready(io_file file, u32 milliseconds) {
+    ULONGLONG start = GetTickCount64();
+    DWORD pause = 1;
+
+    /* The system has no wait for a pipe with no name. */
+    for (;;) {
+        windows_file_state state = windows_file_get_state((HANDLE)file.handle);
+        ULONGLONG passed = GetTickCount64() - start;
+
+        if ((state != WINDOWS_FILE_STATE_WAITS) || (passed >= milliseconds)) {
+            return state == WINDOWS_FILE_STATE_READY;
+        }
+        Sleep((milliseconds - passed < pause) ? (DWORD)(milliseconds - passed) : pause);
+        pause = MIN(pause * 2, WINDOWS_FILE_PAUSE_MAX);
     }
 }
 

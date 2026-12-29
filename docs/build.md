@@ -244,6 +244,7 @@ The check script does these three steps for each available preset with one comma
 | `platform_pipe_full_stops` | Gives the same text to a read into an arena that is too small |
 | `platform_names_match` | Reads and writes files with names that are not ASCII, in `shmo_platform_test` and in CMake |
 | `platform_environment_matches` | Gives an environment variable that is not ASCII to `shmo_platform_test` |
+| `platform_wait_ends` | Makes sure that a wait with a limited time is not too short |
 
 A test passes if the exit status of its program is zero. The tests of the arguments at and over the limit and the `fail` tests are exceptions.
 
