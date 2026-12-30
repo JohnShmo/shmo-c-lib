@@ -21,6 +21,7 @@ Refer to docs/check-script.md.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import difflib
 import functools
 import json
@@ -400,6 +401,21 @@ def list_presets(presets: list[Preset]) -> None:
 # ----------------------------------------------------------------------------
 
 
+def usable_processor_count() -> int:
+    """Return the number of the processors that this process and its children can use."""
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    if HOST_SYSTEM == "Windows":
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.GetProcessAffinityMask.argtypes = [ctypes.c_void_p] * 3
+        usable, installed = ctypes.c_size_t(), ctypes.c_size_t()
+        # The mask is zero for a process with threads in more than one group of processors.
+        if kernel.GetProcessAffinityMask(kernel.GetCurrentProcess(), ctypes.byref(usable), ctypes.byref(installed)):
+            return bin(usable.value).count("1") or os.cpu_count() or 1
+    return os.cpu_count() or 1
+
+
 def check_preset(preset: Preset, fresh: bool) -> str | None:
     """Build and test one preset. Return the name of the step that failed, or None."""
     cmake = tool("cmake")
@@ -409,7 +425,10 @@ def check_preset(preset: Preset, fresh: bool) -> str | None:
     ]
     if preset.has_tests:
         # With the mode 0, a program that cannot start or that crashes opens no dialog of Windows.
-        steps.append(("tests", [tool("ctest"), "--preset", preset.name, "--parallel", "--interactive-debug-mode", "0"]))
+        # CTest itself counts each processor of the computer. More tests than usable processors make each test slow, and a
+        # good test then reaches its time limit.
+        steps.append(("tests", [tool("ctest"), "--preset", preset.name, "--parallel", str(usable_processor_count()),
+                                "--interactive-debug-mode", "0"]))
     for step, command in steps:
         print(f"\n==> {preset.name}: {step}")
         started = time.monotonic()

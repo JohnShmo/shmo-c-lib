@@ -31,11 +31,11 @@ The script first does the format step. Refer to [Format](#format). Then, for eac
 | --- | --- |
 | `build files` | `cmake --preset <preset>` |
 | `build` | `cmake --build --preset <preset>` |
-| `tests` | `ctest --preset <preset> --parallel --interactive-debug-mode 0` |
+| `tests` | `ctest --preset <preset> --parallel <count> --interactive-debug-mode 0` |
 
 If a step fails, the script does not do the subsequent steps of that preset. It continues with the next preset.
 
-The step `tests` runs more than one test at the same time, as many as the computer has processors. A test that does not stop in its time limit fails. Refer to [Tests](build.md#tests).
+The step `tests` runs more than one test at the same time, one for each processor that the script can use. A program that starts the script can permit only some of the processors of the computer. A test that does not stop in its time limit fails. Refer to [Tests](build.md#tests).
 
 With `--interactive-debug-mode 0`, a test opens no error dialog of Windows. A program that cannot start, or that crashes, fails its test immediately.
 
