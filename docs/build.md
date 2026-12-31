@@ -162,6 +162,7 @@ Each preset puts its build files in `build/<preset>/`. The libraries and the exe
 | `shmo_string_test` | The tests of the string utilities |
 | `shmo_command_line_test` | The tests of the command line functions |
 | `shmo_json_test` | The tests of the JSON parser and of the JSON writer |
+| `shmo_toml_test` | The tests of the TOML parser |
 | `shmo_utf8_test` | The tests of the UTF-8 functions |
 | `shmo_float_text_test` | The tests of the texts of floating-point numbers |
 | `shmo_string_builder_test` | The tests of the string builder |
@@ -214,6 +215,7 @@ The check script does these three steps for each available preset with one comma
 | `string_functions_pass` | Runs the tests of the string utilities |
 | `command_line_functions_pass` | Runs the tests of the command line functions |
 | `json_functions_pass` | Runs the tests of the JSON functions |
+| `toml_functions_pass` | Runs the tests of the TOML functions |
 | `utf8_functions_pass` | Runs the tests of the UTF-8 functions |
 | `float_text_functions_pass` | Runs the tests of the texts of floating-point numbers |
 | `string_builder_functions_pass` | Runs the tests of the string builder |

@@ -14,7 +14,10 @@
 
 #include "shmo/json.h"
 
+#include "digit.h"
+#include "escaped_text.h"
 #include "shmo/utf8.h"
+#include "string_check.h"
 #include "utf8_sequence.h"
 
 /* The bytes of the character U+FFFD in UTF-8. */
@@ -88,21 +91,8 @@ static json_document json_document_fail(string text, error_code code) {
 
 static bool32 json_is_space(u8 byte) { return (byte == ' ') || (byte == '\t') || (byte == '\n') || (byte == '\r'); }
 
-static bool32 json_is_digit(u8 byte) { return (byte >= '0') && (byte <= '9'); }
-
-/* Gives the value of a hexadecimal digit, or 16 for a byte that is not a digit. */
-static u32 json_hex_value(u8 byte) {
-    if (json_is_digit(byte)) {
-        return (u32)(byte - '0');
-    }
-    if ((byte >= 'a') && (byte <= 'f')) {
-        return (u32)(byte - 'a') + 10u;
-    }
-    if ((byte >= 'A') && (byte <= 'F')) {
-        return (u32)(byte - 'A') + 10u;
-    }
-    return 16u;
-}
+/* Gives the character of an escape sequence of one letter, or zero for a letter that JSON does not have. */
+static u8 json_escape_get_letter(u8 letter) { return (letter == '/') ? letter : escaped_text_get_letter(letter); }
 
 /*
  * Examination of a text
@@ -134,21 +124,18 @@ static usize json_string_scan(json_parse_state* parse, usize start) {
             }
             byte = bytes[position + 1];
             if (byte == 'u') {
-                for (usize digit = 0; digit < 4; digit += 1) {
-                    usize at = position + 2 + digit;
+                usize digits = position + 2;
+                usize count = escaped_text_count_digits(bytes, size, digits, 4);
 
-                    if (at == size) {
-                        json_set_defect(parse, JSON_DEFECT_END_UNEXPECTED, size);
-                        return 0;
-                    }
-                    if (json_hex_value(bytes[at]) > 15u) {
-                        json_set_defect(parse, JSON_DEFECT_ESCAPE_INVALID, position);
-                        return 0;
-                    }
+                if (count < 4) {
+                    bool32 at_end = (digits + count) == size;
+
+                    json_set_defect(parse, at_end ? JSON_DEFECT_END_UNEXPECTED : JSON_DEFECT_ESCAPE_INVALID,
+                                    at_end ? size : position);
+                    return 0;
                 }
                 position += 6;
-            } else if ((byte == '"') || (byte == '\\') || (byte == '/') || (byte == 'b') || (byte == 'f') ||
-                       (byte == 'n') || (byte == 'r') || (byte == 't')) {
+            } else if (json_escape_get_letter(byte) != 0) {
                 position += 2;
             } else {
                 json_set_defect(parse, JSON_DEFECT_ESCAPE_INVALID, position);
@@ -177,7 +164,7 @@ static bool32 json_digit_require(json_parse_state* parse, usize position) {
         json_set_defect(parse, JSON_DEFECT_END_UNEXPECTED, position);
         return FALSE;
     }
-    if (!json_is_digit(parse->bytes[position])) {
+    if (!digit_is_decimal(parse->bytes[position])) {
         json_set_defect(parse, JSON_DEFECT_NUMBER_INVALID, position);
         return FALSE;
     }
@@ -185,7 +172,7 @@ static bool32 json_digit_require(json_parse_state* parse, usize position) {
 }
 
 static usize json_digits_skip(const json_parse_state* parse, usize position) {
-    while ((position < parse->size) && json_is_digit(parse->bytes[position])) {
+    while ((position < parse->size) && digit_is_decimal(parse->bytes[position])) {
         position += 1;
     }
     return position;
@@ -204,7 +191,7 @@ static usize json_number_scan(json_parse_state* parse, usize start) {
     }
     if (bytes[position] == '0') {
         position += 1;
-        if ((position < parse->size) && json_is_digit(bytes[position])) {
+        if ((position < parse->size) && digit_is_decimal(bytes[position])) {
             json_set_defect(parse, JSON_DEFECT_NUMBER_INVALID, position);
             return 0;
         }
@@ -403,7 +390,7 @@ static void json_examine(json_parse_state* parse) {
         if (byte == '"') {
             kind = JSON_KIND_STRING;
             end = json_string_scan(parse, position);
-        } else if ((byte == '-') || json_is_digit(byte)) {
+        } else if ((byte == '-') || digit_is_decimal(byte)) {
             kind = JSON_KIND_NUMBER;
             end = json_number_scan(parse, position);
         } else if (byte == 't') {
@@ -430,14 +417,9 @@ static void json_examine(json_parse_state* parse) {
 
 /* Examines the arguments, and prepares an examination that only counts. */
 static bool32 json_parse_prepare(json_parse_state* parse, string text) {
-    if ((text.data == NULL) && (text.size != 0)) {
-        return json_fail(ERROR_CODE_ARGUMENT_INVALID);
+    if (!string_positions_check(text)) {
+        return FALSE;
     }
-#if PLATFORM_POINTER_BITS > 32
-    if (text.size > JSON_TEXT_SIZE_MAX) {
-        return json_fail(ERROR_CODE_INPUT_TOO_LARGE);
-    }
-#endif
     parse->bytes = (const u8*)text.data;
     parse->size = text.size;
     parse->values = NULL;
@@ -482,17 +464,8 @@ json_document json_parse(span destination, string text) {
         return json_document_fail(text, error_code_get());
     }
     size = parse.count * sizeof(json_value);
-    if (destination.data == NULL) {
-        return json_document_fail(text, ERROR_CODE_ARGUMENT_INVALID);
-    }
-    if (destination.size < size) {
-        return json_document_fail(text, ERROR_CODE_SPAN_TOO_SMALL);
-    }
-    if (((uptr)destination.data % COMPILER_ALIGN_OF(json_value)) != 0) {
-        return json_document_fail(text, ERROR_CODE_SPAN_MISALIGNED);
-    }
-    if (memory_overlap(text.data, text.size, destination.data, size)) {
-        return json_document_fail(text, ERROR_CODE_SPAN_OVERLAP);
+    if (!string_result_check(destination, size, COMPILER_ALIGN_OF(json_value), text)) {
+        return json_document_fail(text, error_code_get());
     }
 
     if (parse.defect == JSON_DEFECT_NONE) {
@@ -509,7 +482,6 @@ json_document json_parse(span destination, string text) {
 
 json_document json_parse_in_arena(arena* memory, string text) {
     error_code code = error_code_get();
-    span rest = arena_get_free(memory);
     json_document document;
     json_parse_state parse;
     json_value* values;
@@ -518,11 +490,8 @@ json_document json_parse_in_arena(arena* memory, string text) {
     if (memory == NULL) {
         return json_document_fail(text, ERROR_CODE_ARGUMENT_INVALID);
     }
-    if (!json_parse_prepare(&parse, text)) {
+    if (!json_parse_prepare(&parse, text) || !string_arena_check(memory, text)) {
         return json_document_fail(text, error_code_get());
-    }
-    if (memory_overlap(text.data, text.size, rest.data, rest.size)) {
-        return json_document_fail(text, ERROR_CODE_SPAN_OVERLAP);
     }
     mark = arena_get_mark(memory);
     values = (json_value*)arena_allocate_uninitialized(memory, 0, COMPILER_ALIGN_OF(json_value));
@@ -613,184 +582,67 @@ string json_get_text(json_document document, u32 value) {
     return string_make(document.text.data + item->start, item->size);
 }
 
-/*
- * Gives the next character of the characters of a string, from `*position` in the bytes between
- * the quotation marks. Writes the character in UTF-8 into `character`, moves `*position` after
- * it, and gives the number of bytes. A byte that is not part of an escape sequence is one
- * character: the bytes of a character in UTF-8 come one by one.
- */
+/* Reads the next character of a string. Refer to `escaped_text_next`. */
 static usize json_character_next(const u8* bytes, usize size, usize* position, u8* character) {
     usize at = *position;
     u32 code_point;
 
     if (bytes[at] != '\\') {
-        character[0] = bytes[at];
-        *position = at + 1;
+        return escaped_text_next_plain(bytes, size, position, character);
+    }
+    if (bytes[at + 1] != 'u') {
+        character[0] = json_escape_get_letter(bytes[at + 1]);
+        *position = at + 2;
         return 1;
     }
-    switch (bytes[at + 1]) {
-        case 'b':
-            character[0] = '\b';
-            break;
-        case 'f':
-            character[0] = '\f';
-            break;
-        case 'n':
-            character[0] = '\n';
-            break;
-        case 'r':
-            character[0] = '\r';
-            break;
-        case 't':
-            character[0] = '\t';
-            break;
-        case 'u':
-            code_point = 0;
-            for (usize digit = 0; digit < 4; digit += 1) {
-                code_point = (code_point << 4) | json_hex_value(bytes[at + 2 + digit]);
-            }
+    code_point = escaped_text_get_code_point(bytes + at + 2, 4);
+    at += 6;
+    if ((code_point >= 0xD800u) && (code_point <= 0xDBFFu) && ((at + 6) <= size) && (bytes[at] == '\\') &&
+        (bytes[at + 1] == 'u')) {
+        u32 low = escaped_text_get_code_point(bytes + at + 2, 4);
+
+        if ((low >= 0xDC00u) && (low <= 0xDFFFu)) {
+            code_point = 0x10000u + ((code_point - 0xD800u) << 10) + (low - 0xDC00u);
             at += 6;
-            if ((code_point >= 0xD800u) && (code_point <= 0xDBFFu) && ((at + 6) <= size) && (bytes[at] == '\\') &&
-                (bytes[at + 1] == 'u')) {
-                u32 low = 0;
-
-                for (usize digit = 0; digit < 4; digit += 1) {
-                    low = (low << 4) | json_hex_value(bytes[at + 2 + digit]);
-                }
-                if ((low >= 0xDC00u) && (low <= 0xDFFFu)) {
-                    code_point = 0x10000u + ((code_point - 0xD800u) << 10) + (low - 0xDC00u);
-                    at += 6;
-                }
-            }
-            *position = at;
-            if ((code_point >= 0xD800u) && (code_point <= 0xDFFFu)) {
-                memory_copy(character, JSON_REPLACEMENT, sizeof(JSON_REPLACEMENT));
-                return sizeof(JSON_REPLACEMENT);
-            }
-            return utf8_code_point_encode(memory_make_span(character, UTF8_CODE_POINT_SIZE_MAX), code_point).size;
-        default:
-            character[0] = bytes[at + 1];
-            break;
-    }
-    *position = at + 2;
-    return 1;
-}
-
-/* Gives the bytes between the quotation marks of a string value, or `NULL` data if the value is not a string. */
-static string json_string_get_content(json_document document, u32 value) {
-    const json_value* item;
-
-    if (json_get_kind(document, value) != JSON_KIND_STRING) {
-        return string_make(NULL, 0);
-    }
-    item = json_value_at(document, value);
-    return string_make(document.text.data + item->start + 1, item->size - 2);
-}
-
-/* Decodes the characters of a string. Writes them if `output` is not NULL. Gives the number of bytes. */
-static usize json_string_characters(string content, u8* output) {
-    const u8* bytes = (const u8*)content.data;
-    usize position = 0;
-    usize total = 0;
-
-    while (position < content.size) {
-        u8 character[4];
-        usize size = json_character_next(bytes, content.size, &position, character);
-
-        if (output != NULL) {
-            memory_copy(output + total, character, size);
         }
-        total += size;
     }
-    return total;
+    *position = at;
+    if ((code_point >= 0xD800u) && (code_point <= 0xDFFFu)) {
+        memory_copy(character, JSON_REPLACEMENT, sizeof(JSON_REPLACEMENT));
+        return sizeof(JSON_REPLACEMENT);
+    }
+    return utf8_code_point_encode(memory_make_span(character, ESCAPED_TEXT_CHARACTER_SIZE_MAX), code_point).size;
+}
+
+/* Gives the characters of a string value. The data is `NULL` if the value is not a string. */
+static escaped_text json_string_get_characters(json_document document, u32 value) {
+    escaped_text text = {{NULL, 0}, json_character_next};
+
+    if (json_get_kind(document, value) == JSON_KIND_STRING) {
+        const json_value* item = json_value_at(document, value);
+
+        text.content = string_make(document.text.data + item->start + 1, item->size - 2);
+    }
+    return text;
 }
 
 bool32 json_string_match(json_document document, u32 value, string expected) {
-    string content = json_string_get_content(document, value);
-    const u8* bytes = (const u8*)content.data;
-    usize position = 0;
-    usize matched = 0;
+    escaped_text text = json_string_get_characters(document, value);
+    escaped_text other = {expected, escaped_text_next_plain};
 
-    if (content.data == NULL) {
-        return FALSE;
-    }
-    while (position < content.size) {
-        u8 character[4];
-        usize size = json_character_next(bytes, content.size, &position, character);
-
-        if ((size > (expected.size - matched)) || !memory_match(character, expected.data + matched, size)) {
-            return FALSE;
-        }
-        matched += size;
-    }
-    return matched == expected.size;
+    return (text.content.data != NULL) && escaped_text_match(text, other);
 }
 
 usize json_string_decode_size(json_document document, u32 value) {
-    string content = json_string_get_content(document, value);
-
-    if (content.data == NULL) {
-        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return JSON_SIZE_INVALID;
-    }
-    return json_string_characters(content, NULL);
+    return escaped_text_decode_size(json_string_get_characters(document, value));
 }
 
 string json_string_decode(span destination, json_document document, u32 value) {
-    string content = json_string_get_content(document, value);
-    usize size;
-
-    if (content.data == NULL) {
-        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return string_make(NULL, 0);
-    }
-    size = json_string_characters(content, NULL);
-    if (destination.data == NULL) {
-        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return string_make(NULL, 0);
-    }
-    if (destination.size < size) {
-        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
-        return string_make(NULL, 0);
-    }
-    if (memory_overlap(content.data, content.size, destination.data, size)) {
-        error_code_set(ERROR_CODE_SPAN_OVERLAP);
-        return string_make(NULL, 0);
-    }
-    json_string_characters(content, (u8*)destination.data);
-    return string_make((const char*)destination.data, size);
+    return escaped_text_decode(destination, json_string_get_characters(document, value));
 }
 
 string json_string_decode_in_arena(arena* memory, json_document document, u32 value) {
-    string content = json_string_get_content(document, value);
-    span rest = arena_get_free(memory);
-    error_code code = error_code_get();
-    usize size = content.size;
-    usize mark;
-    u8* output;
-
-    if ((memory == NULL) || (content.data == NULL)) {
-        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return string_make(NULL, 0);
-    }
-    if (memory_overlap(content.data, content.size, rest.data, rest.size)) {
-        error_code_set(ERROR_CODE_SPAN_OVERLAP);
-        return string_make(NULL, 0);
-    }
-    mark = arena_get_mark(memory);
-    /* An escape sequence has more bytes than its character. Thus the bytes of the value are sufficient, and the arena
-     * gets back the bytes that stay. The function counts the characters only for an arena with fewer free bytes. */
-    output = (u8*)arena_allocate_uninitialized(memory, size, 1);
-    if (output == NULL) {
-        output = (u8*)arena_allocate_uninitialized(memory, json_string_characters(content, NULL), 1);
-        if (output == NULL) {
-            return string_make(NULL, 0);
-        }
-        error_code_set(code);
-    }
-    size = json_string_characters(content, output);
-    arena_reset(memory, mark + size);
-    return string_make((const char*)output, size);
+    return escaped_text_decode_in_arena(memory, json_string_get_characters(document, value));
 }
 
 /*
@@ -832,7 +684,7 @@ static bool32 json_number_get_magnitude(json_document document, u32 value, bool3
     *negative = (bytes[0] == '-');
     position = *negative ? 1 : 0;
     integer_start = position;
-    while ((position < item->size) && json_is_digit(bytes[position])) {
+    while ((position < item->size) && digit_is_decimal(bytes[position])) {
         position += 1;
     }
     integer_count = position - integer_start;
@@ -840,7 +692,7 @@ static bool32 json_number_get_magnitude(json_document document, u32 value, bool3
     if ((position < item->size) && (bytes[position] == '.')) {
         position += 1;
         fraction_start = position;
-        while ((position < item->size) && json_is_digit(bytes[position])) {
+        while ((position < item->size) && digit_is_decimal(bytes[position])) {
             position += 1;
         }
         fraction_count = position - fraction_start;
@@ -1256,7 +1108,7 @@ void json_write_f64(json_writer* writer, f64 value) {
         return;
     }
     text = string_from_f64(SPAN_FROM_ARRAY(digits), value);
-    if (!json_is_digit((u8)text.data[text.size - 1])) {
+    if (!digit_is_decimal((u8)text.data[text.size - 1])) {
         /* The text is a word: an infinity or a NaN. */
         json_writer_fail(writer, ERROR_CODE_NUMBER_OUT_OF_RANGE);
         return;

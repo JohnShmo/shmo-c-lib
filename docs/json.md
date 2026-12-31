@@ -12,6 +12,7 @@ The functions call no function of an operating system. Thus the build compiles t
 | --- | --- |
 | `include/shmo/json.h` | The declarations of the functions and of the types |
 | `src/json.c` | The functions |
+| `src/escaped_text.h` | The decode of a string with escape sequences, which `json.c` and `toml.c` use |
 | `tests/json_test.c` | The test program |
 
 ## Functions
