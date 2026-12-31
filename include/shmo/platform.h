@@ -548,6 +548,14 @@ typedef struct platform_child_options {
      */
     string_list variables;
     /**
+     * The working directory of the child. An empty text gives the child the one of this process. A relative path starts
+     * at the working directory of this process.
+     *
+     * The directory has no effect on the path of the program. A relative path of the program also starts at the working
+     * directory of this process.
+     */
+    string directory;
+    /**
      * The handle of the `io_file` that is the standard input stream of the child. `NULL` gives the child the stream
      * of this process.
      */
@@ -563,6 +571,7 @@ static inline platform_child_options platform_child_options_make(void) {
     platform_child_options options;
 
     options.variables = string_list_make(NULL, 0);
+    options.directory = string_make(NULL, 0);
     options.input = NULL;
     options.output = NULL;
     options.error = NULL;
@@ -586,10 +595,11 @@ SHMO_API usize platform_child_start_size(string path, string_list arguments, pla
  *
  * The child gets the path as its first argument, and then the arguments. It gets the
  * environment variables, the working directory, and the three standard streams of this process.
- * The options can change the variables and the streams.
+ * The options can change each of the three.
  * The function uses the destination only during the call.
  *
- * The function can fail with these error codes, in addition to the codes of a path.
+ * The function can fail with these error codes, in addition to the codes of a path. The path of the program and the
+ * directory of the options can give the codes of a path.
  * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`. It
  * also shows an argument or a variable that has `NULL` data and bytes, or that contains a zero
  * byte. It shows a variable that has no `=` or no name, and a stream that is not an open file. On
@@ -599,9 +609,10 @@ SHMO_API usize platform_child_start_size(string path, string_list arguments, pla
  * The code `ERROR_CODE_SPAN_MISALIGNED` shows that the destination does not start at an
  * address that a pointer permits.
  * The code `ERROR_CODE_SPAN_OVERLAP` shows that the destination overlaps the path, a list, an
- * argument, or a variable.
+ * argument, a variable, or the directory.
  * The code `ERROR_CODE_INPUT_TOO_LARGE` shows a command line that the system does not accept.
- * The code `ERROR_CODE_FILE_NOT_FOUND` shows that no file has the path.
+ * The code `ERROR_CODE_FILE_NOT_FOUND` shows that no file has the path, or that the directory of the options is not a
+ * directory.
  * The code `ERROR_CODE_FILE_ACCESS_DENIED` shows that the system does not permit the start.
  * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system, for example a file that
  * is not an executable. On Windows, a batch file is not a program for the function. A path that
@@ -624,8 +635,8 @@ SHMO_API platform_child platform_child_start(span destination, string path, stri
  * these error codes.
  * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`.
  * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes.
- * The code `ERROR_CODE_SPAN_OVERLAP` shows that the path, a list, an argument, or a variable is in the free bytes of
- * the arena.
+ * The code `ERROR_CODE_SPAN_OVERLAP` shows that the path, a list, an argument, a variable, or the directory is in the
+ * free bytes of the arena.
  *
  * @param memory The arena that gives the memory for the work of the function.
  * @param path The path of the executable file. `platform_find_program_in_arena` gives it from a name.
