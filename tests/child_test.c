@@ -12,7 +12,9 @@
  * starts a child with `--print` and gives its exit status. Thus a test can find the line.
  *
  * The argument `--variables` examines the environment: a name and its value follow, or a name and `--absent`. The
- * argument `--streams` writes one line to each of the two output streams. With `--streams-exchanged`, the program
+ * argument `--directory` examines the working directory: its complete path follows, and then a name and a value as for
+ * `--variables`. With `--directory-relative`, the program starts a child with its own name and with the directory `..`.
+ * The argument `--streams` writes one line to each of the two output streams. With `--streams-exchanged`, the program
  * starts a child with `--streams` whose output streams are the ones of the program in the other sequence. The argument
  * `--fill` writes more bytes than a pipe holds. The argument `--wait` reads the standard input stream to its end, and
  * `--copy` also writes the bytes of each read to the standard output stream.
@@ -492,6 +494,134 @@ static bool32 test_child_options_fail_check(void) {
     return TRUE;
 }
 
+/* The directory for the children, below the working directory. The library cannot remove a directory. */
+#define TEST_DIRECTORY "child_test_directory"
+
+/* Makes a directory that an earlier run of the program can have left there. */
+static bool32 test_directory_make(string path) {
+    return platform_make_directory(path) || (error_code_get() == ERROR_CODE_PATH_EXISTS);
+}
+
+/* Starts a program with a directory and a variable. The child must find itself in the directory with the complete path
+ * `expected`. Gives its exit status, or -1 on failure. */
+static i32 test_child_run_in(string path, string directory, string expected, bool32 has_variable) {
+    static const string VARIABLES[] = {STRING_INITIALIZER("SHMO_CHILD_TEST=one")};
+    platform_child_options options = platform_child_options_make();
+    arena memory = arena_make(SPAN_FROM_ARRAY(test_memory.bytes));
+    string arguments[4];
+    platform_child child;
+    i32 status = -1;
+
+    arguments[0] = STRING_LITERAL("--directory");
+    arguments[1] = expected;
+    arguments[2] = STRING_LITERAL("SHMO_CHILD_TEST");
+    arguments[3] = has_variable ? STRING_LITERAL("one") : STRING_LITERAL("--absent");
+    options.directory = directory;
+    options.variables = string_list_make(VARIABLES, has_variable ? 1 : 0);
+    child = platform_child_start_in_arena(&memory, path, string_list_make(arguments, ARRAY_COUNT(arguments)), options);
+    return ((child.handle != NULL) && platform_child_wait(child, &status)) ? status : -1;
+}
+
+static bool32 test_child_directory_check(void) {
+    static const string BY_NAME[] = {STRING_INITIALIZER("--directory-relative")};
+    /* The directory of the options, and the end of the path that the child finds. */
+    static const struct {
+        string directory;
+        string expected;
+    } ROWS[] = {
+        {{NULL, 0}, {NULL, 0}},
+        {STRING_INITIALIZER("."), {NULL, 0}},
+        {STRING_INITIALIZER(TEST_DIRECTORY), STRING_INITIALIZER("/" TEST_DIRECTORY)},
+        {STRING_INITIALIZER(TEST_DIRECTORY "/"), STRING_INITIALIZER("/" TEST_DIRECTORY)},
+        {STRING_INITIALIZER("./" TEST_DIRECTORY "/a b/.."), STRING_INITIALIZER("/" TEST_DIRECTORY)},
+        {STRING_INITIALIZER(TEST_DIRECTORY "/a b"), STRING_INITIALIZER("/" TEST_DIRECTORY "/a b")},
+        {STRING_INITIALIZER(TEST_DIRECTORY "/\xC3\xA9\xF0\x9F\x98\x80"),
+         STRING_INITIALIZER("/" TEST_DIRECTORY "/\xC3\xA9\xF0\x9F\x98\x80")},
+#if PLATFORM_OS_WINDOWS
+        {STRING_INITIALIZER(TEST_DIRECTORY "\\a b"), STRING_INITIALIZER("/" TEST_DIRECTORY "/a b")},
+#endif
+    };
+    static u8 bytes[KILOBYTES(64)];
+    arena memory = arena_make(SPAN_FROM_ARRAY(bytes));
+    string root = platform_get_working_directory_in_arena(&memory);
+    platform_child_options options = platform_child_options_make();
+
+    CHECK(root.data != NULL);
+    CHECK(test_directory_make(STRING_LITERAL(TEST_DIRECTORY)));
+    CHECK(test_directory_make(STRING_LITERAL(TEST_DIRECTORY "/a b")));
+    CHECK(test_directory_make(STRING_LITERAL(TEST_DIRECTORY "/\xC3\xA9\xF0\x9F\x98\x80")));
+    for (usize index = 0; index < ARRAY_COUNT(ROWS); index += 1) {
+        usize mark = arena_get_mark(&memory);
+        string expected = string_concatenate_in_arena(&memory, root, ROWS[index].expected);
+
+        CHECK(test_child_run_in(test_path, ROWS[index].directory, expected, (index % 2) != 0) == TEST_CHILD_PASSES);
+        /* The complete path of the directory */
+        CHECK(test_child_run_in(test_path, expected, expected, (index % 2) == 0) == TEST_CHILD_PASSES);
+        arena_reset(&memory, mark);
+    }
+
+    /* The child is in the directory of the program, thus the name of the file is a relative path. */
+    options.directory = string_slice(test_path, 0, string_find_last(test_path, STRING_LITERAL("/")));
+    CHECK(test_child_run_with(string_list_make(BY_NAME, 1), options) == TEST_CHILD_PASSES);
+    return TRUE;
+}
+
+/* The start fails if the directory is not correct, and no child runs. */
+static bool32 test_child_directory_fail_check(void) {
+    static const string EXIT[] = {STRING_INITIALIZER("--exit")};
+    static char long_path[PLATFORM_PATH_SIZE_MAX + 1];
+    const struct {
+        string directory;
+        error_code code;
+        /* The size function examines the text, and not the disk. */
+        bool32 has_size;
+    } ROWS[] = {
+        {STRING_LITERAL(TEST_DIRECTORY "/absent"), ERROR_CODE_FILE_NOT_FOUND, TRUE},
+        {STRING_LITERAL("child_test_file.txt"), ERROR_CODE_FILE_NOT_FOUND, TRUE},
+        {string_make(NULL, 3), ERROR_CODE_ARGUMENT_INVALID, FALSE},
+        {string_make("a\0b", 3), ERROR_CODE_PATH_INVALID, FALSE},
+        {string_make(long_path, sizeof(long_path)), ERROR_CODE_PATH_TOO_LONG, FALSE},
+#if PLATFORM_OS_WINDOWS
+        {STRING_LITERAL("a\xFF"), ERROR_CODE_PATH_INVALID, FALSE},
+#endif
+    };
+    string_list none = string_list_make(NULL, 0);
+    platform_child_options options = platform_child_options_make();
+    io_file writer = io_open(STRING_LITERAL("child_test_file.txt"), IO_FILE_MODE_WRITE);
+    platform_child child;
+    arena memory;
+    usize size;
+    i32 status = -1;
+
+    CHECK(io_write(writer, STRING_LITERAL("a")) && io_close(writer));
+    memory_fill(long_path, 'a', sizeof(long_path));
+    for (usize index = 0; index < ARRAY_COUNT(ROWS); index += 1) {
+        options.directory = ROWS[index].directory;
+        CHECK((platform_child_start_size(test_path, none, options) != PLATFORM_SIZE_INVALID) == ROWS[index].has_size);
+        error_code_set(ERROR_CODE_NONE);
+        child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), test_path, none, options);
+        CHECK((child.handle == NULL) && (error_code_get() == ROWS[index].code));
+        memory = arena_make(SPAN_FROM_ARRAY(test_memory.bytes));
+        error_code_set(ERROR_CODE_NONE);
+        child = platform_child_start_in_arena(&memory, test_path, none, options);
+        CHECK((child.handle == NULL) && (error_code_get() == ROWS[index].code) && (memory.used == 0));
+    }
+
+    /* The directory after the bytes that the start writes, and then in them */
+    size = platform_child_start_size(test_path, string_list_make(EXIT, 1), platform_child_options_make());
+    CHECK((size != PLATFORM_SIZE_INVALID) && (size < sizeof(test_memory)));
+    test_memory.bytes[size] = '.';
+    options.directory = string_make(test_memory.bytes + size, 1);
+    child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), test_path, string_list_make(EXIT, 1), options);
+    CHECK((child.handle != NULL) && platform_child_wait(child, &status) && (status == TEST_EXIT_STATUS));
+    test_memory.bytes[size - 1u] = '.';
+    options.directory = string_make(test_memory.bytes + size - 1u, 1);
+    error_code_set(ERROR_CODE_NONE);
+    child = platform_child_start(SPAN_FROM_ARRAY(test_memory.bytes), test_path, string_list_make(EXIT, 1), options);
+    CHECK((child.handle == NULL) && (error_code_get() == ERROR_CODE_SPAN_OVERLAP));
+    return TRUE;
+}
+
 /* Starts a child whose streams are pipes, and gives the bytes that the child writes. With one pipe, the two streams of
  * the child go into `output`. Gives `NULL` data on failure. */
 static string test_child_read(arena* memory, string argument, string* error) {
@@ -731,12 +861,14 @@ static bool32 test_arguments_make_check(void) {
 }
 
 static test_function* const TESTS[] = {
-    test_find_path_check,      test_find_search_check,     test_child_arguments_check,    test_child_status_check,
-    test_child_failures_check, test_arguments_make_check,  test_find_arena_check,         test_child_arena_check,
-    test_child_overlap_check,  test_child_variables_check, test_child_options_fail_check, test_child_streams_check,
-    test_child_closed_check,   test_child_input_check,     test_interrupts_check,
+    test_find_path_check,       test_find_search_check,          test_child_arguments_check,
+    test_child_status_check,    test_child_failures_check,       test_arguments_make_check,
+    test_find_arena_check,      test_child_arena_check,          test_child_overlap_check,
+    test_child_variables_check, test_child_options_fail_check,   test_child_streams_check,
+    test_child_closed_check,    test_child_input_check,          test_interrupts_check,
+    test_child_directory_check, test_child_directory_fail_check,
 #if PLATFORM_OS_WINDOWS
-    test_child_batch_check,    test_child_rename_check,
+    test_child_batch_check,     test_child_rename_check,
 #endif
 };
 
@@ -756,15 +888,25 @@ static i32 test_child_examine(string_list args) {
     return TEST_CHILD_PASSES;
 }
 
-/* Compares a variable of the environment with the arguments: its name, and its value or `--absent`. */
-static i32 test_child_variables_examine(string_list args) {
+/* Compares a variable of the environment with its value, or with `--absent`. */
+static i32 test_child_variables_examine(string name, string expected) {
     static char bytes[KILOBYTES(4)];
-    string value = platform_get_environment(SPAN_FROM_ARRAY(bytes), args.data[2]);
-    bool32 passes = string_match(args.data[3], STRING_LITERAL("--absent"))
+    string value = platform_get_environment(SPAN_FROM_ARRAY(bytes), name);
+    bool32 passes = string_match(expected, STRING_LITERAL("--absent"))
                         ? ((value.data == NULL) && (error_code_get() == ERROR_CODE_VARIABLE_NOT_FOUND))
-                        : ((value.data != NULL) && string_match(value, args.data[3]));
+                        : ((value.data != NULL) && string_match(value, expected));
 
     return passes ? TEST_CHILD_PASSES : TEST_CHILD_FAILS;
+}
+
+/* Starts this program again: its path is only its name, and its directory is the one above the working directory. */
+static i32 test_child_directory_relative(void) {
+    static char bytes[PLATFORM_PATH_SIZE_MAX];
+    string directory = platform_get_working_directory(SPAN_FROM_ARRAY(bytes));
+    usize name = string_find_last(test_path, STRING_LITERAL("/")) + 1;
+
+    directory = string_slice(directory, 0, string_find_last(directory, STRING_LITERAL("/")));
+    return test_child_run_in(string_slice(test_path, name, test_path.size), STRING_LITERAL(".."), directory, FALSE);
 }
 
 static i32 test_child_streams_write(void) {
@@ -934,7 +1076,15 @@ static bool32 test_child_work(string_list args, i32* status) {
     string work = args.data[1];
 
     if (string_match(work, STRING_LITERAL("--variables")) && (args.size == 4)) {
-        *status = test_child_variables_examine(args);
+        *status = test_child_variables_examine(args.data[2], args.data[3]);
+    } else if (string_match(work, STRING_LITERAL("--directory")) && (args.size == 5)) {
+        static char bytes[PLATFORM_PATH_SIZE_MAX];
+        string directory = platform_get_working_directory(SPAN_FROM_ARRAY(bytes));
+
+        *status = string_match(directory, args.data[2]) ? test_child_variables_examine(args.data[3], args.data[4])
+                                                        : TEST_CHILD_FAILS;
+    } else if (string_match(work, STRING_LITERAL("--directory-relative"))) {
+        *status = test_child_directory_relative();
     } else if (string_match(work, STRING_LITERAL("--streams"))) {
         *status = test_child_streams_write();
     } else if (string_match(work, STRING_LITERAL("--streams-exchanged"))) {

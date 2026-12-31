@@ -48,6 +48,7 @@
 #define LINUX_CALL_DUPLICATE 292
 #define LINUX_CALL_RENAME_AT 264
 #define LINUX_CALL_WORKING_DIRECTORY 79
+#define LINUX_CALL_CHANGE_DIRECTORY 80
 #define LINUX_CALL_SIGNAL_ACTION 13
 #define LINUX_CALL_POLL 271
 #elif PLATFORM_ARCH_X86
@@ -72,6 +73,7 @@
 #define LINUX_CALL_DUPLICATE 330
 #define LINUX_CALL_RENAME_AT 302
 #define LINUX_CALL_WORKING_DIRECTORY 183
+#define LINUX_CALL_CHANGE_DIRECTORY 12
 #define LINUX_CALL_SIGNAL_ACTION 174
 #define LINUX_CALL_POLL 309
 #elif PLATFORM_ARCH_ARM32
@@ -96,6 +98,7 @@
 #define LINUX_CALL_DUPLICATE 358
 #define LINUX_CALL_RENAME_AT 329
 #define LINUX_CALL_WORKING_DIRECTORY 183
+#define LINUX_CALL_CHANGE_DIRECTORY 12
 #define LINUX_CALL_SIGNAL_ACTION 174
 #define LINUX_CALL_POLL 336
 #elif PLATFORM_ARCH_ARM64 || PLATFORM_ARCH_RISCV64 || PLATFORM_ARCH_RISCV32
@@ -125,6 +128,7 @@
 #define LINUX_CALL_RENAME_AT 276
 #endif
 #define LINUX_CALL_WORKING_DIRECTORY 17
+#define LINUX_CALL_CHANGE_DIRECTORY 49
 #define LINUX_CALL_SIGNAL_ACTION 134
 /* The 32-bit RISC-V processor has only the call with a 64-bit time. */
 #if PLATFORM_ARCH_RISCV32
@@ -1820,7 +1824,8 @@ static usize linux_child_size(const linux_variables* environment, string path, s
     string_list variables = options.variables;
     usize size;
 
-    if (!linux_path_convert(text, path)) {
+    if (!linux_path_convert(text, path) ||
+        ((options.directory.size > 0) && !linux_path_convert(text, options.directory))) {
         return PLATFORM_SIZE_INVALID;
     }
     if (((arguments.data == NULL) && (arguments.size > 0)) || ((variables.data == NULL) && (variables.size > 0))) {
@@ -1984,15 +1989,47 @@ static iptr linux_child_pipe_open(i32* pipe) {
     return 0;
 }
 
-/* The child continues here after the clone call. It sets its streams, and it starts the program. If the program does
- * not start, it writes the error of the kernel to the pipe, and it stops. The pipe closes when
- * the program starts. */
+/* The paths of a child that gets a working directory of its own. */
+typedef struct linux_child_paths {
+    char directory[PLATFORM_PATH_SIZE_MAX + 1];
+    /* The path that leads to the program from each directory. */
+    char program[PLATFORM_PATH_SIZE_MAX + 1];
+} linux_child_paths;
+
+/* Writes the paths of a child with a directory. The child changes its directory before the program starts, thus the
+ * path of the program must start at the root directory. Gives FALSE with the error code on failure. */
+static bool32 linux_child_paths_make(linux_child_paths* paths, string path, string directory) {
+    usize size = 0;
+
+    if (!string_starts_with(path, STRING_LITERAL("/"))) {
+        size = linux_read_working_directory(paths->program);
+        if (size == PLATFORM_SIZE_INVALID) {
+            return FALSE;
+        }
+        if ((size + 1 + path.size) > PLATFORM_PATH_SIZE_MAX) {
+            error_code_set(ERROR_CODE_PATH_TOO_LONG);
+            return FALSE;
+        }
+        paths->program[size] = '/';
+        size += 1;
+    }
+    return linux_path_convert(paths->program + size, path) && linux_path_convert(paths->directory, directory);
+}
+
+/* The child continues here after the clone call. It sets its streams and its directory, and it starts the program. If
+ * the program does not start, it writes the error of the kernel to the pipe, and it stops. The pipe closes when the
+ * program starts. `paths` is NULL if the child stays in the directory of the process. */
 static COMPILER_NO_RETURN void linux_child_run(const char* const* texts, const char* const* environment,
-                                               platform_child_options options, const i32* pipe) {
+                                               const linux_child_paths* paths, platform_child_options options,
+                                               const i32* pipe) {
+    const char* program = (paths != NULL) ? paths->program : texts[0];
     i32 error = (i32)linux_child_streams_set(options, pipe[0]);
 
+    if ((error == 0) && (paths != NULL)) {
+        error = (i32)linux_system_call(LINUX_CALL_CHANGE_DIRECTORY, (iptr)paths->directory, 0, 0, 0, 0, 0);
+    }
     if (error == 0) {
-        error = (i32)linux_system_call(LINUX_CALL_EXECUTE, (iptr)texts[0], (iptr)texts, (iptr)environment, 0, 0, 0);
+        error = (i32)linux_system_call(LINUX_CALL_EXECUTE, (iptr)program, (iptr)texts, (iptr)environment, 0, 0, 0);
     }
     linux_system_call(LINUX_CALL_WRITE, pipe[1], (iptr)&error, sizeof(error), 0, 0, 0);
     linux_system_call(LINUX_CALL_EXIT_GROUP, LINUX_CHILD_EXECUTE_FAILED, 0, 0, 0, 0, 0);
@@ -2012,10 +2049,13 @@ static bool32 linux_list_overlaps(span block, usize size, string_list list) {
     return FALSE;
 }
 
-/* Tells if the first bytes of a block overlap the path, a list, an argument, or a variable of a child. */
-static bool32 linux_child_overlaps(span block, usize size, string path, string_list arguments, string_list variables) {
-    return memory_overlap(path.data, path.size, block.data, size) || linux_list_overlaps(block, size, arguments) ||
-           linux_list_overlaps(block, size, variables);
+/* Tells if the first bytes of a block overlap the path, a list, an argument, a variable, or the directory of a child.
+ */
+static bool32 linux_child_overlaps(span block, usize size, string path, string_list arguments,
+                                   platform_child_options options) {
+    return memory_overlap(path.data, path.size, block.data, size) ||
+           memory_overlap(options.directory.data, options.directory.size, block.data, size) ||
+           linux_list_overlaps(block, size, arguments) || linux_list_overlaps(block, size, options.variables);
 }
 
 /* Tells if a text of a list from the position `start` has a variable with the name. */
@@ -2058,11 +2098,16 @@ static platform_child linux_child_start(const linux_variables* variables, void* 
     const char* const* environment = variables->entries;
     char* position =
         (char*)block + (linux_child_pointer_count(variables, arguments, options.variables) * sizeof(char*));
+    bool32 has_directory = options.directory.size > 0;
+    linux_child_paths paths;
     i32 pipe[2];
     i32 error = 0;
     iptr identity;
     iptr result;
 
+    if (has_directory && !linux_child_paths_make(&paths, path, options.directory)) {
+        return linux_make_child(0);
+    }
     texts[0] = position;
     position = linux_write_child_text(position, path);
     for (usize index = 0; index < arguments.size; index += 1) {
@@ -2085,7 +2130,7 @@ static platform_child linux_child_start(const linux_variables* variables, void* 
     }
     identity = linux_system_call(LINUX_CALL_CLONE, LINUX_SIGNAL_CHILD, 0, 0, 0, 0, 0);
     if (identity == 0) {
-        linux_child_run(texts, environment, options, pipe);
+        linux_child_run(texts, environment, has_directory ? &paths : NULL, options, pipe);
     }
     linux_close(pipe[1]);
     if (linux_result_is_error(identity)) {
@@ -2132,7 +2177,7 @@ static platform_child linux_child_start_in(const linux_variables* variables, spa
         error_code_set(ERROR_CODE_SPAN_MISALIGNED);
         return linux_make_child(0);
     }
-    if (linux_child_overlaps(destination, size, path, arguments, options.variables)) {
+    if (linux_child_overlaps(destination, size, path, arguments, options)) {
         error_code_set(ERROR_CODE_SPAN_OVERLAP);
         return linux_make_child(0);
     }
@@ -2165,7 +2210,7 @@ platform_child platform_child_start_in_arena(arena* memory, string path, string_
         /* `linux_child_size` gives the error code. */
     } else if (memory == NULL) {
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-    } else if (linux_child_overlaps(rest, rest.size, path, arguments, options.variables)) {
+    } else if (linux_child_overlaps(rest, rest.size, path, arguments, options)) {
         error_code_set(ERROR_CODE_SPAN_OVERLAP);
     } else {
         usize mark = arena_get_mark(memory);

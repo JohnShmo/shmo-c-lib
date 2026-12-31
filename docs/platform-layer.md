@@ -344,13 +344,14 @@ The child gets the path as its first argument, and then the arguments. The child
 
 The options can change a part of this list. Refer to [Options of a child](#options-of-a-child).
 
-`platform_child_start` uses its destination only during the call. The destination must start at an address that a pointer permits. `platform_child_start_size` gives its size. The path, the lists, the arguments, and the variables must not have bytes in the destination. The function fails with `ERROR_CODE_SPAN_OVERLAP` for such an input. `platform_child_start_in_arena` takes the same memory from an arena, and gives it back before it returns.
+`platform_child_start` uses its destination only during the call. The destination must start at an address that a pointer permits. `platform_child_start_size` gives its size. The path, the lists, the arguments, the variables, and the directory must not have bytes in the destination. The function fails with `ERROR_CODE_SPAN_OVERLAP` for such an input. `platform_child_start_in_arena` takes the same memory from an arena, and gives it back before it returns.
 
 `platform_child_wait` waits until the child stops. After the call, the handle of the child is not correct, also on failure. Call `platform_child_wait` one time for each child.
 
 | Event | Result of the start | Result of the wait |
 | --- | --- | --- |
 | No file has the path. | `ERROR_CODE_FILE_NOT_FOUND` | None |
+| The directory of the options does not exist, or it is not a directory. | `ERROR_CODE_FILE_NOT_FOUND` | None |
 | The system does not permit the start. | `ERROR_CODE_FILE_ACCESS_DENIED` | None |
 | The file is not a program for the system. | `ERROR_CODE_SYSTEM_FAILED` | None |
 | The child stops with an exit status. | A child | The exit status |
@@ -365,6 +366,7 @@ On Linux, the list of variables comes from the first stack of the process, or fr
 | Member | Contents |
 | --- | --- |
 | `variables` | More variables for the environment, each in the form `NAME=value` |
+| `directory` | The working directory. An empty text gives the child the one of the process. |
 | `input` | The handle of the `io_file` that is the standard input stream of the child |
 | `output` | The handle of the `io_file` that is the standard output stream of the child |
 | `error` | The handle of the `io_file` that is the standard error stream of the child |
@@ -379,6 +381,14 @@ These rules apply to the variables:
 - A text with no `=`, with no name, or with a zero byte gives `ERROR_CODE_ARGUMENT_INVALID`. On Windows, a text that is not correct UTF-8 gives it also.
 
 With variables, the work block also holds the environment of the child. Thus its size depends on the environment of the process.
+
+These rules apply to the directory:
+
+- A relative path starts at the working directory of the process.
+- The directory has no effect on the path of the program. A relative path of the program also starts at the working directory of the process.
+- The first argument of the child is the path of the program, as the caller gives it. In a different directory, a relative path there does not lead to the program.
+- A path that is not a correct path gives its error code also from `platform_child_start_size`.
+- If the directory does not exist, no child starts.
 
 Two streams can have one handle. A stream of the process can be a different stream of the child. A handle that is not an open file gives `ERROR_CODE_ARGUMENT_INVALID`.
 
@@ -529,7 +539,7 @@ The name of an environment variable that is not correct UTF-8 gives `ERROR_CODE_
 
 A path that ends with `.bat` or `.cmd` gives `ERROR_CODE_SYSTEM_FAILED` from `platform_child_start` and from its size function. The letters can have each case, and spaces and periods after the extension do not change the result. Windows starts such a batch file with its command interpreter. The command interpreter reads the command line with rules of its own. Thus the child does not get the arguments as they are, and an argument can run as a command.
 
-`CreateProcessW` gets the path of the file. Thus Windows does not search for the program. The child inherits copies of the three standard handles, or of the handles of the options. The files that the library opens are not inheritable, thus the child gets no handle of them.
+`CreateProcessW` gets the path of the file. Thus Windows does not search for the program. The system finds a relative path from the working directory of the process. It wants a complete path for the directory of the child, thus `GetFullPathNameW` makes that path complete. The child inherits copies of the three standard handles, or of the handles of the options. The files that the library opens are not inheritable, thus the child gets no handle of them.
 
 Windows wants the variables of an environment in the sequence of their names, with no difference between the cases of a letter. The environment of the process has this sequence. Thus `platform_child_start` puts each new variable at its place. The time is the number of the variables of the process times the number of the new ones.
 
@@ -727,8 +737,10 @@ The function starts the child in these steps:
 
 1. `pipe2` makes a pipe that closes when a program starts.
 2. `clone` with the signal `SIGCHLD` makes the child. The child is a copy of the process.
-3. The child sets its standard streams with `dup3`. Then it calls `execve`. If the call returns, the child writes the error to the pipe, and stops with the exit status 127.
+3. The child sets its standard streams with `dup3`. With a directory in the options, it calls `chdir`. Then it calls `execve`. If a call fails, the child writes the error to the pipe, and stops with the exit status 127.
 4. The parent reads the pipe. No bytes show that the program started. An error shows that the program did not start: the parent waits for the child and gives the error.
+
+The child changes its directory before `execve` reads the path of the program. Thus the process makes a relative path of the program complete before the clone, but only with a directory in the options.
 
 A process can have a closed standard stream, for example when it is a service. The kernel then gives the number of that stream to the next file that the process opens. Two rules follow from this:
 
@@ -864,6 +876,7 @@ The test `child_functions_pass` does these tests:
 | Results in an arena | The path of the test program and the search in `PATH`. Two children from one arena that has exactly the bytes for one start. An arena that is one byte too small. |
 | Overlap | The path, the list, and an argument in the bytes that the start writes, and after these bytes |
 | Variables | A child examines one variable: a new one, an empty value, a value with a `=`, a name that is not ASCII, a name two times, and a new value for `PATH`. The other variables stay. Each text that is not correct. |
+| Directory | A child compares its working directory: a relative path, a complete path, a path with `..`, and letters that are not ASCII, each with and without a variable. A program that starts with its name only, in the directory above. A directory that does not exist, a file, and each text that is not a correct path. |
 | Streams | The two output streams of a child in one pipe, in two pipes, and in the other sequence. 200 KB from a child through a pipe. A child that answers each text of its input pipe while it runs. A handle that is not an open file. The starts of a process that closed its standard streams, one after the other: a pipe as the input, a pipe as the output, and a path that no file has. |
 | Interruptions | A program interrupts its own terminal: it stops, or it goes on after `platform_process_ignore_interrupts`. A child of a program that ignores the interruption stops. On Windows, the program has a console of its own with no window. |
 | A new path for a program that runs | Only on Windows: the old path is then free for a different program. That program cannot replace the first one. |

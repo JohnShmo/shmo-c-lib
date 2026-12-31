@@ -1647,6 +1647,31 @@ static WCHAR* windows_environment_write(WCHAR* units, string_list variables, con
     return block;
 }
 
+/* Writes the complete path of the directory of a child into `units`, which has `WINDOWS_PATH_UNITS` units. The system
+ * wants a complete path. An empty text gives an empty path. Gives FALSE with the error code on failure. */
+static bool32 windows_child_directory_convert(WCHAR* units, string directory) {
+    WCHAR path[WINDOWS_PATH_UNITS];
+    DWORD count;
+
+    units[0] = 0;
+    if (directory.size == 0) {
+        return TRUE;
+    }
+    if (windows_path_convert(path, directory) == 0) {
+        return FALSE;
+    }
+    count = GetFullPathNameW(path, WINDOWS_PATH_UNITS, units, NULL);
+    if (count == 0) {
+        windows_set_error(GetLastError());
+        return FALSE;
+    }
+    if (count >= WINDOWS_PATH_UNITS) {
+        error_code_set(ERROR_CODE_PATH_TOO_LONG);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /* The work of a child: its command line, its environment, and the size of the two in bytes. */
 typedef struct windows_child_work {
     /* The environment of the process, or NULL if the options have no variables. */
@@ -1657,24 +1682,25 @@ typedef struct windows_child_work {
 
 /* Examines the input of a child, and gives the sizes of its work. The size is `PLATFORM_SIZE_INVALID` on failure. The
  * caller gives the environment back with `windows_child_work_end`, also on failure. */
-static windows_child_work windows_child_work_start(string path, string_list arguments, string_list variables) {
+static windows_child_work windows_child_work_start(string path, string_list arguments, platform_child_options options) {
+    WCHAR directory[WINDOWS_PATH_UNITS];
     windows_child_work work;
     usize units;
 
     work.environment = NULL;
     work.size = PLATFORM_SIZE_INVALID;
     work.line_size = windows_child_line_size(path, arguments);
-    if (work.line_size == PLATFORM_SIZE_INVALID) {
+    if ((work.line_size == PLATFORM_SIZE_INVALID) || !windows_child_directory_convert(directory, options.directory)) {
         return work;
     }
-    if (variables.size > 0) {
+    if (options.variables.size > 0) {
         work.environment = GetEnvironmentStringsW();
         if (work.environment == NULL) {
             windows_set_error(GetLastError());
             return work;
         }
     }
-    units = windows_environment_units(variables, work.environment);
+    units = windows_environment_units(options.variables, work.environment);
     if (units != PLATFORM_SIZE_INVALID) {
         work.size = work.line_size + (units * sizeof(WCHAR));
     }
@@ -1688,7 +1714,7 @@ static void windows_child_work_end(windows_child_work work) {
 }
 
 usize platform_child_start_size(string path, string_list arguments, platform_child_options options) {
-    windows_child_work work = windows_child_work_start(path, arguments, options.variables);
+    windows_child_work work = windows_child_work_start(path, arguments, options);
 
     windows_child_work_end(work);
     return work.size;
@@ -1705,6 +1731,13 @@ static bool32 windows_list_overlaps(span block, string_list list) {
         }
     }
     return FALSE;
+}
+
+/* Tells if a block overlaps the path, a list, an argument, a variable, or the directory of a child. */
+static bool32 windows_child_overlaps(span block, string path, string_list arguments, platform_child_options options) {
+    return memory_overlap(path.data, path.size, block.data, block.size) ||
+           memory_overlap(options.directory.data, options.directory.size, block.data, block.size) ||
+           windows_list_overlaps(block, arguments) || windows_list_overlaps(block, options.variables);
 }
 
 /* Gives a copy of a handle that the child can inherit, or NULL. */
@@ -1748,12 +1781,13 @@ static platform_child windows_make_child(HANDLE handle) {
  * environment is NULL for the one of the process. */
 static platform_child windows_child_run(string path, WCHAR* line, WCHAR* environment, platform_child_options options) {
     WCHAR application[WINDOWS_PATH_UNITS];
+    WCHAR directory[WINDOWS_PATH_UNITS];
     STARTUPINFOW startup;
     PROCESS_INFORMATION information;
     usize count;
 
     count = windows_path_convert(application, path);
-    if (count == 0) {
+    if ((count == 0) || !windows_child_directory_convert(directory, options.directory)) {
         return windows_make_child(NULL);
     }
     for (usize index = 0; index < count; index += 1) {
@@ -1768,12 +1802,13 @@ static platform_child windows_child_run(string path, WCHAR* line, WCHAR* environ
     startup.dwFlags = STARTF_USESTDHANDLES;
 
     /* The child inherits the copies of the standard handles. The files of the library are not
-     * inheritable, thus the child gets no other handle of them. */
+     * inheritable, thus the child gets no other handle of them. The system finds a relative path of the
+     * program from the working directory of the process, also with a directory for the child. */
     if (windows_child_stream_make(&startup.hStdInput, options.input, STD_INPUT_HANDLE) &&
         windows_child_stream_make(&startup.hStdOutput, options.output, STD_OUTPUT_HANDLE) &&
         windows_child_stream_make(&startup.hStdError, options.error, STD_ERROR_HANDLE) &&
         !CreateProcessW(application, line, NULL, NULL, TRUE, (environment != NULL) ? CREATE_UNICODE_ENVIRONMENT : 0u,
-                        environment, NULL, &startup, &information)) {
+                        environment, (directory[0] != 0) ? directory : NULL, &startup, &information)) {
         windows_set_error(GetLastError());
         information.hProcess = NULL;
     }
@@ -1809,7 +1844,7 @@ platform_child platform_child_start(span destination, string path, string_list a
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return child;
     }
-    work = windows_child_work_start(path, arguments, options.variables);
+    work = windows_child_work_start(path, arguments, options);
     if (work.size != PLATFORM_SIZE_INVALID) {
         span block = memory_make_span(destination.data, work.size);
 
@@ -1817,8 +1852,7 @@ platform_child platform_child_start(span destination, string path, string_list a
             error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
         } else if (((uptr)destination.data % COMPILER_ALIGN_OF(void*)) != 0) {
             error_code_set(ERROR_CODE_SPAN_MISALIGNED);
-        } else if (memory_overlap(path.data, path.size, block.data, block.size) ||
-                   windows_list_overlaps(block, arguments) || windows_list_overlaps(block, options.variables)) {
+        } else if (windows_child_overlaps(block, path, arguments, options)) {
             error_code_set(ERROR_CODE_SPAN_OVERLAP);
         } else {
             child = windows_child_start(destination.data, work, path, arguments, options);
@@ -1837,13 +1871,12 @@ platform_child platform_child_start_in_arena(arena* memory, string path, string_
         error_code_set(ERROR_CODE_ARGUMENT_INVALID);
         return child;
     }
-    work = windows_child_work_start(path, arguments, options.variables);
+    work = windows_child_work_start(path, arguments, options);
     if (work.size != PLATFORM_SIZE_INVALID) {
         span rest = arena_get_free(memory);
         usize mark = arena_get_mark(memory);
 
-        if (memory_overlap(path.data, path.size, rest.data, rest.size) || windows_list_overlaps(rest, arguments) ||
-            windows_list_overlaps(rest, options.variables)) {
+        if (windows_child_overlaps(rest, path, arguments, options)) {
             error_code_set(ERROR_CODE_SPAN_OVERLAP);
         } else {
             void* block = arena_allocate_uninitialized(memory, work.size, COMPILER_ALIGN_OF(WCHAR));
