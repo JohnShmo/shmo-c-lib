@@ -8,8 +8,10 @@
 
 #include "shmo/string_utilities.h"
 
+#include "digit.h"
 #include "shmo/error_code.h"
 #include "shmo/float_text.h"
+#include "string_check.h"
 
 STATIC_ASSERT(STRING_FLOAT_SIZE_MAX == FLOAT_TEXT_SIZE_MAX, float_texts_have_one_largest_size);
 
@@ -21,8 +23,6 @@ static string string_fail(error_code code) {
     error_code_set(code);
     return string_make(NULL, 0);
 }
-
-static bool32 string_is_valid(string text) { return (text.data != NULL) || (text.size == 0); }
 
 /* C does not define the sum of a null pointer and zero, and an empty string can have null data. */
 static const char* string_position(const char* data, usize offset) { return (offset == 0) ? data : (data + offset); }
@@ -38,37 +38,10 @@ static bool32 string_add_size(usize* total, usize size) {
     return TRUE;
 }
 
-static bool32 string_destination_check(span destination, usize size) {
-    if (destination.data == NULL) {
-        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return FALSE;
-    }
-    if (destination.size < size) {
-        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
-        return FALSE;
-    }
-    return TRUE;
-}
-
 static void string_bytes_move(char* destination, const char* source, usize size) {
     if (size > 0) {
         memory_move(destination, source, size);
     }
-}
-
-/* Makes sure that a string is not in the free bytes of an arena. A result can change such a string before its read. */
-static bool32 string_arena_check(const arena* memory, string text) {
-    span rest = arena_get_free(memory);
-
-    if (!string_is_valid(text)) {
-        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
-        return FALSE;
-    }
-    if (memory_overlap(text.data, text.size, rest.data, rest.size)) {
-        error_code_set(ERROR_CODE_SPAN_OVERLAP);
-        return FALSE;
-    }
-    return TRUE;
 }
 
 static char* string_arena_take(arena* memory, usize size) {
@@ -975,20 +948,6 @@ string string_from_i64_in_arena(arena* memory, i64 value, u32 base) {
     return string_number_in_arena(memory, string_i64_magnitude(value), value < 0, base);
 }
 
-/* Gives the value of a digit, or a value that is not smaller than each base for another byte. */
-static u32 string_digit_value(char byte) {
-    if ((byte >= '0') && (byte <= '9')) {
-        return (u32)(byte - '0');
-    }
-    if ((byte >= 'a') && (byte <= 'z')) {
-        return (u32)(byte - 'a') + 10u;
-    }
-    if ((byte >= 'A') && (byte <= 'Z')) {
-        return (u32)(byte - 'A') + 10u;
-    }
-    return STRING_BASE_MAX;
-}
-
 /* Reads the digits of a text from `start` to its end. Gives the error code of the text. A byte that is not a digit
  * decides before a value that is too large. */
 static error_code string_read_digits(string text, usize start, u32 base, u64* value) {
@@ -1000,7 +959,7 @@ static error_code string_read_digits(string text, usize start, u32 base, u64* va
         return ERROR_CODE_NUMBER_INVALID;
     }
     for (usize index = start; index < text.size; index += 1) {
-        u32 digit = string_digit_value(text.data[index]);
+        u32 digit = digit_get_value((u8)text.data[index]);
         u64 next;
 
         if (digit >= base) {

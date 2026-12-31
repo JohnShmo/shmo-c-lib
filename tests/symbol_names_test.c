@@ -24,6 +24,7 @@
 #include "shmo/runtime.h"
 #include "shmo/string_builder.h"
 #include "shmo/string_utilities.h"
+#include "shmo/toml.h"
 #include "shmo/utf8.h"
 #include "test.h"
 

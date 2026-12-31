@@ -13,6 +13,8 @@
 
 #include "shmo/float_text.h"
 
+#include "digit.h"
+#include "float_text_separated.h"
 #include "shmo/error_code.h"
 
 /* The number of digits of a decimal number. The exact value of an f64 has fewer than 800
@@ -458,6 +460,8 @@ typedef enum float_text_kind {
 typedef struct float_text_parts {
     /* The kind of the text, or `FLOAT_TEXT_KIND_NONE` for a text with no correct form. */
     float_text_kind kind;
+    /* A byte between the digits that has no effect, or zero for a text that has no such byte. */
+    u8 separator;
     bool32 negative;
     /* The digits and the point: the text from `start` to `end`. */
     usize start;
@@ -467,34 +471,29 @@ typedef struct float_text_parts {
      * the leading zeros. */
     u64 mantissa;
     usize digit_count;
-    /* The number of digits after the point. */
+    /* The number of digits before the point and after it. */
+    usize whole_count;
     usize fraction_count;
 } float_text_parts;
 
-static bool32 float_is_digit(u8 byte) { return (byte >= '0') && (byte <= '9'); }
-
-/* Gives the value of a hexadecimal digit, or 16 for another byte. */
-static u32 float_get_digit_value(u8 byte) {
-    if (float_is_digit(byte)) {
-        return (u32)(byte - '0');
-    }
-    if ((byte >= 'a') && (byte <= 'f')) {
-        return (u32)(byte - 'a') + 10u;
-    }
-    if ((byte >= 'A') && (byte <= 'F')) {
-        return (u32)(byte - 'A') + 10u;
-    }
-    return 16;
+static bool32 float_text_is_separator(const float_text_parts* parts, u8 byte) {
+    return (parts->separator != 0) && (byte == parts->separator);
 }
 
-/* Reads digits of a base from a position, and gives the position after them. */
-static usize float_text_read_digits(float_text_parts* parts, string text, usize position, u32 base, usize kept) {
+/* Reads digits of a base from a position, and gives the position after them. Receives the number of the digits. */
+static usize float_text_read_digits(float_text_parts* parts, string text, usize position, u32 base, usize kept,
+                                    usize* count) {
     for (; position < text.size; position += 1) {
-        u32 digit = float_get_digit_value((u8)text.data[position]);
+        u8 byte = (u8)text.data[position];
+        u32 digit = digit_get_value(byte);
 
+        if (float_text_is_separator(parts, byte)) {
+            continue;
+        }
         if (digit >= base) {
             break;
         }
+        *count += 1;
         if ((digit == 0) && (parts->digit_count == 0)) {
             continue;
         }
@@ -521,7 +520,10 @@ static bool32 float_text_read_exponent(float_text_parts* parts, string text, usi
     for (; position < text.size; position += 1) {
         u8 byte = (u8)text.data[position];
 
-        if (!float_is_digit(byte)) {
+        if (float_text_is_separator(parts, byte)) {
+            continue;
+        }
+        if (!digit_is_decimal(byte)) {
             return FALSE;
         }
         exponent = MIN((exponent * 10) + (byte - '0'), FLOAT_EXPONENT_LIMIT);
@@ -531,7 +533,7 @@ static bool32 float_text_read_exponent(float_text_parts* parts, string text, usi
 }
 
 /* Divides a text into its parts. The kind stays `FLOAT_TEXT_KIND_NONE` for a text with no correct form. */
-static float_text_parts float_text_examine(string text) {
+static float_text_parts float_text_examine(string text, u8 separator) {
     float_text_parts parts;
     float_text_kind kind = FLOAT_TEXT_KIND_DECIMAL;
     usize kept = FLOAT_MANTISSA_DIGITS_MAX;
@@ -540,6 +542,7 @@ static float_text_parts float_text_examine(string text) {
     string word;
 
     memory_zero(&parts, sizeof(parts));
+    parts.separator = separator;
     if ((text.size > 0) && (text.data[0] == '-')) {
         parts.negative = TRUE;
         position = 1;
@@ -557,18 +560,15 @@ static float_text_parts float_text_examine(string text) {
     }
 
     parts.start = position;
-    position = float_text_read_digits(&parts, text, position, base, kept);
-    if (position == parts.start) {
+    position = float_text_read_digits(&parts, text, position, base, kept, &parts.whole_count);
+    if (parts.whole_count == 0) {
         return parts;
     }
     if ((position < text.size) && (text.data[position] == '.')) {
-        usize fraction = position + 1;
-
-        position = float_text_read_digits(&parts, text, fraction, base, kept);
-        if (position == fraction) {
+        position = float_text_read_digits(&parts, text, position + 1, base, kept, &parts.fraction_count);
+        if (parts.fraction_count == 0) {
             return parts;
         }
-        parts.fraction_count = position - fraction;
     }
     parts.end = position;
 
@@ -587,19 +587,15 @@ static float_text_parts float_text_examine(string text) {
 
 /* Reads the digits of a decimal text into a decimal number. */
 static void float_decimal_read(float_decimal* decimal, string text, const float_text_parts* parts) {
-    i64 whole_count = (i64)(parts->end - parts->start);
     i64 zero_count = 0;
     i64 point;
 
-    if (parts->fraction_count > 0) {
-        whole_count -= (i64)parts->fraction_count + 1;
-    }
     decimal->count = 0;
     decimal->truncated = FALSE;
     for (usize index = parts->start; index < parts->end; index += 1) {
         u8 byte = (u8)text.data[index];
 
-        if (byte == '.') {
+        if (!digit_is_decimal(byte)) {
             continue;
         }
         if ((byte == '0') && (decimal->count == 0)) {
@@ -611,7 +607,7 @@ static void float_decimal_read(float_decimal* decimal, string text, const float_
             decimal->truncated = TRUE;
         }
     }
-    point = (whole_count - zero_count) + parts->exponent;
+    point = ((i64)parts->whole_count - zero_count) + parts->exponent;
     decimal->point = (i32)MAX(MIN(point, FLOAT_POINT_LIMIT), -FLOAT_POINT_LIMIT);
     float_decimal_trim(decimal);
 }
@@ -707,7 +703,7 @@ static float_text_value float_hexadecimal_text_to_value(string text, const float
         exponent += 4 * (i64)rest;
         for (usize index = parts->end; rest > 0; rest -= 1) {
             index -= 1;
-            if (text.data[index] == '.') {
+            while (digit_get_value((u8)text.data[index]) == DIGIT_VALUE_NONE) {
                 index -= 1;
             }
             sticky = sticky || (text.data[index] != '0');
@@ -721,7 +717,7 @@ static bool32 float_format_is_correct(float_text_format format) {
     return (format == FLOAT_TEXT_FORMAT_F32) || (format == FLOAT_TEXT_FORMAT_F64);
 }
 
-bool32 float_text_decode(string text, float_text_format format, float_text_value* value) {
+bool32 float_text_decode_separated(string text, u8 separator, float_text_format format, float_text_value* value) {
     const float_format_info* info;
     float_text_parts parts;
     float_text_value result;
@@ -731,7 +727,7 @@ bool32 float_text_decode(string text, float_text_format format, float_text_value
         return FALSE;
     }
     info = &FLOAT_FORMATS[format];
-    parts = float_text_examine(text);
+    parts = float_text_examine(text, separator);
     switch (parts.kind) {
         case FLOAT_TEXT_KIND_DECIMAL:
             result = float_decimal_text_to_value(text, &parts, info);
@@ -758,6 +754,10 @@ bool32 float_text_decode(string text, float_text_format format, float_text_value
     }
     *value = result;
     return TRUE;
+}
+
+bool32 float_text_decode(string text, float_text_format format, float_text_value* value) {
+    return float_text_decode_separated(text, 0, format, value);
 }
 
 /* ---------------------------------------------------------------------------------------------

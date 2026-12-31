@@ -177,7 +177,7 @@ if (copy.data == NULL) {
 | `ERROR_CODE_NUMBER_OUT_OF_RANGE` | The type of the result has no value that is equal to the number. A number with a fraction is an example for an integer type. |
 | `ERROR_CODE_NUMBER_INVALID` | The text is not a number of the form that the function reads. |
 
-The JSON functions set `ERROR_CODE_INPUT_TOO_LARGE` for a text that has too many bytes. `platform_child_start` and its size function set it for a command line that the system does not accept. A program can set it in its own functions.
+The JSON functions and the TOML functions set `ERROR_CODE_INPUT_TOO_LARGE` for a text that has too many bytes. `platform_child_start` and its size function set it for a command line that the system does not accept. A program can set it in its own functions.
 
 ### Names of the codes
 

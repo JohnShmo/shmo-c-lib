@@ -12,7 +12,9 @@ The functions obey the [Interface rules](interface-rules.md).
 | `src/string_utilities.c` | The functions |
 | `include/shmo/string_builder.h`, `src/string_builder.c` | The string builder, which makes a text part by part in an arena |
 | `include/shmo/utf8.h`, `src/utf8.c` | The decoding and the encoding of code points in UTF-8 |
-| `src/utf8_sequence.h` | The rules for the bytes of one code point, which `utf8.c` and `json.c` use |
+| `src/utf8_sequence.h` | The rules for the bytes of one code point, which `utf8.c`, `json.c`, and `toml.c` use |
+| `src/string_check.h` | The examination of a string, a destination, and an arena that a function gets |
+| `src/digit.h` | The values of the digits in a text |
 | `include/shmo/float_text.h`, `src/float_text.c` | The change of floating-point numbers into text, and of text into floating-point numbers |
 | `tests/string_test.c`, `tests/string_builder_test.c`, `tests/utf8_test.c`, `tests/float_text_test.c` | The test programs |
 

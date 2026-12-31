@@ -67,6 +67,7 @@ The build of this program uses `shmo_target_link`. Refer to [Build](docs/build.m
 | [String utilities](docs/string-utilities.md) | The `string` type and its functions, numbers as text, the string builder, and UTF-8 |
 | [Command line](docs/command-line.md) | The division of a Windows command line into arguments |
 | [JSON](docs/json.md) | The parse of a JSON text into values, the access to the values, and the writer |
+| [TOML](docs/toml.md) | The parse of a TOML text into values with their places, and the access to the values |
 | [Build](docs/build.md) | The libraries, the use in a project, presets, build rules, tests, and the tool files |
 | [Check script](docs/check-script.md) | `check.py`: format, build, tests, commit, and pull request with one command |
 

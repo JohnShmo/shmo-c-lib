@@ -109,15 +109,17 @@ set(SHMO_SOURCES
     src/runtime_float.c
     src/string_builder.c
     src/string_utilities.c
+    src/toml.c
     src/utf8.c)
 
 # The functions that get the prefix of a set of libraries. SHMO_PUBLIC_FUNCTIONS has each function
-# that a header declares. The first line of a declaration has the name of its function. The assembler
-# files for Linux also have functions that only the source files of the library use. The functions that
-# the C compiler calls keep their names, such as memcpy: a header marks them in a different way.
+# that a header declares. The first line of a declaration has the name of its function.
+# SHMO_INTERNAL_FUNCTIONS has the functions that only the source files of the library use. The functions
+# that the C compiler calls keep their names, such as memcpy: a header marks them in a different way.
 file(GLOB SHMO_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/include/shmo/*.h")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SHMO_HEADERS})
-set(SHMO_INTERNAL_FUNCTIONS linux_set_thread_selector linux_system_call linux_write_thread_pointer)
+set(SHMO_INTERNAL_FUNCTIONS
+    float_text_decode_separated linux_set_thread_selector linux_system_call linux_write_thread_pointer)
 set(SHMO_PUBLIC_FUNCTIONS "")
 foreach(header IN LISTS SHMO_HEADERS)
     file(STRINGS "${header}" lines REGEX "^(SHMO_API|SHMO_RUNTIME_API|COMPILER_NO_RETURN) ")
