@@ -42,8 +42,11 @@
 #define TEST_CHILD_PASSES 7
 #define TEST_CHILD_FAILS 9
 
-/* The maximum time for the answer of a child. */
+/* The maximum time for the answer of a child, and for the stop of a program. */
 #define TEST_ANSWER_MILLISECONDS 30000
+
+/* The time in which an interruption would stop a program that ignores it. */
+#define TEST_IGNORED_MILLISECONDS 500
 
 /* The exit status of a program that an interruption stops. */
 #if PLATFORM_OS_WINDOWS
@@ -1149,8 +1152,11 @@ static BOOL WINAPI test_interrupt_note(DWORD event) {
 }
 #endif
 
-/* Sends each interruption of a terminal to this program. A program that does not ignore them stops here. */
-static i32 test_child_interrupt(void) {
+/*
+ * Sends each interruption of a terminal to this program. With `ignored`, the program must go on after them. Else it
+ * must stop here.
+ */
+static i32 test_child_interrupt(bool32 ignored) {
 #if PLATFORM_OS_WINDOWS
     static const DWORD EVENTS[] = {CTRL_C_EVENT, CTRL_BREAK_EVENT};
 
@@ -1164,8 +1170,8 @@ static i32 test_child_interrupt(void) {
             return TEST_CHILD_FAILS;
         }
     }
-    /* The function that stops a program runs after the one of this test. */
-    Sleep(500);
+    /* The function that stops a program runs after the one of this test. A system with much work can start it late. */
+    Sleep(ignored ? TEST_IGNORED_MILLISECONDS : TEST_ANSWER_MILLISECONDS);
     return TEST_CHILD_PASSES;
 #else
     static const string SCRIPT[] = {STRING_INITIALIZER("-c"), STRING_INITIALIZER("kill -INT $PPID; kill -QUIT $PPID")};
@@ -1176,6 +1182,7 @@ static i32 test_child_interrupt(void) {
         platform_child_start_in_arena(&memory, shell, string_list_make(SCRIPT, 2), platform_child_options_make());
     i32 status = -1;
 
+    UNUSED(ignored);
     return ((child.handle != NULL) && platform_child_wait(child, &status) && (status == 0)) ? TEST_CHILD_PASSES
                                                                                             : TEST_CHILD_FAILS;
 #endif
@@ -1225,9 +1232,9 @@ static bool32 test_child_work(string_list args, i32* status) {
     } else if (string_match(work, STRING_LITERAL("--closed"))) {
         *status = test_child_streams_close() ? TEST_CHILD_PASSES : TEST_CHILD_FAILS;
     } else if (string_match(work, STRING_LITERAL("--interrupt"))) {
-        *status = test_child_interrupt();
+        *status = test_child_interrupt(FALSE);
     } else if (string_match(work, STRING_LITERAL("--ignore"))) {
-        *status = platform_process_ignore_interrupts() ? test_child_interrupt() : TEST_CHILD_FAILS;
+        *status = platform_process_ignore_interrupts() ? test_child_interrupt(TRUE) : TEST_CHILD_FAILS;
     } else if (string_match(work, STRING_LITERAL("--ignore-parent"))) {
         *status = test_child_interrupt_parent();
     } else {
