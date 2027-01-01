@@ -396,6 +396,51 @@ SHMO_API string platform_get_environment(span destination, string name);
 SHMO_API string platform_get_environment_in_arena(arena* memory, string name);
 
 /**
+ * Gives the size of the destination that `platform_list_environment` needs.
+ *
+ * @return The number of bytes, or `PLATFORM_SIZE_INVALID` on failure.
+ */
+SHMO_API usize platform_list_environment_size(void);
+
+/**
+ * Lists the environment variables of the process.
+ *
+ * Each `string` has the form `NAME=value`. The name has the letters of the environment, also on
+ * Windows, where the case of a letter in a name has no effect. The sequence is the one of the
+ * environment. The list has each variable that `platform_get_environment` can give.
+ *
+ * The function writes one `string` for each variable at the start of the destination, and the bytes
+ * of the variables after the `string` objects.
+ *
+ * The function can fail with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the data of the destination is `NULL`.
+ * The code `ERROR_CODE_SPAN_TOO_SMALL` shows that the destination has fewer bytes than the result. A
+ * different thread can change the environment after the call of the size function.
+ * The code `ERROR_CODE_SPAN_MISALIGNED` shows that the destination does not start at an address that
+ * a `string` permits.
+ * The code `ERROR_CODE_SYSTEM_FAILED` shows an error of the system.
+ *
+ * @param destination The block that receives the `string` objects and the bytes of the variables.
+ * @return The variables, or a `string_list` that has `NULL` data on failure. A list that has no
+ *         variables has the data of the destination.
+ */
+SHMO_API string_list platform_list_environment(span destination);
+
+/**
+ * Lists the environment variables of the process, in memory from an arena. The result has the layout of the result of
+ * `platform_list_environment`.
+ *
+ * The function can fail with the error codes of `platform_list_environment` that do not depend on
+ * the destination, and with these error codes.
+ * The code `ERROR_CODE_ARGUMENT_INVALID` shows that the arena is `NULL`.
+ * The code `ERROR_CODE_ARENA_FULL` shows that the arena has too few free bytes.
+ *
+ * @param memory The arena that gives the memory for the result.
+ * @return The variables, or a `string_list` that has `NULL` data on failure.
+ */
+SHMO_API string_list platform_list_environment_in_arena(arena* memory);
+
+/**
  * The function that runs a program. `main` has this type.
  *
  * @param args The arguments of the command line in UTF-8. A list that has `NULL` data shows
@@ -502,7 +547,8 @@ SHMO_API usize platform_find_program_size(string name);
  *
  * A name that contains a `/` is a path. The result is that path if it names a file. On
  * Windows, a `\` also makes a path. Each other name is the name of a file in a directory of
- * the environment variable `PATH`. The function examines the directories in their sequence.
+ * the environment variable `PATH`. The function examines the directories in their sequence, and it
+ * goes past a directory that is not a complete path. Thus the working directory has no effect.
  * On Windows, a name with no `.` gets the extension `.exe`. On Linux, the file must be
  * executable. On Windows, the character `/` divides the parts of the result.
  *

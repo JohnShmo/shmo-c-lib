@@ -65,6 +65,9 @@ The platform layer also gives access to memory, to directories, and to facts abo
 | `platform_get_environment_size` | Gives the size of the value of an environment variable |
 | `platform_get_environment` | Gives the value of an environment variable |
 | `platform_get_environment_in_arena` | Gives the value of an environment variable in memory from an arena |
+| `platform_list_environment_size` | Gives the size of the list of the environment variables |
+| `platform_list_environment` | Lists the environment variables, each as `NAME=value` |
+| `platform_list_environment_in_arena` | Lists the environment variables in memory from an arena |
 | `platform_make_process_arguments` | Gives the arguments of the command line to a program that uses the C runtime library |
 | `platform_find_program_size` | Gives the size of the path of the executable file of a program |
 | `platform_find_program` | Finds the executable file of a program, also in the directories of `PATH` |
@@ -275,6 +278,11 @@ platform_directory_close(directory);
 
 On Windows, the case of a letter in the name has no effect. On Linux, the case has an effect.
 
+`platform_list_environment` gives each variable that `platform_get_environment` can give, in the sequence of the environment. Each text has the form `NAME=value`. The name has the letters that the environment has: on Windows, a program sees `Path` or `PATH`. A program that compares names with their case needs these letters. The list does not have these texts:
+
+- A text with no name before the `=`. A command window of Windows keeps the working directory of each drive in such a text: `=C:=C:\work`.
+- On Windows, a text that UTF-8 cannot hold, because one half of a pair of UTF-16 units is absent.
+
 `platform_process_has_debugger` tells if a debugger controls the process. A program can then stop at a defect, and its user sees the state in the debugger. A debugger can start and stop its control at each moment, thus the result is the state during the call. The function does not change the error code. It gives `FALSE` if the system cannot tell.
 
 ### Arguments of a program with the C runtime library
@@ -327,9 +335,10 @@ if ((child.handle == NULL) || !platform_child_wait(child, &status)) {
 
 - A name that contains `/` is a path. On Windows, a `\` also makes a path. The result is that path if it names a file.
 - Each other name is the name of a file in a directory of `PATH`. The function examines the directories in their sequence, and the first file is the result.
-- On Windows, a name with no `.` in its last part gets the extension `.exe`. The function does not read `PATHEXT`, and it does not examine the working directory.
+- Only a complete path in `PATH` counts. The function goes past a relative directory, such as `.` or `tools`, and past an empty one. Thus a folder that becomes the working directory cannot supply a program. On Windows, `C:tools` and `\tools` depend on the process also, and they do not count.
+- On Windows, a name with no `.` in its last part gets the extension `.exe`. The function does not read `PATHEXT`.
 - On Windows, a directory of `PATH` can have quotation marks around it. The character `;` divides the directories.
-- On Linux, the file in a directory of `PATH` must be executable. The character `:` divides the directories, and an empty directory is the working directory.
+- On Linux, the file in a directory of `PATH` must be executable. The character `:` divides the directories.
 - On Windows, the character `/` divides the parts of the result.
 
 The function gives `ERROR_CODE_FILE_NOT_FOUND` if no file agrees.
@@ -647,7 +656,7 @@ On RISC-V, the start code of the C runtime library sets the global pointer regis
 
 ### Environment on Linux
 
-`platform_get_environment` looks for the name in a list of C strings of the form `NAME=value`. A null pointer follows the last string. The list comes from one of three sources:
+`platform_get_environment` and `platform_list_environment` read a list of C strings of the form `NAME=value`. A null pointer follows the last string. The list comes from one of three sources:
 
 | Code | Source of the list |
 | --- | --- |
@@ -659,7 +668,7 @@ On RISC-V, the start code of the C runtime library sets the global pointer regis
 
 The last row is for a shared library that has its own copy of shmo, in a program without the C runtime library. The program starts its own copy, and the copy of the library has no start. The function then reads the file at each call, and gives the memory back. Thus the threads of the process share no state. If the process has no such file, the environment is empty.
 
-The C runtime library changes `environ` when the program sets a variable. `platform_get_environment` reads `environ` at each call. Thus it gives the value that the program set.
+The C runtime library changes `environ` when the program sets a variable. The two functions read `environ` at each call. Thus they give the value that the program set.
 
 ### Thread-local objects on Linux
 

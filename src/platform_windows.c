@@ -1269,6 +1269,128 @@ string platform_get_environment_in_arena(arena* memory, string name) {
     return windows_write_text_in_arena(memory, value, count, windows_variable_text_size(value, count));
 }
 
+/* Gives the number of units of a text before its terminator. */
+static usize windows_units_count(const WCHAR* units) {
+    usize count = 0;
+
+    while (units[count] != 0) {
+        count += 1;
+    }
+    return count;
+}
+
+/* The variables of an environment. If `strings` is NULL, the walk only counts. */
+typedef struct windows_variables {
+    string* strings;
+    char* bytes;
+    usize count;
+    /* The number of the bytes of the texts. */
+    usize size;
+} windows_variables;
+
+/* Goes over an environment. A name with no character is not a variable: a command window keeps the directory of each
+ * drive in such a text. A text that UTF-8 cannot hold is not in the list, because no function gives its value. */
+static void windows_variables_examine(windows_variables* output, const WCHAR* environment) {
+    for (const WCHAR* text = environment; *text != 0; text += windows_units_count(text) + 1) {
+        int units = (int)windows_units_count(text);
+        int size =
+            (*text != L'=') ? WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, units, NULL, 0, NULL, NULL) : 0;
+
+        if (size <= 0) {
+            continue;
+        }
+        if (output->strings != NULL) {
+            WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, units, output->bytes + output->size, size, NULL,
+                                NULL);
+            output->strings[output->count] = string_make(output->bytes + output->size, (usize)size);
+        }
+        output->count += 1;
+        output->size += (usize)size;
+    }
+}
+
+/* Gets the environment of the process, and the number of the variables with the size of their texts. The caller gives
+ * the block back. Gives NULL with the error code on failure. */
+static WCHAR* windows_variables_open(windows_variables* measured) {
+    WCHAR* environment = GetEnvironmentStringsW();
+
+    measured->strings = NULL;
+    measured->bytes = NULL;
+    measured->count = 0;
+    measured->size = 0;
+    if (environment == NULL) {
+        windows_set_error(GetLastError());
+        return NULL;
+    }
+    windows_variables_examine(measured, environment);
+    return environment;
+}
+
+/* Writes the list of the variables into a block that is sufficiently large. */
+static string_list windows_variables_write(void* block, windows_variables measured, const WCHAR* environment) {
+    windows_variables output;
+
+    output.strings = (string*)block;
+    output.bytes = (char*)block + (measured.count * sizeof(string));
+    output.count = 0;
+    output.size = 0;
+    windows_variables_examine(&output, environment);
+    return string_list_make(output.strings, output.count);
+}
+
+usize platform_list_environment_size(void) {
+    windows_variables measured;
+    WCHAR* environment = windows_variables_open(&measured);
+
+    if (environment == NULL) {
+        return PLATFORM_SIZE_INVALID;
+    }
+    FreeEnvironmentStringsW(environment);
+    return (measured.count * sizeof(string)) + measured.size;
+}
+
+string_list platform_list_environment(span destination) {
+    string_list result = string_list_make(NULL, 0);
+    windows_variables measured;
+    WCHAR* environment;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return result;
+    }
+    environment = windows_variables_open(&measured);
+    if (environment == NULL) {
+        return result;
+    }
+    if (destination.size < ((measured.count * sizeof(string)) + measured.size)) {
+        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
+    } else if (((uptr)destination.data % COMPILER_ALIGN_OF(string)) != 0) {
+        error_code_set(ERROR_CODE_SPAN_MISALIGNED);
+    } else {
+        result = windows_variables_write(destination.data, measured, environment);
+    }
+    FreeEnvironmentStringsW(environment);
+    return result;
+}
+
+string_list platform_list_environment_in_arena(arena* memory) {
+    windows_variables measured;
+    WCHAR* environment = windows_variables_open(&measured);
+    string_list result = string_list_make(NULL, 0);
+    void* block;
+
+    if (environment == NULL) {
+        return result;
+    }
+    block = arena_allocate_uninitialized(memory, (measured.count * sizeof(string)) + measured.size,
+                                         COMPILER_ALIGN_OF(string));
+    if (block != NULL) {
+        result = windows_variables_write(block, measured, environment);
+    }
+    FreeEnvironmentStringsW(environment);
+    return result;
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Arguments of a program with the C runtime library
  * ------------------------------------------------------------------------------------------ */
@@ -1312,6 +1434,13 @@ static bool32 windows_path_is_file(const WCHAR* units) {
     DWORD attributes = windows_get_attributes(units);
 
     return (attributes != INVALID_FILE_ATTRIBUTES) && ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0);
+}
+
+/* Tells if the text of a directory does not depend on the working directory or on the drive of the process. */
+static bool32 windows_directory_is_complete(const WCHAR* units, usize count) {
+    usize root = ((count > 2) && (units[1] == L':')) ? 2u : 0u;
+
+    return (count > 2) && windows_unit_is_separator(units[root]) && ((root > 0) || windows_unit_is_separator(units[1]));
 }
 
 /* Writes a directory, a separator, and a name into `units`, which has `WINDOWS_PATH_UNITS` units.
@@ -1388,7 +1517,8 @@ static usize windows_program_units(WCHAR* result, string name) {
                 first += 1;
                 last -= 1;
             }
-            if ((last > first) &&
+            /* A relative directory could put a program of an unknown folder in the place of a program of the system. */
+            if (windows_directory_is_complete(directories + first, last - first) &&
                 windows_join_path(result, directories + first, last - first, name_units, name_count) &&
                 windows_path_is_file(result)) {
                 while (result[count] != 0) {
@@ -1496,16 +1626,6 @@ static usize windows_child_line_size(string path, string_list arguments) {
         return PLATFORM_SIZE_INVALID;
     }
     return size;
-}
-
-/* Gives the number of units of a text before its terminator. */
-static usize windows_units_count(const WCHAR* units) {
-    usize count = 0;
-
-    while (units[count] != 0) {
-        count += 1;
-    }
-    return count;
 }
 
 /* Gives the number of units of the name in `NAME=value`. The system has names that start with a `=`. */
