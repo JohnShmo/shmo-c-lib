@@ -439,8 +439,12 @@ The functions give the same values on each processor and in each run. Thus a per
 | --- | --- |
 | `array_sort(memory, items, count, size, compare, context)` | Puts the items of an array in a sequence |
 | `array_find_first(items, count, size, key, compare, context)` | Gives the position of the first item that does not come before a key |
+| `ARRAY_FIND_FIRST(Type, Items, Count, Member, Key)` | Gives the position of the first struct whose `u32` member is not smaller than a key |
+| `ARRAY_FIND_AFTER(Type, Items, Count, Member, Key)` | Gives the position of the first struct whose `u32` member is larger than a key |
+| `array_find_first_u32(items, count, key)` | Gives the position of the first `u32` value that is not smaller than a key |
+| `array_find_first_u64(items, count, key)` | Gives the position of the first `u64` value that is not smaller than a key |
 
-The functions operate on items of each type. The caller gives a function of the type `array_compare_function`. It gives a negative number if its first item comes before its second item, a positive number if it comes after, and zero if not. The functions give the pointer `context` to it with no change.
+`array_sort` and `array_find_first` operate on items of each type. The caller gives a function of the type `array_compare_function`. It gives a negative number if its first item comes before its second item, a positive number if it comes after, and zero if not. The functions give the pointer `context` to it with no change.
 
 ```c
 static i32 name_compare(const void* left, const void* right, const void* context) {
@@ -459,6 +463,24 @@ if (!array_sort(memory, names.data, names.size, sizeof(string), name_compare, NU
 - On failure, the array does not change. The array must not be in the free bytes of the arena.
 
 `array_find_first` divides the array into halves. Its result is also the place where the key can go into the array. A result that is equal to `count` shows that all items come before the key. The array has the key only if the item at the position is equal to it.
+
+The other functions find a number. They are in the header and call no function for a comparison, thus they are faster than `array_find_first`. The array must have the sequence of the number.
+
+```c
+typedef struct line_mark {
+    u32 position;
+    u32 line;
+} line_mark;
+
+usize next = ARRAY_FIND_AFTER(line_mark, marks.data, marks.size, position, offset);
+u32 line = (next > 0) ? marks.data[next - 1].line : 1;
+```
+
+- The two macros evaluate `Items`, `Count`, and `Key` one time each.
+- The compiler reports a member that is not a `u32`, and items that do not have the type `Type`. It is an error in a build in which warnings are errors.
+- The position that `ARRAY_FIND_AFTER` gives is also the number of the items that are not larger than the key. Each `u32` value is a correct key, also `U32_MAX`.
+- Some sorted lists have a key in the 32 high bits of a `u64` value and other data in the 32 low bits. `array_find_first_u64` with the key `(u64)key << 32` finds the first item of such a key.
+- `array_find_first_member_u32` and `array_find_after_member_u32` are the functions of the two macros. They get the size of an item and the position of the member, and they examine no type. Use them for an array that has no struct, such as pairs of numbers.
 
 ## Error code
 
