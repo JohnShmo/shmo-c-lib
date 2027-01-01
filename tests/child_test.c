@@ -432,6 +432,96 @@ static bool32 test_child_variables_check(void) {
 #undef TEST_NAME
 }
 
+/* The child lists its variables. The names have the letters that this program gives. */
+static bool32 test_list_environment_check(void) {
+    static const string VARIABLES[] = {STRING_INITIALIZER("Shmo_Case=a=b"), STRING_INITIALIZER("SHMO_EMPTY="),
+                                       STRING_INITIALIZER("\xC3\xA9=\xF0\x9F\x98\x80")};
+    string arguments[ARRAY_COUNT(VARIABLES) + 1u];
+    platform_child_options options = platform_child_options_make();
+
+    arguments[0] = STRING_LITERAL("--list");
+    memory_copy(arguments + 1, VARIABLES, sizeof(VARIABLES));
+    options.variables = string_list_make(VARIABLES, ARRAY_COUNT(VARIABLES));
+    return test_child_run_with(string_list_make(arguments, ARRAY_COUNT(arguments)), options) == TEST_CHILD_PASSES;
+}
+
+/* The size of the list, and the destinations that the functions refuse. */
+static bool32 test_list_destinations_check(void) {
+    usize size = platform_list_environment_size();
+    struct {
+        span destination;
+        error_code code;
+    } rows[3];
+    arena memory;
+    string_list list;
+
+    CHECK((size > 0) && (size < sizeof(test_memory)));
+    list = platform_list_environment(memory_make_span(test_memory.bytes, size));
+    CHECK(((const char*)list.data == test_memory.bytes) && (list.size > 0));
+    rows[0].destination = memory_make_span(NULL, size);
+    rows[0].code = ERROR_CODE_ARGUMENT_INVALID;
+    rows[1].destination = memory_make_span(test_memory.bytes, size - 1u);
+    rows[1].code = ERROR_CODE_SPAN_TOO_SMALL;
+    rows[2].destination = memory_make_span(test_memory.bytes + 1, size);
+    rows[2].code = ERROR_CODE_SPAN_MISALIGNED;
+    for (usize row = 0; row < ARRAY_COUNT(rows); row += 1) {
+        error_code_set(ERROR_CODE_NONE);
+        CHECK((platform_list_environment(rows[row].destination).data == NULL) && (error_code_get() == rows[row].code));
+    }
+    memory = arena_make(memory_make_span(test_memory.bytes, size));
+    CHECK((platform_list_environment_in_arena(&memory).size == list.size) && (memory.used == size));
+    memory = arena_make(memory_make_span(test_memory.bytes, size - 1u));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK((platform_list_environment_in_arena(&memory).data == NULL) && (error_code_get() == ERROR_CODE_ARENA_FULL));
+    error_code_set(ERROR_CODE_NONE);
+    CHECK((platform_list_environment_in_arena(NULL).data == NULL) && (error_code_get() == ERROR_CODE_ARGUMENT_INVALID));
+    return TRUE;
+}
+
+/* The directories of PATH that count. The child starts in the directory of this program, and it looks for it. */
+static bool32 test_find_directories_check(void) {
+    static char bytes[KILOBYTES(64)];
+    string place = string_slice(test_path, 0, string_find_last(test_path, STRING_LITERAL("/")));
+    string name = string_slice(test_path, place.size + 1u, test_path.size);
+    string last = string_slice(place, string_find_last(place, STRING_LITERAL("/")) + 1u, place.size);
+#if PLATFORM_OS_WINDOWS
+    string divider = STRING_LITERAL(";");
+#else
+    string divider = STRING_LITERAL(":");
+#endif
+    /* `<` is the directory of the program, and `>` is its last name. `|` divides the directories. */
+    static const struct {
+        const char* value;
+        bool32 is_found;
+    } ROWS[] = {
+        {"<", TRUE},     {".|</../>", TRUE}, {"", FALSE},       {".", FALSE}, {"|/shmo-absent|", FALSE},
+        {"./", FALSE},   {"../>", FALSE},    {">|../>", FALSE},
+#if PLATFORM_OS_WINDOWS
+        {"\"<\"", TRUE}, {"\".\"", FALSE},   {"\"\"", FALSE},
+#endif
+    };
+
+    for (usize row = 0; row < ARRAY_COUNT(ROWS); row += 1) {
+        arena memory = arena_make(SPAN_FROM_ARRAY(bytes));
+        platform_child_options options = platform_child_options_make();
+        string arguments[3];
+        string variable =
+            string_concatenate_in_arena(&memory, STRING_LITERAL("PATH="), string_from_terminated(ROWS[row].value));
+
+        variable = string_replace_in_arena(&memory, variable, STRING_LITERAL("<"), place);
+        variable = string_replace_in_arena(&memory, variable, STRING_LITERAL(">"), last);
+        variable = string_replace_in_arena(&memory, variable, STRING_LITERAL("|"), divider);
+        CHECK(variable.data != NULL);
+        arguments[0] = STRING_LITERAL("--find");
+        arguments[1] = name;
+        arguments[2] = ROWS[row].is_found ? STRING_LITERAL("found") : STRING_LITERAL("--absent");
+        options.variables = string_list_make(&variable, 1);
+        options.directory = place;
+        CHECK(test_child_run_with(string_list_make(arguments, ARRAY_COUNT(arguments)), options) == TEST_CHILD_PASSES);
+    }
+    return TRUE;
+}
+
 static bool32 test_child_options_fail_check(void) {
     static const string REFUSED[] = {
         STRING_INITIALIZER("name"),      STRING_INITIALIZER("=value"), STRING_INITIALIZER(""), {NULL, 0}, {NULL, 3},
@@ -861,14 +951,15 @@ static bool32 test_arguments_make_check(void) {
 }
 
 static test_function* const TESTS[] = {
-    test_find_path_check,       test_find_search_check,          test_child_arguments_check,
-    test_child_status_check,    test_child_failures_check,       test_arguments_make_check,
-    test_find_arena_check,      test_child_arena_check,          test_child_overlap_check,
-    test_child_variables_check, test_child_options_fail_check,   test_child_streams_check,
-    test_child_closed_check,    test_child_input_check,          test_interrupts_check,
-    test_child_directory_check, test_child_directory_fail_check,
+    test_find_path_check,         test_find_search_check,          test_child_arguments_check,
+    test_child_status_check,      test_child_failures_check,       test_arguments_make_check,
+    test_find_arena_check,        test_child_arena_check,          test_child_overlap_check,
+    test_child_variables_check,   test_child_options_fail_check,   test_child_streams_check,
+    test_child_closed_check,      test_child_input_check,          test_interrupts_check,
+    test_child_directory_check,   test_child_directory_fail_check, test_list_environment_check,
+    test_list_destinations_check, test_find_directories_check,
 #if PLATFORM_OS_WINDOWS
-    test_child_batch_check,     test_child_rename_check,
+    test_child_batch_check,       test_child_rename_check,
 #endif
 };
 
@@ -897,6 +988,38 @@ static i32 test_child_variables_examine(string name, string expected) {
                         : ((value.data != NULL) && string_match(value, expected));
 
     return passes ? TEST_CHILD_PASSES : TEST_CHILD_FAILS;
+}
+
+/* Compares the list of the environment with the variables that the parent gave. Each item must agree with the value
+ * that `platform_get_environment` gives. */
+static i32 test_child_list_examine(string_list expected) {
+    static char value[KILOBYTES(64)];
+    arena memory = arena_make(SPAN_FROM_ARRAY(test_memory.bytes));
+    string_list list = platform_list_environment_in_arena(&memory);
+    usize found = 0;
+
+    for (usize index = 0; index < list.size; index += 1) {
+        string name;
+        string text;
+        bool32 has_value = string_cut(list.data[index], STRING_LITERAL("="), &name, &text);
+
+        for (usize other = 0; other < expected.size; other += 1) {
+            found += string_match(list.data[index], expected.data[other]) ? 1u : 0u;
+        }
+        if (!has_value || !string_match(platform_get_environment(SPAN_FROM_ARRAY(value), name), text)) {
+            return TEST_CHILD_FAILS;
+        }
+    }
+    return (found == expected.size) ? TEST_CHILD_PASSES : TEST_CHILD_FAILS;
+}
+
+/* Looks for a program in the directories of PATH. */
+static i32 test_child_find_examine(string name, string expected) {
+    static char bytes[PLATFORM_PATH_SIZE_MAX];
+    string found = platform_find_program(SPAN_FROM_ARRAY(bytes), name);
+
+    return ((found.data != NULL) == string_match(expected, STRING_LITERAL("found"))) ? TEST_CHILD_PASSES
+                                                                                     : TEST_CHILD_FAILS;
 }
 
 /* Starts this program again: its path is only its name, and its directory is the one above the working directory. */
@@ -1083,6 +1206,10 @@ static bool32 test_child_work(string_list args, i32* status) {
 
         *status = string_match(directory, args.data[2]) ? test_child_variables_examine(args.data[3], args.data[4])
                                                         : TEST_CHILD_FAILS;
+    } else if (string_match(work, STRING_LITERAL("--list"))) {
+        *status = test_child_list_examine(string_list_make(args.data + 2, args.size - 2u));
+    } else if (string_match(work, STRING_LITERAL("--find")) && (args.size == 4)) {
+        *status = test_child_find_examine(args.data[2], args.data[3]);
     } else if (string_match(work, STRING_LITERAL("--directory-relative"))) {
         *status = test_child_directory_relative();
     } else if (string_match(work, STRING_LITERAL("--streams"))) {

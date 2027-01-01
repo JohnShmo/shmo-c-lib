@@ -1638,6 +1638,86 @@ string platform_get_environment_in_arena(arena* memory, string name) {
     return value;
 }
 
+/* Gives the text of an entry of the environment. A text with no name is not a variable: it gives an empty text. */
+static string linux_variable_text(const char* entry) {
+    string text = string_from_terminated(entry);
+    usize name = string_find(text, STRING_LITERAL("="));
+
+    return ((name == STRING_INDEX_NONE) || (name == 0)) ? STRING_LITERAL("") : text;
+}
+
+/* Gives the size of the list of the variables: the `string` objects, and the bytes of the texts. */
+static usize linux_variables_size(const linux_variables* variables) {
+    usize size = 0;
+
+    for (usize index = 0; index < variables->count; index += 1) {
+        string text = linux_variable_text(variables->entries[index]);
+
+        size += (text.size > 0) ? (sizeof(string) + text.size) : 0u;
+    }
+    return size;
+}
+
+/* Writes the list of the variables into a block of `size` bytes, which `linux_variables_size` gave. */
+static string_list linux_variables_write(void* block, usize size, const linux_variables* variables) {
+    string* strings = (string*)block;
+    char* end = (char*)block + size;
+    usize count = 0;
+
+    /* The texts fill the block from its end, in the reverse sequence. Thus their sizes need no second count. */
+    for (usize index = 0; index < variables->count; index += 1) {
+        string text = linux_variable_text(variables->entries[index]);
+
+        if (text.size > 0) {
+            end -= text.size;
+            memory_copy(end, text.data, text.size);
+            strings[count] = string_make(end, text.size);
+            count += 1;
+        }
+    }
+    return string_list_make(strings, count);
+}
+
+usize platform_list_environment_size(void) {
+    linux_variables variables = linux_environment_open();
+    usize size = linux_variables_size(&variables);
+
+    linux_environment_close(variables);
+    return size;
+}
+
+string_list platform_list_environment(span destination) {
+    string_list result = string_list_make(NULL, 0);
+    linux_variables variables;
+    usize size;
+
+    if (destination.data == NULL) {
+        error_code_set(ERROR_CODE_ARGUMENT_INVALID);
+        return result;
+    }
+    variables = linux_environment_open();
+    size = linux_variables_size(&variables);
+    if (destination.size < size) {
+        error_code_set(ERROR_CODE_SPAN_TOO_SMALL);
+    } else if (((uptr)destination.data % COMPILER_ALIGN_OF(string)) != 0) {
+        error_code_set(ERROR_CODE_SPAN_MISALIGNED);
+    } else {
+        result = linux_variables_write(destination.data, size, &variables);
+    }
+    linux_environment_close(variables);
+    return result;
+}
+
+string_list platform_list_environment_in_arena(arena* memory) {
+    linux_variables variables = linux_environment_open();
+    usize size = linux_variables_size(&variables);
+    void* block = arena_allocate_uninitialized(memory, size, COMPILER_ALIGN_OF(string));
+    string_list result = (block != NULL) ? linux_variables_write(block, size, &variables) : string_list_make(NULL, 0);
+
+    linux_environment_close(variables);
+    return result;
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Arguments of a program with the C runtime library
  * ------------------------------------------------------------------------------------------ */
@@ -1707,9 +1787,11 @@ static usize linux_find_program_in(char* text, string name, string directories) 
         while ((end < directories.size) && (directories.data[end] != ':')) {
             end += 1;
         }
-        /* An empty directory of PATH is the working directory. */
-        directory = (end > start) ? string_make(directories.data + start, end - start) : STRING_LITERAL(".");
-        if ((directory.size + 1 + name.size) <= PLATFORM_PATH_SIZE_MAX) {
+        directory = string_make(directories.data + start, end - start);
+        /* A relative directory starts at the working directory, and an empty one is that directory. Each of them could
+         * put a program of an unknown folder in the place of a program of the system. */
+        if (string_starts_with(directory, STRING_LITERAL("/")) &&
+            ((directory.size + 1 + name.size) <= PLATFORM_PATH_SIZE_MAX)) {
             usize size = directory.size + 1 + name.size;
 
             memory_copy(text, directory.data, directory.size);
