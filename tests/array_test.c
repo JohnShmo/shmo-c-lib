@@ -298,11 +298,76 @@ static bool32 test_find_first_check(void) {
     return TRUE;
 }
 
+/* An item whose first member is different from its key. */
+typedef struct test_member_item {
+    u64 other;
+    u32 after;
+    u32 key;
+} test_member_item;
+
+/* One search for a number. The keys of a row are in their sequence. */
+typedef struct test_number_row {
+    u32 count;
+    u32 keys[5];
+    u32 key;
+    /* The first item that is not smaller than the key, and the first item that is larger. */
+    u32 first;
+    u32 after;
+} test_number_row;
+
+static const test_number_row TEST_NUMBER_ROWS[] = {
+    /* No item, and one item. */
+    {0, {0}, 0, 0, 0},
+    {0, {0}, U32_MAX, 0, 0},
+    {1, {7}, 6, 0, 0},
+    {1, {7}, 7, 0, 1},
+    {1, {7}, 8, 1, 1},
+    /* The key before, at, between, and after the items. */
+    {4, {10, 20, 30, 40}, 0, 0, 0},
+    {4, {10, 20, 30, 40}, 10, 0, 1},
+    {4, {10, 20, 30, 40}, 15, 1, 1},
+    {4, {10, 20, 30, 40}, 30, 2, 3},
+    {4, {10, 20, 30, 40}, 40, 3, 4},
+    {4, {10, 20, 30, 40}, 41, 4, 4},
+    /* Equal keys: the first one, and the item after the last one. */
+    {5, {3, 5, 5, 5, 9}, 5, 1, 4},
+    {5, {5, 5, 5, 5, 5}, 5, 0, 5},
+    {5, {0, 0, 1, 1, 1}, 0, 0, 2},
+    /* The largest numbers. */
+    {3, {1, 0x80000000u, U32_MAX}, 0x7FFFFFFFu, 1, 1},
+    {3, {1, 0x80000000u, U32_MAX}, U32_MAX - 1u, 2, 2},
+    {3, {1, 0x80000000u, U32_MAX}, U32_MAX, 2, 3},
+    {4, {1, U32_MAX, U32_MAX, U32_MAX}, U32_MAX, 1, 4},
+};
+
+/* Each row in an array of structs, in an array of `u32` values, and in the high bits of an array of `u64` values. */
+static bool32 test_find_number_check(void) {
+    for (usize index = 0; index < ARRAY_COUNT(TEST_NUMBER_ROWS); index += 1) {
+        const test_number_row* row = &TEST_NUMBER_ROWS[index];
+        test_member_item items[ARRAY_COUNT(TEST_NUMBER_ROWS[0].keys)];
+        u64 wide[ARRAY_COUNT(TEST_NUMBER_ROWS[0].keys)];
+
+        for (u32 item = 0; item < row->count; item += 1) {
+            /* The sequence of the other members is the opposite one. */
+            items[item].other = 100u - item;
+            items[item].after = 100u - item;
+            items[item].key = row->keys[item];
+            wide[item] = ((u64)row->keys[item] << 32u) | (100u + item);
+        }
+        CHECK(ARRAY_FIND_FIRST(test_member_item, items, row->count, key, row->key) == row->first);
+        CHECK(ARRAY_FIND_AFTER(test_member_item, items, row->count, key, row->key) == row->after);
+        CHECK(array_find_first_u32(row->keys, row->count, row->key) == row->first);
+        CHECK(array_find_first_u64(wide, row->count, (u64)row->key << 32u) == row->first);
+        CHECK(array_find_first_u64(wide, row->count, ((u64)row->key << 32u) | U32_MAX) == row->after);
+    }
+    CHECK(ARRAY_FIND_FIRST(test_member_item, NULL, 0, key, 1) == 0);
+    CHECK(ARRAY_FIND_AFTER(test_member_item, NULL, 0, key, 1) == 0);
+    CHECK((array_find_first_u32(NULL, 0, 1) == 0) && (array_find_first_u64(NULL, 0, 1) == 0));
+    return TRUE;
+}
+
 static test_function* const TESTS[] = {
-    test_sort_check,
-    test_sort_cost_check,
-    test_sort_failures_check,
-    test_find_first_check,
+    test_sort_check, test_sort_cost_check, test_sort_failures_check, test_find_first_check, test_find_number_check,
 };
 
 i32 main(string_list args) {
